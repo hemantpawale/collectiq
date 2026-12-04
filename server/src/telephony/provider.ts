@@ -42,8 +42,8 @@ export interface TelephonyProvider {
 export class VobizProvider implements TelephonyProvider {
   readonly mode = 'vobiz' as const;
   private baseUrl = 'https://api.vobiz.ai';
-  private authId = process.env.VOBIZ_AUTH_ID || '';
-  private authToken = process.env.VOBIZ_AUTH_TOKEN || '';
+  private authId = (process.env.VOBIZ_AUTH_ID || '').trim();
+  private authToken = (process.env.VOBIZ_AUTH_TOKEN || '').trim();
   private io?: SocketIOServer;
 
   constructor(io?: SocketIOServer) {
