@@ -14,6 +14,9 @@ import accountRoutes from './routes/accounts.ts';
 import operationsRoutes from './routes/operations.ts';
 import { setupRealtime } from './socket/realtime.ts';
 import { mockDb } from './data/mockDb.ts';
+import { createTelephonyProvider } from './telephony/provider.ts';
+import { createVobizWebhookRouter } from './telephony/webhooks.ts';
+import { createTelephonyRouter } from './telephony/routes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -96,12 +99,17 @@ const io = new SocketIOServer(server, {
 
 const ticker = setupRealtime(io);
 
+// Telephony (Vobiz / Mock)
+const telephonyProvider = createTelephonyProvider(io);
+app.use('/webhooks/vobiz', createVobizWebhookRouter(io));
+app.use('/api/telephony', createTelephonyRouter(telephonyProvider, io));
+
 // Serve built client static files & SPA fallback
 const clientDistDir = path.resolve(__dirname, '../../dist');
 if (fs.existsSync(path.join(clientDistDir, 'index.html'))) {
   app.use(express.static(clientDistDir));
   app.get('*', (req, res, next) => {
-    if (req.path.startsWith('/api') || req.path.startsWith('/socket.io')) {
+    if (req.path.startsWith('/api') || req.path.startsWith('/socket.io') || req.path.startsWith('/webhooks')) {
       return next();
     }
     res.sendFile(path.join(clientDistDir, 'index.html'));

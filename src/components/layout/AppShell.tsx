@@ -3,6 +3,7 @@ import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { CommandPalette } from './CommandPalette';
 import { ToastContainer } from '@/components/ui/Primitives';
+import { SoftphoneWidget } from '@/components/telephony/SoftphoneWidget';
 import { useRealtimeConnection } from '@/hooks/useRealtimeConnection';
 
 export function AppShell() {
@@ -20,6 +21,7 @@ export function AppShell() {
         </main>
       </div>
       <CommandPalette />
+      <SoftphoneWidget />
       <ToastContainer />
     </div>
   );

@@ -17,6 +17,7 @@ import {
 import { useAuthStore } from '@/store/useAuthStore';
 import { useUIStore } from '@/store/useUIStore';
 import { useRealtimeStore } from '@/store/useRealtimeStore';
+import { useTelephonyStore } from '@/store/useTelephonyStore';
 import { apiFetch } from '@/services/api';
 import {
   ActiveCallItem,
@@ -29,8 +30,10 @@ import {
 import { cn, formatTimeAgo } from '@/lib/utils';
 import { Badge } from '@/components/ui/Primitives';
 
-const STATUS_DOT: Record<AgentStatus, string> = {
+const STATUS_DOT: Record<string, string> = {
   Available: 'bg-emerald-500',
+  'On Call': 'bg-rose-500 animate-pulse',
+  'Wrap-up': 'bg-sky-500',
   Break: 'bg-amber-500',
   Offline: 'bg-slate-400',
 };
@@ -58,6 +61,8 @@ export function TopBar() {
     addToast,
   } = useUIStore();
   const { badgeCounts, setBadgeCounts } = useRealtimeStore();
+  const { callStatusOverride } = useTelephonyStore();
+  const displayStatus = callStatusOverride || user?.status || 'Available';
 
   const [statusOpen, setStatusOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -165,8 +170,8 @@ export function TopBar() {
             aria-label="Change agent status"
             className="flex min-h-[40px] items-center gap-2 rounded-full border border-border bg-bg-surface px-2.5 text-xs font-medium text-text hover:bg-bg-muted sm:px-3"
           >
-            <span className={cn('h-2.5 w-2.5 rounded-full', STATUS_DOT[user?.status || 'Available'])} />
-            <span className="hidden sm:inline">{user?.status || 'Available'}</span>
+            <span className={cn('h-2.5 w-2.5 rounded-full', STATUS_DOT[displayStatus])} />
+            <span className="hidden sm:inline">{displayStatus}</span>
           </button>
 
           {statusOpen && (

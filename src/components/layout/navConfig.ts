@@ -66,6 +66,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Field Work', path: '/field-work', icon: MapPin },
       { label: 'Tasks', path: '/tasks', icon: CheckSquare },
       { label: 'Payments', path: '/payments', icon: CreditCard },
+      { label: 'Call Logs', path: '/call-logs', icon: PhoneCall },
+      { label: 'Supervisor Board', path: '/supervisor-board', icon: Activity },
       { label: 'Reports', path: '/reports', icon: FileBarChart2 },
       { label: 'History', path: '/history', icon: History },
     ],
@@ -73,6 +75,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     title: 'System',
     items: [
+      { label: 'Telephony Settings', path: '/telephony-settings', icon: Settings },
       { label: 'Portfolio Settings', path: '/portfolio-settings', icon: Sliders },
       { label: 'Auto Allocation', path: '/auto-allocation', icon: GitBranch },
       { label: 'Administration', path: '/administration', icon: ShieldCheck },

@@ -48,6 +48,19 @@ const AdministrationPage = lazy(() =>
 const ModulePage = lazy(() =>
   import('@/features/modules/ModulePage').then((m) => ({ default: m.ModulePage })),
 );
+const CallLogPage = lazy(() =>
+  import('@/features/telephony/CallLogPage').then((m) => ({ default: m.CallLogPage })),
+);
+const SupervisorBoardPage = lazy(() =>
+  import('@/features/telephony/SupervisorBoardPage').then((m) => ({
+    default: m.SupervisorBoardPage,
+  })),
+);
+const TelephonySettingsPage = lazy(() =>
+  import('@/features/telephony/TelephonySettingsPage').then((m) => ({
+    default: m.TelephonySettingsPage,
+  })),
+);
 
 function PageLoader() {
   return (
@@ -98,8 +111,11 @@ export function App() {
             <Route path="field-work" element={<FieldWorkPage />} />
             <Route path="tasks" element={<TasksPage />} />
             <Route path="payments" element={<PaymentsPage />} />
+            <Route path="call-logs" element={<CallLogPage />} />
+            <Route path="supervisor-board" element={<SupervisorBoardPage />} />
             <Route path="reports" element={<ReportsPage />} />
             <Route path="history" element={<HistoryPage />} />
+            <Route path="telephony-settings" element={<TelephonySettingsPage />} />
             <Route path="portfolio-settings" element={<ModulePage moduleKey="portfolio-settings" title="Portfolio Settings" group="System" />} />
             <Route path="auto-allocation" element={<ModulePage moduleKey="auto-allocation" title="Auto Allocation" group="System" />} />
             <Route path="administration" element={<AdministrationPage />} />

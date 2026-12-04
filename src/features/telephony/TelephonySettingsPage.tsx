@@ -1,0 +1,442 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Activity,
+  PhoneIncoming,
+  Play,
+  Plus,
+  RefreshCw,
+  ShieldAlert,
+  Trash2,
+  Wifi,
+} from 'lucide-react';
+import { PageHeader } from '@/components/layout/PageHeader';
+import { Badge, Button, Card, FloatingInput } from '@/components/ui/Primitives';
+import { apiFetch } from '@/services/api';
+import { useUIStore } from '@/store/useUIStore';
+
+interface EndpointItem {
+  id: string;
+  endpointId: string;
+  username: string;
+  sipUri: string;
+  agentName: string;
+  registered: boolean;
+}
+
+interface ComplianceConfig {
+  callingHoursStart: string;
+  callingHoursEnd: string;
+  timezone: string;
+  maxDailyAttemptsPerAccount: number;
+  recordingEnabled: boolean;
+  enforceDnd: boolean;
+  enableCampaigns: boolean;
+}
+
+interface CampaignItem {
+  id: string;
+  name: string;
+  callerId: string;
+  status: string;
+  pacingCallsPerMin: number;
+  totalLeads: number;
+  dialed: number;
+  connected: number;
+  dndSkipped: number;
+}
+
+export function TelephonySettingsPage() {
+  const addToast = useUIStore((s) => s.addToast);
+  const [health, setHealth] = useState<{
+    providerMode: string;
+    registeredAgents: number;
+    totalEndpoints: number;
+    apiErrorRatePct: number;
+    lastWebhook: { event: string; receivedAt: string } | null;
+  } | null>(null);
+  const [endpoints, setEndpoints] = useState<EndpointItem[]>([]);
+  const [numbers, setNumbers] = useState<{ id: string; number: string; label: string }[]>([]);
+  const [compliance, setCompliance] = useState<ComplianceConfig | null>(null);
+  const [dndList, setDndList] = useState<string[]>([]);
+  const [campaigns, setCampaigns] = useState<CampaignItem[]>([]);
+  const [dndInput, setDndInput] = useState('');
+  const [epUser, setEpUser] = useState('');
+  const [epPass, setEpPass] = useState('');
+  const [epAgent, setEpAgent] = useState('');
+  const [campName, setCampName] = useState('');
+  const [campLeads, setCampLeads] = useState('+919820111222\n+919999990001\n+919820333444');
+
+  const load = useCallback(async () => {
+    const [h, ep, comp, camp] = await Promise.all([
+      apiFetch<typeof health>('/telephony/health'),
+      apiFetch<{ endpoints: EndpointItem[]; numbers: { id: string; number: string; label: string }[] }>(
+        '/telephony/endpoints',
+      ),
+      apiFetch<{ compliance: ComplianceConfig; dndList: string[] }>('/telephony/compliance'),
+      apiFetch<{ campaigns: CampaignItem[] }>('/telephony/campaigns'),
+    ]);
+    setHealth(h);
+    setEndpoints(ep.endpoints);
+    setNumbers(ep.numbers);
+    setCompliance(comp.compliance);
+    setDndList(comp.dndList);
+    setCampaigns(camp.campaigns);
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const handleTestConnection = async () => {
+    const res = await apiFetch<{ ok: boolean; message: string; latencyMs: number }>(
+      '/telephony/test-connection',
+      { method: 'POST' },
+    );
+    addToast({
+      title: res.ok ? 'Vobiz Connection OK' : 'Connection Failed',
+      description: `${res.message} (${res.latencyMs}ms)`,
+      variant: res.ok ? 'success' : 'error',
+    });
+  };
+
+  const handleTestWebhook = async () => {
+    await apiFetch('/telephony/test-webhook', { method: 'POST' });
+    addToast({ title: 'Test webhook recorded', variant: 'success' });
+    void load();
+  };
+
+  const handleSyncCdr = async () => {
+    const res = await apiFetch<{ synced: number; updated: number }>('/telephony/cdr/sync', {
+      method: 'POST',
+    });
+    addToast({
+      title: 'CDR Sync Complete',
+      description: `Synced ${res.synced} CDRs (${res.updated} updated).`,
+      variant: 'success',
+    });
+  };
+
+  const handleSimulateIncoming = async (missed = false, unknown = false) => {
+    await apiFetch('/telephony/calls/simulate-incoming', {
+      method: 'POST',
+      body: JSON.stringify({ missed, unknown }),
+    });
+    addToast({
+      title: missed ? 'Simulated missed call' : 'Simulated incoming call',
+      variant: 'default',
+    });
+  };
+
+  const handleSaveCompliance = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!compliance) return;
+    await apiFetch('/telephony/compliance', {
+      method: 'PATCH',
+      body: JSON.stringify(compliance),
+    });
+    addToast({ title: 'Compliance rules saved', variant: 'success' });
+  };
+
+  const handleAddDnd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dndInput.trim()) return;
+    try {
+      const res = await apiFetch<{ dndList: string[] }>('/telephony/dnd', {
+        method: 'POST',
+        body: JSON.stringify({ phone: dndInput }),
+      });
+      setDndList(res.dndList);
+      setDndInput('');
+      addToast({ title: 'Number added to DND list', variant: 'success' });
+    } catch (err) {
+      addToast({ title: err instanceof Error ? err.message : 'Invalid number', variant: 'error' });
+    }
+  };
+
+  const handleCreateEndpoint = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!epUser || !epPass || !epAgent) return;
+    await apiFetch('/telephony/endpoints', {
+      method: 'POST',
+      body: JSON.stringify({
+        username: epUser,
+        password: epPass,
+        agentId: `usr-${Date.now()}`,
+        agentName: epAgent,
+      }),
+    });
+    setEpUser('');
+    setEpPass('');
+    setEpAgent('');
+    addToast({ title: 'SIP endpoint provisioned', variant: 'success' });
+    void load();
+  };
+
+  const handleCreateCampaign = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!campName.trim()) return;
+    const leads = campLeads.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
+    await apiFetch('/telephony/campaigns', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: campName,
+        callerId: numbers[0]?.number || '+918045681001',
+        pacingCallsPerMin: 10,
+        leads,
+      }),
+    });
+    setCampName('');
+    addToast({ title: 'Campaign created (DND scrubbed)', variant: 'success' });
+    void load();
+  };
+
+  const webhookBase = `${window.location.origin}/webhooks/vobiz`;
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Telephony Settings, Compliance & Campaigns"
+        breadcrumbs={['Telephony', 'Settings']}
+        onRefresh={() => void load()}
+      />
+
+      {/* Health & Dev Simulator */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
+        <Card className="p-4">
+          <p className="text-xs text-text-muted">Provider Mode</p>
+          <p className="mt-1 text-lg font-bold uppercase text-primary">{health?.providerMode || 'mock'}</p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-xs text-text-muted">SIP Registered Agents</p>
+          <p className="mt-1 text-lg font-bold text-emerald-600">
+            {health?.registeredAgents ?? 0} / {health?.totalEndpoints ?? 0}
+          </p>
+        </Card>
+        <Card className="p-4">
+          <p className="text-xs text-text-muted">API Error Rate</p>
+          <p className="mt-1 text-lg font-bold text-text">{health?.apiErrorRatePct ?? 0}%</p>
+        </Card>
+        <Card className="flex flex-wrap items-center gap-2 p-4">
+          <Button size="sm" variant="outline" onClick={() => void handleTestConnection()}>
+            <Wifi className="h-3.5 w-3.5" /> Test Vobiz
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => void handleSyncCdr()}>
+            <RefreshCw className="h-3.5 w-3.5" /> Sync CDRs
+          </Button>
+          <Button size="sm" onClick={() => void handleSimulateIncoming(false, false)}>
+            <PhoneIncoming className="h-3.5 w-3.5" /> Simulate Incoming
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => void handleSimulateIncoming(true, false)}>
+            Simulate Missed
+          </Button>
+        </Card>
+      </div>
+
+      {/* Webhooks & Numbers */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <Card className="p-5 space-y-3 text-xs">
+          <div className="flex items-center justify-between">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-text">
+              <Activity className="h-4 w-4 text-primary" /> Vobiz Webhook URLs
+            </h2>
+            <Button size="sm" variant="outline" onClick={() => void handleTestWebhook()}>
+              Test Webhook
+            </Button>
+          </div>
+          <div className="space-y-1.5 rounded-xl border border-border bg-bg p-3 font-mono text-[11px]">
+            <p>Answer URL: {webhookBase}/answer</p>
+            <p>Hangup URL: {webhookBase}/hangup</p>
+            <p>Status URL: {webhookBase}/status</p>
+            <p>Recording URL: {webhookBase}/recording</p>
+          </div>
+          <h3 className="pt-2 font-semibold text-text">Owned Vobiz Caller IDs</h3>
+          <div className="space-y-1.5">
+            {numbers.map((n) => (
+              <div key={n.id} className="flex items-center justify-between rounded-lg border border-border p-2.5">
+                <span className="font-semibold text-primary">{n.number}</span>
+                <span className="text-text-muted">{n.label}</span>
+              </div>
+            ))}
+          </div>
+        </Card>
+
+        {/* Compliance & DND */}
+        <Card className="p-5 space-y-4 text-xs">
+          <h2 className="flex items-center gap-2 text-base font-semibold text-text">
+            <ShieldAlert className="h-4 w-4 text-amber-500" /> India Collections Compliance &amp; DND
+          </h2>
+          {compliance && (
+            <form onSubmit={handleSaveCompliance} className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-text-muted">Calling Start (IST)</label>
+                <input
+                  type="time"
+                  value={compliance.callingHoursStart}
+                  onChange={(e) => setCompliance({ ...compliance, callingHoursStart: e.target.value })}
+                  className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-2.5"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-text-muted">Calling End (IST)</label>
+                <input
+                  type="time"
+                  value={compliance.callingHoursEnd}
+                  onChange={(e) => setCompliance({ ...compliance, callingHoursEnd: e.target.value })}
+                  className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-2.5"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-text-muted">Max Attempts / Day</label>
+                <input
+                  type="number"
+                  value={compliance.maxDailyAttemptsPerAccount}
+                  onChange={(e) =>
+                    setCompliance({ ...compliance, maxDailyAttemptsPerAccount: Number(e.target.value) })
+                  }
+                  className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-2.5"
+                />
+              </div>
+              <div className="flex flex-col justify-center gap-1.5">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={compliance.recordingEnabled}
+                    onChange={(e) => setCompliance({ ...compliance, recordingEnabled: e.target.checked })}
+                  />
+                  Call Recording Enabled
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={compliance.enforceDnd}
+                    onChange={(e) => setCompliance({ ...compliance, enforceDnd: e.target.checked })}
+                  />
+                  Enforce DND Scrub
+                </label>
+              </div>
+              <Button type="submit" size="sm" className="col-span-2">
+                Save Compliance Rules
+              </Button>
+            </form>
+          )}
+
+          <form onSubmit={handleAddDnd} className="flex gap-2 border-t border-border pt-3">
+            <input
+              type="text"
+              placeholder="Add DND number (+91...)"
+              value={dndInput}
+              onChange={(e) => setDndInput(e.target.value)}
+              className="flex-1 rounded-lg border border-border bg-bg px-2.5 py-2"
+            />
+            <Button type="submit" size="sm" variant="outline">
+              Add DND
+            </Button>
+          </form>
+          <div className="flex flex-wrap gap-1.5">
+            {dndList.map((num) => (
+              <span
+                key={num}
+                className="inline-flex items-center gap-1 rounded-full border border-danger/30 bg-danger/10 px-2.5 py-1 text-[11px] font-medium text-danger"
+              >
+                {num}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await apiFetch<{ dndList: string[] }>(
+                      `/telephony/dnd/${encodeURIComponent(num)}`,
+                      { method: 'DELETE' },
+                    );
+                    setDndList(res.dndList);
+                  }}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        </Card>
+      </div>
+
+      {/* SIP Endpoints & Campaigns */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <Card className="p-5 space-y-4 text-xs">
+          <h2 className="text-base font-semibold text-text">SIP Endpoints ({endpoints.length})</h2>
+          <form onSubmit={handleCreateEndpoint} className="grid grid-cols-3 gap-2">
+            <FloatingInput label="Username" value={epUser} onChange={(e) => setEpUser(e.target.value)} />
+            <FloatingInput label="Password" type="password" value={epPass} onChange={(e) => setEpPass(e.target.value)} />
+            <FloatingInput label="Agent Name" value={epAgent} onChange={(e) => setEpAgent(e.target.value)} />
+            <Button type="submit" size="sm" className="col-span-3">
+              <Plus className="h-3.5 w-3.5" /> Create Endpoint
+            </Button>
+          </form>
+          <div className="max-h-56 space-y-2 overflow-y-auto">
+            {endpoints.map((ep) => (
+              <div key={ep.id} className="flex items-center justify-between rounded-lg border border-border p-2.5">
+                <div>
+                  <p className="font-semibold text-text">{ep.agentName}</p>
+                  <p className="text-[11px] text-text-muted">{ep.sipUri}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Badge variant={ep.registered ? 'success' : 'warning'}>
+                    {ep.registered ? 'Registered' : 'Offline'}
+                  </Badge>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await apiFetch(`/telephony/endpoints/${ep.id}`, { method: 'DELETE' });
+                      void load();
+                    }}
+                    className="text-text-muted hover:text-danger"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+
+        {compliance?.enableCampaigns && (
+          <Card className="p-5 space-y-4 text-xs">
+            <h2 className="text-base font-semibold text-text">Bulk Outbound Campaigns (DND Scrubbed)</h2>
+            <form onSubmit={handleCreateCampaign} className="space-y-2">
+              <FloatingInput label="Campaign Name" value={campName} onChange={(e) => setCampName(e.target.value)} />
+              <textarea
+                rows={2}
+                value={campLeads}
+                onChange={(e) => setCampLeads(e.target.value)}
+                placeholder="Paste phone numbers (one per line or CSV)..."
+                className="w-full rounded-lg border border-border bg-bg p-2.5 text-xs"
+              />
+              <Button type="submit" size="sm" className="w-full">
+                Create &amp; Scrub Campaign
+              </Button>
+            </form>
+            <div className="space-y-2">
+              {campaigns.map((c) => (
+                <div key={c.id} className="flex items-center justify-between rounded-lg border border-border p-3">
+                  <div>
+                    <p className="font-semibold text-text">{c.name}</p>
+                    <p className="text-[11px] text-text-muted">
+                      Leads: {c.totalLeads} • Dialed: {c.dialed} • Connected: {c.connected} • DND Skipped: {c.dndSkipped}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      await apiFetch(`/telephony/campaigns/${c.id}/toggle`, { method: 'POST' });
+                      void load();
+                    }}
+                  >
+                    <Play className="h-3 w-3" /> {c.status === 'Running' ? 'Pause' : 'Run'}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </Card>
+        )}
+      </div>
+    </div>
+  );
+}

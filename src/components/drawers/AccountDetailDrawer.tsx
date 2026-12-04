@@ -10,6 +10,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { Badge, Button, Drawer, Skeleton } from '@/components/ui/Primitives';
+import { ClickToCallButton } from '@/components/telephony/ClickToCallButton';
 import { apiFetch } from '@/services/api';
 import { useUIStore } from '@/store/useUIStore';
 import { AccountDetailPayload, DispositionCode } from '@/types';
@@ -133,8 +134,12 @@ export function AccountDetailDrawer({
             <div className="mt-3 grid grid-cols-2 gap-3">
               <div>
                 <p className="text-text-muted">Primary / Alt Phone</p>
-                <p className="font-medium text-text">{detail.account.phone}</p>
-                {detail.account.altPhone && <p className="text-text-muted">{detail.account.altPhone}</p>}
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                  <ClickToCallButton phone={detail.account.phone} accountId={detail.account.id} />
+                  {detail.account.altPhone && (
+                    <ClickToCallButton phone={detail.account.altPhone} accountId={detail.account.id} />
+                  )}
+                </div>
               </div>
               <div>
                 <p className="text-text-muted">Location</p>

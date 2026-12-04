@@ -1,0 +1,271 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Download, FileSpreadsheet, Play, PhoneIncoming, PhoneOutgoing, Search } from 'lucide-react';
+import { PageHeader } from '@/components/layout/PageHeader';
+import { Badge, Button, Card, Skeleton } from '@/components/ui/Primitives';
+import { apiFetch } from '@/services/api';
+import { useAuthStore } from '@/store/useAuthStore';
+import { useUIStore } from '@/store/useUIStore';
+import { TelephonyCall } from '@/store/useTelephonyStore';
+import { exportToCsv, exportToExcel } from '@/lib/utils';
+
+interface TelephonyReport {
+  summary: {
+    totalCalls: number;
+    connectRatePct: number;
+    missedRatePct: number;
+    avgHandleTimeSec: number;
+    totalTalkMin: number;
+    avgCostInr: number;
+  };
+}
+
+export function CallLogPage() {
+  const user = useAuthStore((s) => s.user);
+  const token = useAuthStore((s) => s.token);
+  const addToast = useUIStore((s) => s.addToast);
+
+  const [calls, setCalls] = useState<TelephonyCall[]>([]);
+  const [report, setReport] = useState<TelephonyReport | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [direction, setDirection] = useState('all');
+  const [status, setStatus] = useState('all');
+  const [search, setSearch] = useState('');
+  const [playingUuid, setPlayingUuid] = useState<string | null>(null);
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [callsRes, repRes] = await Promise.all([
+        apiFetch<{ calls: TelephonyCall[] }>(
+          `/telephony/calls?direction=${direction}&status=${status}&search=${encodeURIComponent(search)}`,
+        ),
+        apiFetch<TelephonyReport>('/telephony/reports'),
+      ]);
+      setCalls(callsRes.calls);
+      setReport(repRes);
+    } finally {
+      setLoading(false);
+    }
+  }, [direction, status, search]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const handlePlayRecording = async (callUuid: string) => {
+    try {
+      const res = await fetch(`/api/telephony/recordings/${encodeURIComponent(callUuid)}/stream`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'Unable to load recording');
+      }
+      const blob = await res.blob();
+      if (audioUrl) URL.revokeObjectURL(audioUrl);
+      const url = URL.createObjectURL(blob);
+      setAudioUrl(url);
+      setPlayingUuid(callUuid);
+    } catch (err) {
+      addToast({
+        title: 'Playback blocked',
+        description: err instanceof Error ? err.message : 'Permission denied',
+        variant: 'error',
+      });
+    }
+  };
+
+  const exportRows = calls.map((c) => ({
+    CallUUID: c.callUuid,
+    Direction: c.direction,
+    From: c.maskedFrom,
+    To: c.maskedTo,
+    Account: c.accountNumber || '-',
+    Customer: c.customerName || '-',
+    Agent: c.agentName || '-',
+    Status: c.status,
+    Disposition: c.disposition || '-',
+    DurationSec: c.durationSec,
+    CostINR: c.costInr,
+    StartedAt: c.startedAt,
+  }));
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Call Logs & Recordings"
+        breadcrumbs={['Telephony', 'Call Logs']}
+        onRefresh={() => void load()}
+        refreshing={loading}
+      />
+
+      {report && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          {[
+            { label: 'Total Calls', value: report.summary.totalCalls },
+            { label: 'Connect Rate', value: `${report.summary.connectRatePct}%` },
+            { label: 'Missed Rate', value: `${report.summary.missedRatePct}%` },
+            { label: 'Avg Handle Time', value: `${report.summary.avgHandleTimeSec}s` },
+            { label: 'Total Talk Time', value: `${report.summary.totalTalkMin}m` },
+            { label: 'Avg Cost / Call', value: `₹${report.summary.avgCostInr}` },
+          ].map((stat) => (
+            <Card key={stat.label} className="p-3.5">
+              <p className="text-[11px] text-text-muted">{stat.label}</p>
+              <p className="mt-1 text-lg font-bold text-text">{stat.value}</p>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      {playingUuid && audioUrl && (
+        <Card className="flex flex-wrap items-center justify-between gap-3 border-primary/30 p-4">
+          <div className="text-xs">
+            <p className="font-semibold text-text">Playing Recording: {playingUuid}</p>
+            <p className="text-text-muted">Access logged in immutable compliance audit trail.</p>
+          </div>
+          <audio controls autoPlay src={audioUrl} className="h-9 max-w-xs" />
+        </Card>
+      )}
+
+      <Card className="p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter direction"
+              value={direction}
+              onChange={(e) => setDirection(e.target.value)}
+              className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3 text-xs"
+            >
+              <option value="all">All Directions</option>
+              <option value="outbound">Outbound</option>
+              <option value="inbound">Inbound</option>
+            </select>
+            <select
+              aria-label="Filter call status"
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
+              className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3 text-xs"
+            >
+              <option value="all">All Statuses</option>
+              <option value="completed">Completed</option>
+              <option value="missed">Missed</option>
+              <option value="in-progress">In Progress</option>
+              <option value="ringing">Ringing</option>
+            </select>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-text-muted" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search account, agent..."
+                className="min-h-[40px] rounded-control border border-border bg-bg-surface pl-8 pr-3 text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={() => exportToCsv(exportRows, 'collectiq-call-logs')}>
+              <Download className="h-3.5 w-3.5" /> CSV
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => exportToExcel(exportRows, 'collectiq-call-logs', 'CallLogs')}>
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" /> XLSX
+            </Button>
+          </div>
+        </div>
+      </Card>
+
+      <Card className="p-5">
+        {loading ? (
+          <div className="space-y-2">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <Skeleton key={i} className="h-12 w-full" />
+            ))}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-border text-text-muted">
+                  <th className="py-2.5 pr-3 font-medium">Direction</th>
+                  <th className="py-2.5 pr-3 font-medium">From / To</th>
+                  <th className="py-2.5 pr-3 font-medium">Account / Customer</th>
+                  <th className="py-2.5 pr-3 font-medium">Agent</th>
+                  <th className="py-2.5 pr-3 font-medium">Status</th>
+                  <th className="py-2.5 pr-3 font-medium">Disposition</th>
+                  <th className="py-2.5 pr-3 font-medium">Duration</th>
+                  <th className="py-2.5 text-right font-medium">Recording</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {calls.map((c) => (
+                  <tr key={c.id} className="hover:bg-bg-muted/50">
+                    <td className="py-3 pr-3">
+                      <span className="inline-flex items-center gap-1 capitalize">
+                        {c.direction === 'inbound' ? (
+                          <PhoneIncoming className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <PhoneOutgoing className="h-3.5 w-3.5 text-primary" />
+                        )}
+                        {c.direction}
+                      </span>
+                    </td>
+                    <td className="py-3 pr-3 font-mono text-[11px]">
+                      {c.direction === 'inbound' ? c.maskedFrom : c.maskedTo}
+                    </td>
+                    <td className="py-3 pr-3">
+                      <p className="font-semibold text-text">{c.accountNumber || 'Unknown Lead'}</p>
+                      <p className="text-[11px] text-text-muted">{c.customerName || '-'}</p>
+                    </td>
+                    <td className="py-3 pr-3">{c.agentName || '-'}</td>
+                    <td className="py-3 pr-3">
+                      <Badge
+                        variant={
+                          c.status === 'completed'
+                            ? 'success'
+                            : c.status === 'missed'
+                              ? 'danger'
+                              : 'warning'
+                        }
+                      >
+                        {c.status}
+                      </Badge>
+                    </td>
+                    <td className="py-3 pr-3">{c.disposition || '-'}</td>
+                    <td className="py-3 pr-3 tabular-nums">{c.durationSec}s</td>
+                    <td className="py-3 text-right">
+                      {c.recordingReady ? (
+                        <div className="inline-flex gap-1">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void handlePlayRecording(c.callUuid)}
+                          >
+                            <Play className="h-3 w-3" /> Play
+                          </Button>
+                          {user?.role === 'Admin' && (
+                            <a
+                              href={`/api/telephony/recordings/${encodeURIComponent(c.callUuid)}/stream`}
+                              download={`${c.callUuid}.wav`}
+                              className="inline-flex min-h-[36px] items-center rounded-lg border border-border px-2 hover:bg-bg-muted"
+                              title="Download WAV"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                            </a>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-text-muted">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}

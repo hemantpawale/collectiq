@@ -1,0 +1,177 @@
+import { create } from 'zustand';
+import { apiFetch } from '@/services/api';
+import { useUIStore } from './useUIStore';
+
+export interface TelephonyCall {
+  id: string;
+  callUuid: string;
+  direction: 'outbound' | 'inbound';
+  from: string;
+  to: string;
+  maskedTo: string;
+  maskedFrom: string;
+  accountId?: string;
+  accountNumber?: string;
+  customerName?: string;
+  overdueAmount?: number;
+  agentId?: string;
+  agentName?: string;
+  campaign?: string;
+  status: string;
+  disposition?: string;
+  wrapUpNotes?: string;
+  startedAt: string;
+  answeredAt?: string;
+  endedAt?: string;
+  durationSec: number;
+  billsec: number;
+  costInr: number;
+  recordingUrl?: string;
+  recordingReady: boolean;
+  supervisorMode?: string;
+  mosScore?: number;
+}
+
+export interface VobizNumberOption {
+  id: string;
+  number: string;
+  label: string;
+  campaignDefault?: string;
+}
+
+interface TelephonyState {
+  providerMode: 'mock' | 'vobiz';
+  sipStatus: 'unregistered' | 'registering' | 'registered' | 'error';
+  sipError: string | null;
+  micPermission: 'granted' | 'denied' | 'prompt';
+  softphoneOpen: boolean;
+  activeCall: TelephonyCall | null;
+  incomingCall: TelephonyCall | null;
+  wrapUpCall: TelephonyCall | null;
+  callerId: string;
+  numbers: VobizNumberOption[];
+  muted: boolean;
+  onHold: boolean;
+  callStatusOverride: 'Available' | 'On Call' | 'Wrap-up' | null;
+  setSoftphoneOpen: (v: boolean) => void;
+  setSipStatus: (s: TelephonyState['sipStatus'], err?: string | null) => void;
+  setMicPermission: (p: TelephonyState['micPermission']) => void;
+  setConfig: (cfg: { providerMode: 'mock' | 'vobiz'; numbers: VobizNumberOption[] }) => void;
+  setCallerId: (num: string) => void;
+  setActiveCall: (call: TelephonyCall | null) => void;
+  setIncomingCall: (call: TelephonyCall | null) => void;
+  setWrapUpCall: (call: TelephonyCall | null) => void;
+  setMuted: (m: boolean) => void;
+  setOnHold: (h: boolean) => void;
+  setCallStatusOverride: (s: TelephonyState['callStatusOverride']) => void;
+  dialOutbound: (params: { to: string; accountId?: string }) => Promise<void>;
+  hangupActiveCall: () => Promise<void>;
+  answerIncomingCall: () => Promise<void>;
+  rejectIncomingCall: () => Promise<void>;
+}
+
+export const useTelephonyStore = create<TelephonyState>((set, get) => ({
+  providerMode: 'mock',
+  sipStatus: 'registered',
+  sipError: null,
+  micPermission: 'granted',
+  softphoneOpen: false,
+  activeCall: null,
+  incomingCall: null,
+  wrapUpCall: null,
+  callerId: '+918045681001',
+  numbers: [],
+  muted: false,
+  onHold: false,
+  callStatusOverride: null,
+
+  setSoftphoneOpen: (softphoneOpen) => set({ softphoneOpen }),
+  setSipStatus: (sipStatus, sipError = null) => set({ sipStatus, sipError }),
+  setMicPermission: (micPermission) => set({ micPermission }),
+  setConfig: ({ providerMode, numbers }) =>
+    set((s) => ({
+      providerMode,
+      numbers,
+      callerId: numbers[0]?.number || s.callerId,
+    })),
+  setCallerId: (callerId) => set({ callerId }),
+  setActiveCall: (activeCall) => set({ activeCall }),
+  setIncomingCall: (incomingCall) => set({ incomingCall }),
+  setWrapUpCall: (wrapUpCall) => set({ wrapUpCall }),
+  setMuted: (muted) => set({ muted }),
+  setOnHold: (onHold) => set({ onHold }),
+  setCallStatusOverride: (callStatusOverride) => set({ callStatusOverride }),
+
+  dialOutbound: async ({ to, accountId }) => {
+    const { callerId, sipStatus, micPermission } = get();
+    try {
+      const res = await apiFetch<{ call: TelephonyCall }>('/telephony/calls/outbound', {
+        method: 'POST',
+        body: JSON.stringify({
+          to,
+          from: callerId,
+          accountId,
+          sipRegistered: sipStatus === 'registered',
+          micGranted: micPermission !== 'denied',
+        }),
+      });
+      set({
+        activeCall: res.call,
+        softphoneOpen: true,
+        muted: false,
+        onHold: false,
+        callStatusOverride: 'On Call',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to place call';
+      useUIStore.getState().addToast({ title: 'Call blocked', description: msg, variant: 'error' });
+      set({ softphoneOpen: true });
+      throw err;
+    }
+  },
+
+  hangupActiveCall: async () => {
+    const { activeCall } = get();
+    if (!activeCall) return;
+    const res = await apiFetch<{ call: TelephonyCall }>(
+      `/telephony/calls/${encodeURIComponent(activeCall.callUuid)}/hangup`,
+      { method: 'POST' },
+    );
+    set({
+      activeCall: null,
+      wrapUpCall: res.call || activeCall,
+      muted: false,
+      onHold: false,
+      callStatusOverride: 'Wrap-up',
+    });
+  },
+
+  answerIncomingCall: async () => {
+    const { incomingCall } = get();
+    if (!incomingCall) return;
+    const res = await apiFetch<{ call: TelephonyCall }>(
+      `/telephony/calls/${encodeURIComponent(incomingCall.callUuid)}/answer`,
+      { method: 'POST' },
+    );
+    set({
+      incomingCall: null,
+      activeCall: res.call,
+      softphoneOpen: true,
+      callStatusOverride: 'On Call',
+    });
+  },
+
+  rejectIncomingCall: async () => {
+    const { incomingCall } = get();
+    if (!incomingCall) return;
+    await apiFetch(`/telephony/calls/${encodeURIComponent(incomingCall.callUuid)}/reject`, {
+      method: 'POST',
+    });
+    set({ incomingCall: null, callStatusOverride: null });
+    useUIStore.getState().addToast({
+      title: 'Missed call logged',
+      description: 'Callback task created automatically.',
+      variant: 'warning',
+    });
+  },
+}));

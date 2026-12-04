@@ -34,6 +34,7 @@ import {
 import { MultiSelect } from '@/components/ui/MultiSelect';
 import { AccountDetailDrawer } from '@/components/drawers/AccountDetailDrawer';
 import { AgentDetailDrawer } from '@/components/drawers/AgentDetailDrawer';
+import { ClickToCallButton } from '@/components/telephony/ClickToCallButton';
 import { KpiCard } from './components/KpiCard';
 import { DpSummaryCard } from './components/DpSummaryCard';
 import { useDebounce } from '@/hooks/useDebounce';
@@ -195,9 +196,9 @@ export function DashboardPage() {
       columnHelper.accessor('customerName', {
         header: 'Customer',
         cell: (info) => (
-          <div>
+          <div className="space-y-1">
             <p className="font-medium text-text">{info.getValue()}</p>
-            <p className="text-[11px] text-text-muted">{info.row.original.phone}</p>
+            <ClickToCallButton phone={info.row.original.phone} accountId={info.row.original.id} />
           </div>
         ),
       }),
