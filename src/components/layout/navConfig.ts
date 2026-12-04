@@ -1,0 +1,91 @@
+import {
+  Activity,
+  Award,
+  BarChart3,
+  CheckSquare,
+  CreditCard,
+  FileBarChart2,
+  GitBranch,
+  History,
+  LayoutDashboard,
+  MapPin,
+  PhoneCall,
+  Radio,
+  Search,
+  Settings,
+  ShieldCheck,
+  Sliders,
+  Target,
+  Users,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+
+export interface NavItem {
+  label: string;
+  path: string;
+  icon: LucideIcon;
+  children?: { label: string; path: string }[];
+}
+
+export interface NavGroup {
+  title: string;
+  items: NavItem[];
+}
+
+export const NAV_GROUPS: NavGroup[] = [
+  {
+    title: 'Overview',
+    items: [
+      {
+        label: 'Dashboard',
+        path: '/',
+        icon: LayoutDashboard,
+        children: [
+          { label: 'Dashboard', path: '/' },
+          { label: 'Analysis', path: '/analysis' },
+          { label: 'Search AC', path: '/search-ac' },
+          { label: 'Search CR', path: '/search-cr' },
+        ],
+      },
+      { label: 'Allocations', path: '/allocations', icon: Users },
+    ],
+  },
+  {
+    title: 'Smart Suite',
+    items: [
+      { label: 'Smart Rewards', path: '/smart-rewards', icon: Award },
+      { label: 'SmartRMI', path: '/smart-rmi', icon: Radio },
+      { label: 'Assessment', path: '/assessment', icon: Activity },
+      { label: 'Milestone', path: '/milestone', icon: Target },
+      { label: 'SmartOBD', path: '/smart-obd', icon: PhoneCall },
+    ],
+  },
+  {
+    title: 'Operations',
+    items: [
+      { label: 'Field Work', path: '/field-work', icon: MapPin },
+      { label: 'Tasks', path: '/tasks', icon: CheckSquare },
+      { label: 'Payments', path: '/payments', icon: CreditCard },
+      { label: 'Reports', path: '/reports', icon: FileBarChart2 },
+      { label: 'History', path: '/history', icon: History },
+    ],
+  },
+  {
+    title: 'System',
+    items: [
+      { label: 'Portfolio Settings', path: '/portfolio-settings', icon: Sliders },
+      { label: 'Auto Allocation', path: '/auto-allocation', icon: GitBranch },
+      { label: 'Administration', path: '/administration', icon: ShieldCheck },
+    ],
+  },
+];
+
+export const FLAT_ROUTES = NAV_GROUPS.flatMap((g) =>
+  g.items.flatMap((item) =>
+    item.children
+      ? item.children.map((c) => ({ label: c.label, path: c.path, group: g.title }))
+      : [{ label: item.label, path: item.path, group: g.title }],
+  ),
+);
+
+export { BarChart3, Search, Settings };

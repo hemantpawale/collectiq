@@ -1,0 +1,103 @@
+import { useEffect, useState } from 'react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { PageHeader } from '@/components/layout/PageHeader';
+import { Card, ErrorState, Skeleton } from '@/components/ui/Primitives';
+import { apiFetch } from '@/services/api';
+
+interface AnalysisData {
+  bucketRecovery: { bucket: string; accounts: number; overdueLakhs: number; ptpLakhs: number }[];
+  hourlyTrend: { hour: string; calls: number; ptp: number }[];
+}
+
+export function AnalysisPage() {
+  const [data, setData] = useState<AnalysisData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await apiFetch<AnalysisData>('/dashboard/analysis');
+      setData(res);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to load analysis');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Portfolio & Dialer Analysis"
+        breadcrumbs={['Dashboard', 'Analysis']}
+        onRefresh={() => void load()}
+        refreshing={loading}
+      />
+
+      {error && <ErrorState message={error} onRetry={() => void load()} />}
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <Card className="p-5">
+          <h2 className="mb-1 text-base font-semibold text-text">Bucket Overdue vs PTP (₹ Lakhs)</h2>
+          <p className="mb-4 text-xs text-text-muted">Comparison across delinquency buckets</p>
+          {loading || !data ? (
+            <Skeleton className="h-72 w-full" />
+          ) : (
+            <div className="h-72 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data.bucketRecovery}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
+                  <XAxis dataKey="bucket" stroke="var(--color-text-muted)" fontSize={12} />
+                  <YAxis stroke="var(--color-text-muted)" fontSize={12} />
+                  <Tooltip />
+                  <Legend />
+                  <Bar dataKey="overdueLakhs" name="Overdue (₹L)" fill="#0B5C8E" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="ptpLakhs" name="PTP Commitment (₹L)" fill="#10B981" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </Card>
+
+        <Card className="p-5">
+          <h2 className="mb-1 text-base font-semibold text-text">Hourly Call &amp; PTP Velocity</h2>
+          <p className="mb-4 text-xs text-text-muted">Contact-center hourly conversion trend</p>
+          {loading || !data ? (
+            <Skeleton className="h-72 w-full" />
+          ) : (
+            <div className="h-72 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={data.hourlyTrend}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
+                  <XAxis dataKey="hour" stroke="var(--color-text-muted)" fontSize={12} />
+                  <YAxis stroke="var(--color-text-muted)" fontSize={12} />
+                  <Tooltip />
+                  <Legend />
+                  <Line type="monotone" dataKey="calls" name="Calls Handled" stroke="#0891B2" strokeWidth={2.5} />
+                  <Line type="monotone" dataKey="ptp" name="PTPs Secured" stroke="#F59E0B" strokeWidth={2.5} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </Card>
+      </div>
+    </div>
+  );
+}

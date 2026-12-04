@@ -1,0 +1,123 @@
+import 'dotenv/config';
+import express from 'express';
+import http from 'http';
+import path from 'path';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
+import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import { Server as SocketIOServer } from 'socket.io';
+import authRoutes from './routes/auth.ts';
+import dashboardRoutes from './routes/dashboard.ts';
+import accountRoutes from './routes/accounts.ts';
+import operationsRoutes from './routes/operations.ts';
+import { setupRealtime } from './socket/realtime.ts';
+import { mockDb } from './data/mockDb.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT || 3000);
+const NODE_ENV = process.env.NODE_ENV || 'development';
+const CORS_ORIGIN = process.env.CORS_ORIGIN || process.env.CLIENT_ORIGIN || '';
+
+function ensureSeeded() {
+  if (mockDb.accounts.length === 0 || mockDb.users.length === 0) {
+    console.warn('[Seed] Repository empty on startup — check mockDb initialization');
+  } else {
+    console.log(
+      `[Seed] Ready (${mockDb.accounts.length} accounts, ${mockDb.users.length} users, ${mockDb.agents.length} agents)`,
+    );
+  }
+}
+
+ensureSeeded();
+
+const app = express();
+const server = http.createServer(app);
+
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  }),
+);
+
+const allowedOrigins = CORS_ORIGIN
+  ? CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean)
+  : ['http://localhost:5173', 'http://127.0.0.1:5173', `http://localhost:${PORT}`];
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
+        callback(null, true);
+      } else {
+        callback(null, true);
+      }
+    },
+    credentials: true,
+  }),
+);
+
+app.use(express.json({ limit: '1mb' }));
+
+const apiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+app.use('/api', apiLimiter);
+
+// Health checks (before static fallback)
+app.get('/healthz', (_req, res) => {
+  res.status(200).send('OK');
+});
+
+app.get('/api/health', (_req, res) => {
+  res.json({ status: 'ok', service: 'collectiq-api', env: NODE_ENV, timestamp: new Date().toISOString() });
+});
+
+// API Routes
+app.use('/api/auth', authRoutes);
+app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/accounts', accountRoutes);
+app.use('/api', operationsRoutes);
+
+// Socket.IO
+const io = new SocketIOServer(server, {
+  cors: {
+    origin: allowedOrigins,
+    credentials: true,
+  },
+});
+
+const ticker = setupRealtime(io);
+
+// Serve built client static files & SPA fallback
+const clientDistDir = path.resolve(__dirname, '../../dist');
+if (fs.existsSync(path.join(clientDistDir, 'index.html'))) {
+  app.use(express.static(clientDistDir));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api') || req.path.startsWith('/socket.io')) {
+      return next();
+    }
+    res.sendFile(path.join(clientDistDir, 'index.html'));
+  });
+}
+
+app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error('[API Error]', err.message);
+  res.status(500).json({ error: 'Internal server error' });
+});
+
+process.on('SIGTERM', () => {
+  clearInterval(ticker);
+  server.close();
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`CollectIQ (${NODE_ENV}) listening on http://0.0.0.0:${PORT}`);
+});

@@ -1,0 +1,114 @@
+import { lazy, Suspense, useEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AppShell } from '@/components/layout/AppShell';
+import { Skeleton } from '@/components/ui/Primitives';
+import { useAuthStore } from '@/store/useAuthStore';
+import { useUIStore } from '@/store/useUIStore';
+import { LoginPage } from '@/features/auth/LoginPage';
+
+const DashboardPage = lazy(() =>
+  import('@/features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage })),
+);
+const DashboardAccountsPage = lazy(() =>
+  import('@/features/dashboard/DashboardAccountsPage').then((m) => ({
+    default: m.DashboardAccountsPage,
+  })),
+);
+const AnalysisPage = lazy(() =>
+  import('@/features/dashboard/AnalysisPage').then((m) => ({ default: m.AnalysisPage })),
+);
+const SearchAccountsPage = lazy(() =>
+  import('@/features/dashboard/SearchAccountsPage').then((m) => ({
+    default: m.SearchAccountsPage,
+  })),
+);
+const AllocationsPage = lazy(() =>
+  import('@/features/allocations/AllocationsPage').then((m) => ({ default: m.AllocationsPage })),
+);
+const FieldWorkPage = lazy(() =>
+  import('@/features/field-work/FieldWorkPage').then((m) => ({ default: m.FieldWorkPage })),
+);
+const TasksPage = lazy(() =>
+  import('@/features/tasks/TasksPage').then((m) => ({ default: m.TasksPage })),
+);
+const PaymentsPage = lazy(() =>
+  import('@/features/payments/PaymentsPage').then((m) => ({ default: m.PaymentsPage })),
+);
+const ReportsPage = lazy(() =>
+  import('@/features/reports/ReportsPage').then((m) => ({ default: m.ReportsPage })),
+);
+const HistoryPage = lazy(() =>
+  import('@/features/history/HistoryPage').then((m) => ({ default: m.HistoryPage })),
+);
+const AdministrationPage = lazy(() =>
+  import('@/features/admin/AdministrationPage').then((m) => ({
+    default: m.AdministrationPage,
+  })),
+);
+const ModulePage = lazy(() =>
+  import('@/features/modules/ModulePage').then((m) => ({ default: m.ModulePage })),
+);
+
+function PageLoader() {
+  return (
+    <div className="space-y-4">
+      <Skeleton className="h-10 w-64" />
+      <Skeleton className="h-64 w-full rounded-card" />
+    </div>
+  );
+}
+
+function ProtectedRoute({ children }: { children: React.ReactNode }) {
+  const token = useAuthStore((s) => s.token);
+  if (!token) return <Navigate to="/login" replace />;
+  return <>{children}</>;
+}
+
+export function App() {
+  const theme = useUIStore((s) => s.theme);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
+
+  return (
+    <BrowserRouter>
+      <Suspense fallback={<PageLoader />}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route
+            path="/"
+            element={
+              <ProtectedRoute>
+                <AppShell />
+              </ProtectedRoute>
+            }
+          >
+            <Route index element={<DashboardPage />} />
+            <Route path="dashboard/accounts" element={<DashboardAccountsPage />} />
+            <Route path="analysis" element={<AnalysisPage />} />
+            <Route path="search-ac" element={<SearchAccountsPage mode="AC" />} />
+            <Route path="search-cr" element={<SearchAccountsPage mode="CR" />} />
+            <Route path="allocations" element={<AllocationsPage />} />
+            <Route path="smart-rewards" element={<ModulePage moduleKey="smart-rewards" title="Smart Rewards" group="Smart Suite" />} />
+            <Route path="smart-rmi" element={<ModulePage moduleKey="smart-rmi" title="SmartRMI" group="Smart Suite" />} />
+            <Route path="assessment" element={<ModulePage moduleKey="assessment" title="Assessment" group="Smart Suite" />} />
+            <Route path="milestone" element={<ModulePage moduleKey="milestone" title="Milestone" group="Smart Suite" />} />
+            <Route path="smart-obd" element={<ModulePage moduleKey="smart-obd" title="SmartOBD" group="Smart Suite" />} />
+            <Route path="field-work" element={<FieldWorkPage />} />
+            <Route path="tasks" element={<TasksPage />} />
+            <Route path="payments" element={<PaymentsPage />} />
+            <Route path="reports" element={<ReportsPage />} />
+            <Route path="history" element={<HistoryPage />} />
+            <Route path="portfolio-settings" element={<ModulePage moduleKey="portfolio-settings" title="Portfolio Settings" group="System" />} />
+            <Route path="auto-allocation" element={<ModulePage moduleKey="auto-allocation" title="Auto Allocation" group="System" />} />
+            <Route path="administration" element={<AdministrationPage />} />
+          </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
+    </BrowserRouter>
+  );
+}
+
+export default App;

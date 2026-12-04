@@ -1,0 +1,57 @@
+import { NextFunction, Request, Response } from 'express';
+import jwt from 'jsonwebtoken';
+import { Role, SafeUser, User } from '../types.ts';
+
+export const JWT_SECRET = process.env.JWT_SECRET || 'collectiq-dev-secret-change-in-prod';
+export const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '8h';
+
+export interface AuthPayload {
+  sub: string;
+  email: string;
+  role: Role;
+  name: string;
+}
+
+export interface AuthedRequest extends Request {
+  user?: AuthPayload;
+}
+
+export function toSafeUser(user: User): SafeUser {
+  const { passwordHash: _, ...safe } = user;
+  return safe;
+}
+
+export function sanitizeString(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[<>]/g, '').trim();
+}
+
+export function authenticate(req: AuthedRequest, res: Response, next: NextFunction): void {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Authentication required' });
+    return;
+  }
+  const token = authHeader.slice(7);
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET) as AuthPayload;
+    req.user = decoded;
+    next();
+  } catch {
+    res.status(401).json({ error: 'Invalid or expired token' });
+  }
+}
+
+export function requireRole(...roles: Role[]) {
+  return (req: AuthedRequest, res: Response, next: NextFunction): void => {
+    if (!req.user) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    if (!roles.includes(req.user.role)) {
+      res.status(403).json({ error: `Requires role: ${roles.join(' or ')}` });
+      return;
+    }
+    next();
+  };
+}

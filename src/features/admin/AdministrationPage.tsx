@@ -1,0 +1,212 @@
+import { useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import { Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { PageHeader } from '@/components/layout/PageHeader';
+import { Badge, Button, Card, ConfirmDialog, FloatingInput } from '@/components/ui/Primitives';
+import { apiFetch } from '@/services/api';
+import { useUIStore } from '@/store/useUIStore';
+import { Role, SafeUser } from '@/types';
+
+const createUserSchema = z.object({
+  name: z.string().min(2, 'Name is required'),
+  email: z.string().email('Valid email required'),
+  role: z.enum(['Admin', 'Manager', 'Agent', 'FOS']),
+  team: z.string().min(2, 'Team is required'),
+});
+
+type CreateUserForm = z.infer<typeof createUserSchema>;
+
+const ROLE_PERMISSIONS: Record<Role, string[]> = {
+  Admin: ['All Modules', 'User CRUD', 'Bulk Allocation', 'Exports', 'System Settings'],
+  Manager: ['Dashboard & Analysis', 'Bulk Allocation', 'Team Reports', 'Exports'],
+  Agent: ['Assigned Accounts', 'Tasks', 'Call Logs', 'Payments View'],
+  FOS: ['Field Work Map', 'Assigned Visits', 'Spot Receipt Entry'],
+};
+
+export function AdministrationPage() {
+  const addToast = useUIStore((s) => s.addToast);
+  const [users, setUsers] = useState<SafeUser[]>([]);
+  const [deleteTarget, setDeleteTarget] = useState<SafeUser | null>(null);
+
+  const {
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors, isSubmitting },
+  } = useForm<CreateUserForm>({
+    resolver: zodResolver(createUserSchema),
+    defaultValues: { name: '', email: '', role: 'Agent', team: 'North-A' },
+  });
+
+  const load = async () => {
+    try {
+      const res = await apiFetch<{ users: SafeUser[] }>('/admin/users');
+      setUsers(res.users);
+    } catch (err) {
+      addToast({
+        title: 'Access restricted',
+        description: err instanceof Error ? err.message : 'Admin or Manager role required',
+        variant: 'warning',
+      });
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const onCreate = async (values: CreateUserForm) => {
+    try {
+      const res = await apiFetch<{ user: SafeUser }>('/admin/users', {
+        method: 'POST',
+        body: JSON.stringify(values),
+      });
+      setUsers((prev) => [...prev, res.user]);
+      reset();
+      addToast({ title: 'User created', variant: 'success' });
+    } catch (err) {
+      addToast({
+        title: 'Could not create user',
+        description: err instanceof Error ? err.message : 'Error',
+        variant: 'error',
+      });
+    }
+  };
+
+  const toggleActive = async (u: SafeUser) => {
+    try {
+      const res = await apiFetch<{ user: SafeUser }>(`/admin/users/${u.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ active: !u.active }),
+      });
+      setUsers((prev) => prev.map((item) => (item.id === u.id ? res.user : item)));
+      addToast({ title: `${u.name} ${res.user.active ? 'enabled' : 'disabled'}`, variant: 'success' });
+    } catch (err) {
+      addToast({ title: err instanceof Error ? err.message : 'Update failed', variant: 'error' });
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    try {
+      await apiFetch(`/admin/users/${deleteTarget.id}`, { method: 'DELETE' });
+      setUsers((prev) => prev.filter((u) => u.id !== deleteTarget.id));
+      addToast({ title: 'User removed', variant: 'success' });
+    } catch (err) {
+      addToast({ title: err instanceof Error ? err.message : 'Delete failed', variant: 'error' });
+    } finally {
+      setDeleteTarget(null);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <PageHeader title="Administration & RBAC" breadcrumbs={['System', 'Administration']} />
+
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+        <Card className="p-5">
+          <h2 className="mb-4 text-base font-semibold text-text">Create User</h2>
+          <form onSubmit={handleSubmit(onCreate)} className="space-y-3" noValidate>
+            <FloatingInput label="Full Name" error={errors.name?.message} {...register('name')} />
+            <FloatingInput label="Email" type="email" error={errors.email?.message} {...register('email')} />
+            <div>
+              <label className="mb-1 block text-xs font-medium text-text-muted">Role</label>
+              <select
+                {...register('role')}
+                className="min-h-[44px] w-full rounded-control border border-border bg-bg-surface px-3 text-sm"
+              >
+                <option value="Admin">Admin</option>
+                <option value="Manager">Manager</option>
+                <option value="Agent">Agent</option>
+                <option value="FOS">FOS</option>
+              </select>
+            </div>
+            <FloatingInput label="Team / Zone" error={errors.team?.message} {...register('team')} />
+            <Button type="submit" className="w-full" disabled={isSubmitting}>
+              <Plus className="h-4 w-4" />
+              Add User
+            </Button>
+          </form>
+        </Card>
+
+        <Card className="p-5 xl:col-span-2">
+          <h2 className="mb-4 text-base font-semibold text-text">Users ({users.length})</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-border text-text-muted">
+                  <th className="py-2 pr-3 font-medium">User</th>
+                  <th className="py-2 pr-3 font-medium">Role</th>
+                  <th className="py-2 pr-3 font-medium">Team</th>
+                  <th className="py-2 pr-3 font-medium">Status</th>
+                  <th className="py-2 text-right font-medium">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {users.map((u) => (
+                  <tr key={u.id}>
+                    <td className="py-3 pr-3">
+                      <p className="font-semibold text-text">{u.name}</p>
+                      <p className="text-[11px] text-text-muted">{u.email}</p>
+                    </td>
+                    <td className="py-3 pr-3">
+                      <Badge variant="primary">{u.role}</Badge>
+                    </td>
+                    <td className="py-3 pr-3">{u.team}</td>
+                    <td className="py-3 pr-3">
+                      <button type="button" onClick={() => void toggleActive(u)}>
+                        <Badge variant={u.active ? 'success' : 'danger'}>
+                          {u.active ? 'Active' : 'Disabled'}
+                        </Badge>
+                      </button>
+                    </td>
+                    <td className="py-3 text-right">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={`Delete ${u.name}`}
+                        onClick={() => setDeleteTarget(u)}
+                      >
+                        <Trash2 className="h-4 w-4 text-danger" />
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      </div>
+
+      <Card className="p-5">
+        <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-text">
+          <ShieldCheck className="h-5 w-5 text-primary" />
+          Role Permissions Matrix
+        </h2>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {(Object.keys(ROLE_PERMISSIONS) as Role[]).map((role) => (
+            <div key={role} className="rounded-xl border border-border bg-bg/60 p-4">
+              <p className="font-semibold text-text">{role}</p>
+              <ul className="mt-2 space-y-1 text-xs text-text-secondary">
+                {ROLE_PERMISSIONS[role].map((perm) => (
+                  <li key={perm}>• {perm}</li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete user?"
+        description={`Remove ${deleteTarget?.name} (${deleteTarget?.email}) from CollectIQ?`}
+        confirmLabel="Delete"
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void handleDelete()}
+      />
+    </div>
+  );
+}
