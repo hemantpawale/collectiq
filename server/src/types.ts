@@ -59,7 +59,28 @@ export interface Account {
   vintage: string;
   lastContactedAt: string;
   nextFollowUpAt: string;
+  portfolioId?: string;
+  allocationFrom?: string;
+  allocationTo?: string;
   status: 'Active' | 'Settled' | 'Escalated' | 'Legal';
+}
+
+export interface PortfolioConfig {
+  id: string;
+  name: string;
+  code: string;
+  productType: string;
+  bucket: string;
+  minOverdueAmount: number;
+  maxOverdueAmount: number;
+  minLoanAmount: number;
+  maxLoanAmount: number;
+  allocationFrom: string;
+  allocationTo: string;
+  status: 'Active' | 'Paused';
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface AccountNote {

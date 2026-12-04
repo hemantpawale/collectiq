@@ -6,19 +6,19 @@ import { apiFetch } from '@/services/api';
 import { exportToCsv, exportToExcel, exportToPdf } from '@/lib/utils';
 import { useUIStore } from '@/store/useUIStore';
 
-type ReportType = 'dpd-summary' | 'agent-performance' | 'payments';
+type ReportType = 'dpd-summary' | 'agent-performance' | 'payments' | 'calling-report';
 
 export function ReportsPage() {
   const addToast = useUIStore((s) => s.addToast);
-  const [reportType, setReportType] = useState<ReportType>('dpd-summary');
+  const [reportType, setReportType] = useState<ReportType>('calling-report');
   const [preset, setPreset] = useState<'today' | '7d' | '30d'>('30d');
   const [rows, setRows] = useState<Record<string, unknown>[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const load = async (type = reportType) => {
+  const load = async (type = reportType, p = preset) => {
     setLoading(true);
     try {
-      const res = await apiFetch<{ rows: Record<string, unknown>[] }>(`/reports?type=${type}`);
+      const res = await apiFetch<{ rows: Record<string, unknown>[] }>(`/reports?type=${type}&preset=${p}`);
       setRows(res.rows);
     } finally {
       setLoading(false);
@@ -26,10 +26,10 @@ export function ReportsPage() {
   };
 
   useEffect(() => {
-    void load(reportType);
-  }, [reportType]);
+    void load(reportType, preset);
+  }, [reportType, preset]);
 
-  const columns = rows.length ? Object.keys(rows[0]).slice(0, 7) : [];
+  const columns = rows.length ? Object.keys(rows[0]).slice(0, 11) : [];
 
   return (
     <div className="space-y-6">
@@ -46,6 +46,7 @@ export function ReportsPage() {
                 onChange={(e) => setReportType(e.target.value as ReportType)}
                 className="min-h-[44px] rounded-control border border-border bg-bg-surface px-3 text-sm"
               >
+                <option value="calling-report">Calling Report (Calls, Remarks &amp; Recording)</option>
                 <option value="dpd-summary">Account DPD Summary</option>
                 <option value="agent-performance">Agent Performance</option>
                 <option value="payments">Payments Ledger</option>

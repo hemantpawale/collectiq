@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { Server as SocketIOServer } from 'socket.io';
 import { z } from 'zod';
 import { mockDb } from '../data/mockDb.ts';
+import { saveDatabase } from '../data/persistence.ts';
 import { authenticate, AuthedRequest, requireRole, sanitizeString } from '../middleware/auth.ts';
 import { decryptSecret } from './crypto.ts';
 import { maskPhoneNumber, normalizeToE164 } from './phone.ts';
@@ -45,6 +46,50 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       telephonyStore.endpoints.find((e) => e.agentId === user?.id || e.agentName === user?.name) ||
       telephonyStore.endpoints[0];
 
+    const configuredNumbers: typeof telephonyStore.numbers = [];
+    const testPhone = process.env.TEST_PHONE_1 ? normalizeToE164(process.env.TEST_PHONE_1) || '' : '';
+    const vobizCaller = process.env.VOBIZ_CALLER_ID ? normalizeToE164(process.env.VOBIZ_CALLER_ID) || '' : '';
+    const pushVobiz = () => {
+      if (vobizCaller) {
+        configuredNumbers.push({
+          id: 'env-vobiz-1',
+          number: vobizCaller,
+          label: 'Vobiz Purchased DID',
+          campaignDefault: 'Auto-Loan-90+',
+          groupDefault: 'West-B',
+          applicationId: telephonyStore.applicationId,
+          active: true,
+        });
+      }
+    };
+    const pushTest = () => {
+      if (testPhone && testPhone !== vobizCaller) {
+        configuredNumbers.push({
+          id: 'env-test-1',
+          number: testPhone,
+          label: 'Primary Mobile / Test Number',
+          campaignDefault: 'Q4-Prime-Recovery',
+          groupDefault: 'North-A',
+          applicationId: telephonyStore.applicationId,
+          active: true,
+        });
+      }
+    };
+    if (provider.mode === 'vobiz') {
+      pushVobiz();
+      pushTest();
+    } else {
+      pushTest();
+      pushVobiz();
+    }
+    const activeStored = telephonyStore.numbers.filter(
+      (n) =>
+        n.active &&
+        n.number !== testPhone &&
+        n.number !== vobizCaller &&
+        !['+918045681001', '+918045681002', '+912248902200'].includes(n.number),
+    );
+
     res.json({
       providerMode: provider.mode,
       wssUrl: process.env.VOBIZ_WSS_URL || 'wss://registrar.vobiz.ai:8089/ws',
@@ -57,7 +102,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
           }
         : null,
       walletBalanceInr: telephonyStore.walletBalanceInr,
-      numbers: telephonyStore.numbers.filter((n) => n.active),
+      numbers: [...configuredNumbers, ...activeStored],
       compliance: telephonyStore.compliance,
     });
   });
@@ -299,15 +344,19 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
   // Required After-Call Wrap-Up
   const wrapupSchema = z.object({
     disposition: z.string().min(2),
-    notes: z.string().min(2),
+    notes: z.string().trim().min(5, 'Call remark is compulsory after call (minimum 5 characters)'),
     nextActionDate: z.string().optional(),
   });
 
   router.post('/calls/:callUuid/wrapup', authenticate, (req: AuthedRequest, res) => {
     const parsed = wrapupSchema.safeParse(req.body);
     const call = telephonyStore.calls.find((c) => c.callUuid === req.params.callUuid);
-    if (!call || !parsed.success) {
-      res.status(400).json({ error: 'Invalid wrap-up payload or call not found' });
+    if (!call) {
+      res.status(404).json({ error: 'Call not found' });
+      return;
+    }
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Call remark is compulsory after every call (minimum 5 characters)' });
       return;
     }
 
@@ -555,6 +604,11 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     if (typeof body.enableCampaigns === 'boolean') telephonyStore.compliance.enableCampaigns = body.enableCampaigns;
     if (typeof body.outboundKillSwitch === 'boolean') telephonyStore.compliance.outboundKillSwitch = body.outboundKillSwitch;
     if (typeof body.dialAllowListOnly === 'boolean') telephonyStore.compliance.dialAllowListOnly = body.dialAllowListOnly;
+    if (Array.isArray(body.dialAllowList)) {
+      telephonyStore.compliance.dialAllowList = body.dialAllowList
+        .map((n: unknown) => normalizeToE164(String(n || '')))
+        .filter((n: string | null): n is string => Boolean(n));
+    }
     if (typeof body.minWalletBalanceInr === 'number') telephonyStore.compliance.minWalletBalanceInr = Math.max(0, body.minWalletBalanceInr);
     if (typeof body.lowWalletWarningInr === 'number') telephonyStore.compliance.lowWalletWarningInr = Math.max(0, body.lowWalletWarningInr);
     if (typeof body.maxCps === 'number') telephonyStore.compliance.maxCps = Math.max(1, body.maxCps);
@@ -562,6 +616,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     if (typeof body.dailyOrgCallCap === 'number') telephonyStore.compliance.dailyOrgCallCap = Math.max(1, body.dailyOrgCallCap);
     if (typeof body.perAgentDailyMinuteCap === 'number') telephonyStore.compliance.perAgentDailyMinuteCap = Math.max(1, body.perAgentDailyMinuteCap);
     telephonyStore.recordAudit(req.user?.name || 'Admin', 'UPDATE_COMPLIANCE', 'telephony');
+    saveDatabase();
     res.json({ compliance: telephonyStore.compliance });
   });
 

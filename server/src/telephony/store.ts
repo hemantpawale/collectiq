@@ -11,34 +11,32 @@ import {
   WebhookLogEntry,
 } from './types.ts';
 
+const envTestPhone = normalizeToE164(process.env.TEST_PHONE_1 || '+919096878708') || '+919096878708';
+const envVobizCaller = process.env.VOBIZ_CALLER_ID ? normalizeToE164(process.env.VOBIZ_CALLER_ID) || '' : '';
+
 const seededNumbers: VobizNumber[] = [
   {
     id: 'num-1',
-    number: '+918045681001',
-    label: 'Primary Collections DID (BLR)',
+    number: envTestPhone,
+    label: 'Primary Mobile / Caller ID',
     campaignDefault: 'Q4-Prime-Recovery',
     groupDefault: 'North-A',
-    applicationId: 'app-collectiq-main',
+    applicationId: 'app-solvance-main',
     active: true,
   },
-  {
-    id: 'num-2',
-    number: '+918045681002',
-    label: 'Auto & SME Desk DID',
-    campaignDefault: 'Auto-Loan-90+',
-    groupDefault: 'West-B',
-    applicationId: 'app-collectiq-main',
-    active: true,
-  },
-  {
-    id: 'num-3',
-    number: '+912248902200',
-    label: 'Mumbai Inbound Support DID',
-    campaignDefault: 'CreditCard-Early',
-    groupDefault: 'South-C',
-    applicationId: 'app-collectiq-main',
-    active: true,
-  },
+  ...(envVobizCaller && envVobizCaller !== envTestPhone
+    ? [
+        {
+          id: 'num-2',
+          number: envVobizCaller,
+          label: 'Vobiz Purchased DID (Karnataka)',
+          campaignDefault: 'Auto-Loan-90+',
+          groupDefault: 'West-B',
+          applicationId: 'app-solvance-main',
+          active: true,
+        },
+      ]
+    : []),
 ];
 
 const seededEndpoints: SipEndpoint[] = [

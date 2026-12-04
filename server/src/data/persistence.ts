@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { mockDb } from './mockDb.ts';
+import { createDefaultPortfolios, mockDb } from './mockDb.ts';
 import { telephonyStore } from '../telephony/store.ts';
 import { generateDefaultUsers, generateFreshBusinessData } from './seedGenerator.ts';
 
@@ -41,6 +41,7 @@ export interface PersistedDatabase {
     liveActivity: typeof mockDb.liveActivity;
     calls: typeof telephonyStore.calls;
     campaigns: typeof telephonyStore.campaigns;
+    portfolios?: typeof mockDb.portfolios;
   };
 }
 
@@ -76,6 +77,7 @@ export function snapshotDatabase(): PersistedDatabase {
       liveActivity: mockDb.liveActivity,
       calls: telephonyStore.calls,
       campaigns: telephonyStore.campaigns,
+      portfolios: mockDb.portfolios,
     },
   };
 }
@@ -114,6 +116,10 @@ export function applySnapshotToMemory(db: PersistedDatabase): void {
   mockDb.liveActivity = db.business.liveActivity;
   telephonyStore.calls = db.business.calls;
   telephonyStore.campaigns = db.business.campaigns;
+  mockDb.portfolios =
+    Array.isArray(db.business.portfolios) && db.business.portfolios.length > 0
+      ? db.business.portfolios
+      : createDefaultPortfolios();
 }
 
 export function initPersistence(): void {

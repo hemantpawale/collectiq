@@ -61,6 +61,16 @@ const TelephonySettingsPage = lazy(() =>
     default: m.TelephonySettingsPage,
   })),
 );
+const PortfolioSettingsPage = lazy(() =>
+  import('@/features/portfolio/PortfolioSettingsPage').then((m) => ({
+    default: m.PortfolioSettingsPage,
+  })),
+);
+const SmartObdPage = lazy(() =>
+  import('@/features/smart-obd/SmartObdPage').then((m) => ({
+    default: m.SmartObdPage,
+  })),
+);
 
 function PageLoader() {
   return (
@@ -123,7 +133,7 @@ export function App() {
             <Route path="smart-rmi" element={<ModulePage moduleKey="smart-rmi" title="SmartRMI" group="Smart Suite" />} />
             <Route path="assessment" element={<ModulePage moduleKey="assessment" title="Assessment" group="Smart Suite" />} />
             <Route path="milestone" element={<ModulePage moduleKey="milestone" title="Milestone" group="Smart Suite" />} />
-            <Route path="smart-obd" element={<ModulePage moduleKey="smart-obd" title="SmartOBD" group="Smart Suite" />} />
+            <Route path="smart-obd" element={<SmartObdPage />} />
             <Route path="field-work" element={<FieldWorkPage />} />
             <Route path="tasks" element={<TasksPage />} />
             <Route path="payments" element={<PaymentsPage />} />
@@ -132,7 +142,7 @@ export function App() {
             <Route path="reports" element={<ReportsPage />} />
             <Route path="history" element={<HistoryPage />} />
             <Route path="telephony-settings" element={<TelephonySettingsPage />} />
-            <Route path="portfolio-settings" element={<ModulePage moduleKey="portfolio-settings" title="Portfolio Settings" group="System" />} />
+            <Route path="portfolio-settings" element={<PortfolioSettingsPage />} />
             <Route path="auto-allocation" element={<ModulePage moduleKey="auto-allocation" title="Auto Allocation" group="System" />} />
             <Route path="administration" element={<AdministrationPage />} />
           </Route>

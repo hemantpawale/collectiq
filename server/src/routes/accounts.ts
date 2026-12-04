@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { mockDb } from '../data/mockDb.ts';
+import { saveDatabase } from '../data/persistence.ts';
 import { authenticate, AuthedRequest, requireRole, sanitizeString } from '../middleware/auth.ts';
 import { filterAccounts } from './dashboard.ts';
 import { DispositionCode } from '../types.ts';
@@ -337,6 +338,8 @@ const bulkAssignSchema = z.object({
   accountIds: z.array(z.string()).min(1),
   agentId: z.string().optional(),
   fosId: z.string().optional(),
+  allocationFrom: z.string().min(8),
+  allocationTo: z.string().min(8),
 });
 
 router.post(
@@ -346,7 +349,11 @@ router.post(
   (req: AuthedRequest, res) => {
     const parsed = bulkAssignSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid bulk assign payload' });
+      res.status(400).json({ error: 'Invalid bulk assign payload (Date Limit is required)' });
+      return;
+    }
+    if (parsed.data.allocationTo < parsed.data.allocationFrom) {
+      res.status(400).json({ error: 'Allocation To Date must be on or after From Date' });
       return;
     }
 
@@ -358,21 +365,45 @@ router.post(
       : undefined;
 
     let updated = 0;
+    const nowIso = new Date().toISOString();
+    const actor = req.user?.name || 'Admin';
     for (const acc of mockDb.accounts) {
       if (parsed.data.accountIds.includes(acc.id)) {
         if (agent) {
           acc.agentId = agent.id;
           acc.agentName = agent.name;
+          mockDb.allocations.unshift({
+            id: `al-${Date.now()}-${updated}-a`,
+            accountId: acc.id,
+            assignedTo: agent.name,
+            role: 'Agent',
+            assignedBy: actor,
+            assignedAt: nowIso,
+          });
         }
         if (fos) {
           acc.fosId = fos.id;
           acc.fosName = fos.name;
+          mockDb.allocations.unshift({
+            id: `al-${Date.now()}-${updated}-f`,
+            accountId: acc.id,
+            assignedTo: fos.name,
+            role: 'FOS',
+            assignedBy: actor,
+            assignedAt: nowIso,
+          });
         }
+        acc.allocationFrom = parsed.data.allocationFrom;
+        acc.allocationTo = parsed.data.allocationTo;
         updated += 1;
       }
     }
 
-    res.json({ updated, message: `Updated ${updated} account(s)` });
+    saveDatabase();
+    res.json({
+      updated,
+      message: `Updated ${updated} account(s) (Date Limit: ${parsed.data.allocationFrom} to ${parsed.data.allocationTo})`,
+    });
   },
 );
 

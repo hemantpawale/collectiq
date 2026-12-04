@@ -86,7 +86,7 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
   activeCall: null,
   incomingCall: null,
   wrapUpCall: null,
-  callerId: '+918045681001',
+  callerId: '',
   numbers: [],
   muted: false,
   onHold: false,

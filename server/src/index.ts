@@ -12,6 +12,7 @@ import authRoutes from './routes/auth.ts';
 import dashboardRoutes from './routes/dashboard.ts';
 import accountRoutes from './routes/accounts.ts';
 import operationsRoutes from './routes/operations.ts';
+import { createPortfolioRouter } from './routes/portfolios.ts';
 import { setupRealtime } from './socket/realtime.ts';
 import { mockDb } from './data/mockDb.ts';
 import { initPersistence } from './data/persistence.ts';
@@ -66,7 +67,7 @@ app.use(
   }),
 );
 
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '5mb' }));
 
 const apiLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -100,6 +101,7 @@ const io = new SocketIOServer(server, {
 });
 
 const ticker = setupRealtime(io);
+app.use('/api/portfolios', createPortfolioRouter(io));
 
 // Telephony (Vobiz / Mock)
 const telephonyProvider = createTelephonyProvider(io);

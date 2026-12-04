@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { mockDb } from '../data/mockDb.ts';
+import { telephonyStore } from '../telephony/store.ts';
 import { authenticate, requireRole, sanitizeString } from '../middleware/auth.ts';
 import { isSimulatorEnabled, setSimulatorEnabled } from '../socket/realtime.ts';
 
@@ -145,12 +146,38 @@ router.get('/payments', authenticate, (_req, res) => {
 // Reports
 router.get('/reports', authenticate, (req, res) => {
   const type = sanitizeString(req.query.type) || 'dpd-summary';
+  const preset = sanitizeString(req.query.preset) || '30d';
+  const cutoffDays = preset === 'today' ? 1 : preset === '7d' ? 7 : 30;
+  const cutoffIso = new Date(Date.now() - cutoffDays * 86400000).toISOString();
+
+  if (type === 'calling-report') {
+    const telephonyRows = telephonyStore.calls
+      .filter((c) => !c.startedAt || c.startedAt >= cutoffIso)
+      .map((c) => ({
+        callUuid: c.callUuid,
+        startedAt: c.startedAt.slice(0, 19).replace('T', ' '),
+        direction: c.direction,
+        accountNumber: c.accountNumber || 'N/A',
+        customerName: c.customerName || c.maskedTo,
+        agentName: c.agentName,
+        status: c.status,
+        durationSec: c.durationSec,
+        disposition: c.disposition || 'PENDING',
+        remarks: c.wrapUpNotes || 'Pending remark',
+        recording: c.recordingReady ? 'Recorded' : 'Pending',
+      }));
+    res.json({ type, rows: telephonyRows });
+    return;
+  }
   if (type === 'agent-performance') {
     res.json({ type, rows: mockDb.agents });
     return;
   }
   if (type === 'payments') {
-    res.json({ type, rows: mockDb.payments });
+    res.json({
+      type,
+      rows: mockDb.payments.filter((p) => !p.paidAt || p.paidAt >= cutoffIso.slice(0, 10)),
+    });
     return;
   }
   res.json({ type, rows: mockDb.accounts.slice(0, 60) });

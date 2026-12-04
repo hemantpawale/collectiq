@@ -32,6 +32,8 @@ interface ComplianceConfig {
   enforceDnd: boolean;
   enableCampaigns: boolean;
   outboundKillSwitch: boolean;
+  dialAllowListOnly: boolean;
+  dialAllowList: string[];
   minWalletBalanceInr: number;
   lowWalletWarningInr: number;
   maxCps: number;
@@ -389,6 +391,37 @@ export function TelephonySettingsPage() {
                   />
                   Outbound Kill Switch (Disable All Outbound)
                 </label>
+              </div>
+              <div className="col-span-2 space-y-2 rounded-lg border border-border bg-bg p-3">
+                <label className="flex items-center gap-2 font-semibold text-text">
+                  <input
+                    type="checkbox"
+                    checked={compliance.dialAllowListOnly}
+                    onChange={(e) =>
+                      setCompliance({ ...compliance, dialAllowListOnly: e.target.checked })
+                    }
+                  />
+                  Vobiz Dial Guard (Only Allow-List Test Numbers)
+                </label>
+                <div>
+                  <label className="mb-1 block text-[11px] text-text-muted">
+                    Allowed Test Numbers (comma-separated E.164, e.g. +919096878708)
+                  </label>
+                  <input
+                    type="text"
+                    value={(compliance.dialAllowList || []).join(', ')}
+                    onChange={(e) =>
+                      setCompliance({
+                        ...compliance,
+                        dialAllowList: e.target.value
+                          .split(',')
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                    className="min-h-[38px] w-full rounded-lg border border-border bg-bg-surface px-2.5 text-xs"
+                  />
+                </div>
               </div>
               <Button type="submit" size="sm" className="col-span-2">
                 Save Compliance &amp; Safeguards

@@ -72,6 +72,7 @@ export function SoftphoneWidget() {
   // Wrap-up state
   const [wrapDisp, setWrapDisp] = useState('PTP');
   const [wrapNotes, setWrapNotes] = useState('');
+  const [wrapError, setWrapError] = useState<string | null>(null);
   const [wrapNextDate, setWrapNextDate] = useState(
     new Date(Date.now() + 86400000).toISOString().slice(0, 10),
   );
@@ -275,7 +276,12 @@ export function SoftphoneWidget() {
 
   const handleSaveWrapUp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!wrapUpCall || wrapNotes.trim().length < 2) return;
+    if (!wrapUpCall) return;
+    if (wrapNotes.trim().length < 5) {
+      setWrapError('Call remark is compulsory after every call (minimum 5 characters).');
+      return;
+    }
+    setWrapError(null);
     await apiFetch(`/telephony/calls/${encodeURIComponent(wrapUpCall.callUuid)}/wrapup`, {
       method: 'POST',
       body: JSON.stringify({
@@ -404,15 +410,28 @@ export function SoftphoneWidget() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-text-muted">Call Notes</label>
+                <label className="mb-1 block text-xs font-medium text-text-muted">
+                  Call Remarks (Compulsory) <span className="text-danger">*</span>
+                </label>
                 <textarea
                   rows={3}
                   required
-                  placeholder="Summarize call outcome..."
+                  minLength={5}
+                  placeholder="Enter compulsory call remark (minimum 5 characters)..."
                   value={wrapNotes}
-                  onChange={(e) => setWrapNotes(e.target.value)}
-                  className="w-full rounded-control border border-border bg-bg-surface p-2.5 text-sm"
+                  onChange={(e) => {
+                    setWrapNotes(e.target.value);
+                    if (wrapError) setWrapError(null);
+                  }}
+                  className={`w-full rounded-control border bg-bg-surface p-2.5 text-sm ${
+                    wrapError ? 'border-danger ring-1 ring-danger' : 'border-border'
+                  }`}
                 />
+                {wrapError && (
+                  <p role="alert" className="mt-1 text-xs font-medium text-danger-fg">
+                    {wrapError}
+                  </p>
+                )}
               </div>
 
               <Button type="submit" className="w-full">

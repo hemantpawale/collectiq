@@ -345,16 +345,16 @@ export class MockProvider implements TelephonyProvider {
     call.mosScore = 4.4;
     this.io?.emit('call:ended', call);
 
-    if (telephonyStore.compliance.recordingEnabled) {
-      setTimeout(() => {
-        call.recordingReady = true;
-        call.recordingUrl = `/api/telephony/recordings/${call.callUuid}/stream`;
-        this.io?.emit('call:recording_ready', {
-          callUuid: call.callUuid,
-          recordingUrl: call.recordingUrl,
-        });
-      }, 1200);
-    }
+    // Recording is compulsory for all calls
+    telephonyStore.compliance.recordingEnabled = true;
+    setTimeout(() => {
+      call.recordingReady = true;
+      call.recordingUrl = `/api/telephony/recordings/${call.callUuid}/stream`;
+      this.io?.emit('call:recording_ready', {
+        callUuid: call.callUuid,
+        recordingUrl: call.recordingUrl,
+      });
+    }, 600);
   }
 
   async hold(callUuid: string, onHold: boolean): Promise<void> {
