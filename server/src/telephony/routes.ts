@@ -239,8 +239,8 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       const record = await provider.placeCall({
         from: callerId,
         to: check.e164,
-        answerUrl: `${publicBase}/webhooks/vobiz${secret}/answer`,
-        hangupUrl: `${publicBase}/webhooks/vobiz${secret}/hangup`,
+        answerUrl: `${publicBase}/webhooks/vobiz${secret}/answer?dir=outbound`,
+        hangupUrl: `${publicBase}/webhooks/vobiz${secret}/hangup?dir=outbound`,
         accountId: account?.id,
         accountNumber: account?.accountNumber,
         customerName: account?.customerName,

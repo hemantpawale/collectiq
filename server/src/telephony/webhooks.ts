@@ -38,11 +38,7 @@ export function verifyVobizSignature(req: Request): boolean {
   // Secret path token verification (used for /:secret/answer, /:secret/hangup, etc.)
   const expectedSecret = (process.env.VOBIZ_WEBHOOK_SECRET || '').trim();
   if (expectedSecret && req.params.secret) {
-    if (req.params.secret !== expectedSecret) return false;
-    // Valid secret path token on webhook URL: allow even behind reverse proxies (e.g. Render)
-    if (!req.header('X-Vobiz-Signature-V3') && !req.header('X-Vobiz-Signature-V2')) {
-      return true;
-    }
+    return req.params.secret === expectedSecret;
   }
 
   // In mock mode or when no Vobiz signature header is sent in dev, allow if mock
@@ -79,7 +75,9 @@ export function createVobizWebhookRouter(io: SocketIOServer): Router {
     const callUuid = String(req.body.CallUUID || `vbz-${Date.now()}`);
     const from = String(req.body.From || '+919820000000');
     const to = String(req.body.To || telephonyStore.numbers[0]?.number || '+918045681001');
-    const direction = String(req.body.Direction || 'inbound').toLowerCase() === 'outbound' ? 'outbound' : 'inbound';
+    const direction = String(req.query.dir || req.body.Direction || 'inbound').toLowerCase().startsWith('outbound')
+      ? 'outbound'
+      : 'inbound';
 
     const routed = buildInboundAnswerXml({ from, to, callUuid });
     let responseXml = routed.xml;
@@ -90,13 +88,13 @@ export function createVobizWebhookRouter(io: SocketIOServer): Router {
 
       if (agentBridgePhone && agentBridgePhone !== normalizedTo) {
         // Bridge customer to agent's live phone for real 2-way voice discussion
-        responseXml = `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Speak voice="WOMAN" language="en-IN">Connecting your call with Solvance Recovery Desk.</Speak>\n  <Dial callerId="${callerDid}" timeLimit="1800">\n    <Number>${agentBridgePhone}</Number>\n  </Dial>\n</Response>`;
+        responseXml = `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Speak>Connecting your call with Solvance Recovery Desk.</Speak>\n  <Dial timeout="30" callerId="${callerDid}">\n    <Number>${agentBridgePhone}</Number>\n  </Dial>\n</Response>`;
       } else {
         const safeCustomer = mockDb.accounts.find((a) => normalizeToE164(a.phone) === normalizedTo)?.customerName;
         const greeting = safeCustomer
           ? `Hello ${safeCustomer}, this is a live call from Solvance Recovery Desk. Audio is working properly.`
           : 'Hello, this is a live call from Solvance Recovery Desk. Audio is working properly.';
-        responseXml = `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Speak voice="WOMAN" language="en-IN">${greeting}</Speak>\n  <Wait length="15"/>\n  <Speak voice="WOMAN" language="en-IN">Thank you for testing Solvance. Goodbye.</Speak>\n</Response>`;
+        responseXml = `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Speak>${greeting}</Speak>\n  <Wait length="15"/>\n  <Speak>Thank you for testing Solvance. Goodbye.</Speak>\n</Response>`;
       }
     }
 
