@@ -124,10 +124,6 @@ export function runPreCallChecks(input: PreCallCheckInput): { allowed: boolean; 
     return { allowed: false, reason: `Agent status is "${input.agentStatus}". Switch to Available to dial.` };
   }
 
-  if (input.sipRegistered === false) {
-    return { allowed: false, reason: 'Softphone SIP registration is not active. Reconnecting...' };
-  }
-
   if (input.micGranted === false) {
     return { allowed: false, reason: 'Microphone permission denied. Allow microphone access in browser settings.' };
   }

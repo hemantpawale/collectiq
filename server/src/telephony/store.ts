@@ -152,7 +152,7 @@ const complianceConfig: TelephonyComplianceConfig = {
   maxConcurrency: 5,
   dailyOrgCallCap: 500,
   perAgentDailyMinuteCap: 240,
-  dialAllowListOnly: true,
+  dialAllowListOnly: false,
   dialAllowList: [
     normalizeToE164(process.env.TEST_PHONE_1 || '') || '+910000009901',
     normalizeToE164(process.env.TEST_PHONE_2 || '') || '+910000009902',
