@@ -19,18 +19,9 @@
     <script>
       (function () {
         try {
-          var raw = localStorage.getItem('solvance-ui');
-          var parsed = raw ? JSON.parse(raw) : null;
-          var pref = (parsed && parsed.state && parsed.state.appearance) || 'light';
-          if (parsed && (!parsed.version || parsed.version < 2) && pref === 'system') {
-            pref = 'light';
-          }
-          var isDark =
-            pref === 'dark' ||
-            (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-          document.documentElement.classList.toggle('dark', isDark);
+          document.documentElement.classList.remove('dark');
           var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', isDark ? '#020617' : '#FFFFFF');
+          if (meta) meta.setAttribute('content', '#FFFFFF');
         } catch (e) {}
       })();
     </script>

@@ -206,7 +206,7 @@ export function CallLogPage() {
                         {c.direction === 'inbound' ? (
                           <PhoneIncoming className="h-3.5 w-3.5 text-success-fg" />
                         ) : (
-                          <PhoneOutgoing className="h-3.5 w-3.5 text-primary dark:text-brand" />
+                          <PhoneOutgoing className="h-3.5 w-3.5 text-primary" />
                         )}
                         {c.direction}
                       </span>

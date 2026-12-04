@@ -70,8 +70,8 @@ export function PaymentsPage() {
                   }}
                 />
                 <Legend />
-                <Bar dataKey="collected" name="Collected (₹L)" fill="var(--chart-7)" radius={[6, 6, 0, 0]} />
-                <Bar dataKey="target" name="Target (₹L)" fill="var(--chart-1)" radius={[6, 6, 0, 0]} />
+                <Bar dataKey="collected" name="Collected (₹L)" fill="var(--chart-1)" radius={[6, 6, 0, 0]} />
+                <Bar dataKey="target" name="Target (₹L)" fill="var(--chart-2)" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>

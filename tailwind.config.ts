@@ -1,7 +1,6 @@
 import type { Config } from 'tailwindcss';
 
 export default {
-  darkMode: 'class',
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
     extend: {
@@ -52,6 +51,7 @@ export default {
           DEFAULT: 'var(--foreground)',
           secondary: 'var(--foreground-secondary)',
           muted: 'var(--muted-foreground)',
+          placeholder: 'var(--placeholder)',
         },
         border: {
           DEFAULT: 'var(--border)',

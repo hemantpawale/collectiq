@@ -3,7 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from '@/components/layout/AppShell';
 import { Skeleton } from '@/components/ui/Primitives';
 import { useAuthStore } from '@/store/useAuthStore';
-import { applyAppearanceToDom, useUIStore } from '@/store/useUIStore';
+import { applyAppearanceToDom } from '@/store/useUIStore';
 import { LoginPage } from '@/features/auth/LoginPage';
 
 const DashboardPage = lazy(() =>
@@ -88,27 +88,9 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 }
 
 export function App() {
-  const appearance = useUIStore((s) => s.appearance);
-  const userAppearance = useAuthStore((s) => s.user?.appearance);
-  const setAppearance = useUIStore((s) => s.setAppearance);
-
   useEffect(() => {
-    if (userAppearance && userAppearance !== appearance) {
-      setAppearance(userAppearance);
-    }
-  }, [userAppearance]);
-
-  useEffect(() => {
-    applyAppearanceToDom(appearance);
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const onChange = () => {
-      if (useUIStore.getState().appearance === 'system') {
-        applyAppearanceToDom('system');
-      }
-    };
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, [appearance]);
+    applyAppearanceToDom('light');
+  }, []);
 
   return (
     <BrowserRouter>

@@ -76,7 +76,7 @@ export function AnalysisPage() {
                   />
                   <Legend />
                   <Bar dataKey="overdueLakhs" name="Overdue (₹L)" fill="var(--chart-1)" radius={[6, 6, 0, 0]} />
-                  <Bar dataKey="ptpLakhs" name="PTP Commitment (₹L)" fill="var(--chart-3)" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="ptpLakhs" name="PTP Commitment (₹L)" fill="var(--chart-2)" radius={[6, 6, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -104,8 +104,8 @@ export function AnalysisPage() {
                     }}
                   />
                   <Legend />
-                  <Line type="monotone" dataKey="calls" name="Calls Handled" stroke="var(--chart-2)" strokeWidth={2.5} />
-                  <Line type="monotone" dataKey="ptp" name="PTPs Secured" stroke="var(--chart-4)" strokeWidth={2.5} />
+                  <Line type="monotone" dataKey="calls" name="Calls Handled" stroke="var(--chart-1)" strokeWidth={2.5} />
+                  <Line type="monotone" dataKey="ptp" name="PTPs Secured" stroke="var(--chart-3)" strokeWidth={2.5} />
                 </LineChart>
               </ResponsiveContainer>
             </div>

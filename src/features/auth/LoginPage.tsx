@@ -41,9 +41,7 @@ export function LoginPage() {
         body: JSON.stringify(values),
       });
       setAuth(data.token, data.user);
-      if (data.user.appearance) {
-        setAppearance(data.user.appearance);
-      }
+      setAppearance('light');
       addToast({ title: `Welcome back, ${data.user.name}`, variant: 'success' });
       navigate('/', { replace: true });
     } catch (err) {

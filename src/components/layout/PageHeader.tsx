@@ -27,7 +27,7 @@ export function PageHeader({
               <span
                 className={
                   idx === breadcrumbs.length - 1
-                    ? 'font-semibold text-primary-hover dark:text-brand'
+                    ? 'font-semibold text-primary-hover'
                     : ''
                 }
               >

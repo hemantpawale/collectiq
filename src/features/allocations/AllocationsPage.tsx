@@ -203,7 +203,7 @@ export function AllocationsPage() {
 
       {!queueOpened ? (
         <Card className="flex flex-col items-center justify-center p-10 text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary-soft text-primary dark:text-brand">
+          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary-soft text-primary">
             <Calendar className="h-6 w-6" />
           </div>
           <h2 className="mt-3 text-base font-bold text-text">Select Portfolio &amp; Date Limit to Open Allocations</h2>
@@ -343,7 +343,7 @@ export function AllocationsPage() {
                             <button
                               type="button"
                               onClick={() => setSelectedAccountId(acc.id)}
-                              className="font-semibold text-primary hover:underline dark:text-brand"
+                              className="font-semibold text-primary hover:underline"
                             >
                               {acc.accountNumber}
                             </button>

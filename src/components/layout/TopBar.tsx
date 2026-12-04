@@ -3,24 +3,20 @@ import { useNavigate } from 'react-router-dom';
 import {
   Bell,
   CheckCheck,
-  Laptop,
   LogOut,
   Menu,
   Monitor,
-  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Phone,
   ScreenShare,
   Search,
-  Sun,
 } from 'lucide-react';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useUIStore } from '@/store/useUIStore';
 import { useRealtimeStore } from '@/store/useRealtimeStore';
 import { useTelephonyStore } from '@/store/useTelephonyStore';
 import { apiFetch } from '@/services/api';
-import { AppearanceMode } from '@/styles/themes';
 import {
   ActiveCallItem,
   AgentStatus,
@@ -54,8 +50,6 @@ export function TopBar() {
   const navigate = useNavigate();
   const { user, updateStatus, logout } = useAuthStore();
   const {
-    appearance,
-    setAppearance,
     sidebarCollapsed,
     toggleSidebar,
     setMobileDrawerOpen,
@@ -68,7 +62,6 @@ export function TopBar() {
   const lowBalance = walletBalanceInr <= lowWalletWarningInr;
 
   const [statusOpen, setStatusOpen] = useState(false);
-  const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [activePanel, setActivePanel] = useState<PanelKey>(null);
   const [panelsData, setPanelsData] = useState<PanelsPayload | null>(null);
@@ -121,27 +114,12 @@ export function TopBar() {
     }
   };
 
-  const handleAppearanceChange = async (next: AppearanceMode) => {
-    setAppearance(next);
-    setAppearanceOpen(false);
-    try {
-      await apiFetch('/auth/theme', {
-        method: 'PATCH',
-        body: JSON.stringify({ appearance: next }),
-      });
-    } catch {
-      // localStorage fallback already applied
-    }
-  };
-
   const badgeIcons: { key: Exclude<PanelKey, null>; label: string; count: number; Icon: typeof Phone }[] = [
     { key: 'calls', label: 'Active calls', count: badgeCounts.calls, Icon: Phone },
     { key: 'devices', label: 'Connected devices', count: badgeCounts.devices, Icon: Monitor },
     { key: 'screenShare', label: 'Screen shares', count: badgeCounts.screenShare, Icon: ScreenShare },
     { key: 'notifications', label: 'Notifications', count: badgeCounts.notifications, Icon: Bell },
   ];
-
-  const AppearanceIcon = appearance === 'dark' ? Moon : appearance === 'light' ? Sun : Laptop;
 
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-border bg-topbar px-3 sm:px-4 lg:px-6">
@@ -270,7 +248,7 @@ export function TopBar() {
                 <button
                   type="button"
                   onClick={() => void markAllRead()}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline dark:text-brand"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
                 >
                   <CheckCheck className="h-3.5 w-3.5" />
                   Mark all read
@@ -371,7 +349,7 @@ export function TopBar() {
                         <button
                           type="button"
                           onClick={() => void markNotificationRead(n.id)}
-                          className="shrink-0 text-[11px] font-medium text-primary hover:underline dark:text-brand"
+                          className="shrink-0 text-[11px] font-medium text-primary hover:underline"
                         >
                           Mark read
                         </button>
@@ -383,45 +361,6 @@ export function TopBar() {
             </div>
           </div>
         )}
-
-        {/* Light / Dark / System Appearance Selector */}
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => setAppearanceOpen((v) => !v)}
-            aria-label={`Appearance (${appearance})`}
-            title={`Appearance: ${appearance}`}
-            className="flex h-10 w-10 items-center justify-center rounded-control text-topbar-icon hover:bg-bg-muted hover:text-text sm:h-11 sm:w-11"
-          >
-            <AppearanceIcon className="h-[18px] w-[18px]" />
-          </button>
-          {appearanceOpen && (
-            <div className="absolute right-0 top-full z-40 mt-2 w-36 rounded-card border border-border bg-bg-surface p-1.5 shadow-elevated">
-              {(
-                [
-                  { id: 'light', label: 'Light', Icon: Sun },
-                  { id: 'dark', label: 'Dark', Icon: Moon },
-                  { id: 'system', label: 'System', Icon: Laptop },
-                ] as const
-              ).map(({ id, label, Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => void handleAppearanceChange(id)}
-                  className={cn(
-                    'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium',
-                    appearance === id
-                      ? 'bg-primary-soft text-primary dark:text-brand'
-                      : 'text-text hover:bg-bg-muted',
-                  )}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
 
         {/* Profile Menu */}
         <div className="relative">
@@ -445,35 +384,6 @@ export function TopBar() {
               <div className="border-b border-border px-3 py-2">
                 <p className="text-xs font-semibold text-text">{user?.name}</p>
                 <p className="truncate text-[11px] text-text-muted">{user?.email}</p>
-              </div>
-              <div className="border-b border-border px-2 py-2">
-                <p className="mb-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
-                  Appearance
-                </p>
-                <div className="grid grid-cols-3 gap-1 rounded-control bg-bg-muted p-1">
-                  {(
-                    [
-                      { id: 'light', label: 'Light', Icon: Sun },
-                      { id: 'dark', label: 'Dark', Icon: Moon },
-                      { id: 'system', label: 'System', Icon: Laptop },
-                    ] as const
-                  ).map(({ id, label, Icon }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => void handleAppearanceChange(id)}
-                      className={cn(
-                        'flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors',
-                        appearance === id
-                          ? 'bg-bg-surface text-primary shadow-xs dark:text-brand'
-                          : 'text-text-secondary hover:text-text',
-                      )}
-                    >
-                      <Icon className="h-3 w-3" />
-                      {label}
-                    </button>
-                  ))}
-                </div>
               </div>
               <button
                 type="button"

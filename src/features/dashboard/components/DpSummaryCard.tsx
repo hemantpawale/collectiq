@@ -136,7 +136,7 @@ export function DpSummaryCard({
                   <span className="truncate text-text-muted">{item.label}</span>
                 </div>
                 <div className="shrink-0 text-right tabular-nums">
-                  <span className="font-semibold text-primary dark:text-brand">{item.count}</span>
+                  <span className="font-semibold text-primary">{item.count}</span>
                   <span className="ml-1.5 text-text-muted">({item.percentage}%)</span>
                 </div>
               </button>
@@ -162,7 +162,7 @@ export function DpSummaryCard({
                   onClick={() => onDrillDown(item.code)}
                   className="cursor-pointer transition-colors hover:bg-bg-muted/60"
                 >
-                  <td className="py-2 pr-3 font-semibold text-primary dark:text-brand">{item.code}</td>
+                  <td className="py-2 pr-3 font-semibold text-primary">{item.code}</td>
                   <td className="py-2 pr-3 text-text-secondary">{item.label}</td>
                   <td className="py-2 pr-3 text-right tabular-nums font-medium">{item.count}</td>
                   <td className="py-2 pr-3 text-right tabular-nums">{formatCompactCurrency(item.amount)}</td>

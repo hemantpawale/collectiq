@@ -12,6 +12,18 @@
     color: var(--foreground);
   }
 
+  table thead {
+    background-color: var(--background);
+    border-bottom: 1px solid var(--border);
+  }
+
+  table thead th {
+    color: var(--muted-foreground);
+    text-transform: uppercase;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+  }
+
   ::selection {
     background-color: var(--selection-bg);
     color: var(--selection-fg);

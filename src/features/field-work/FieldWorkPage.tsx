@@ -62,7 +62,7 @@ export function FieldWorkPage() {
     if (!map) return;
 
     const styles = getComputedStyle(document.documentElement);
-    const primaryHex = styles.getPropertyValue('--primary').trim() || '#C2410C';
+    const primaryHex = styles.getPropertyValue('--primary').trim() || '#2563EB';
     const successHex = styles.getPropertyValue('--success').trim() || '#16A34A';
     const warningHex = styles.getPropertyValue('--warning').trim() || '#CA8A04';
 

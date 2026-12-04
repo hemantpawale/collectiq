@@ -14,9 +14,9 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       primary:
         'bg-primary text-primary-foreground hover:bg-primary-hover shadow-sm disabled:opacity-50',
       secondary:
-        'bg-bg-muted text-text hover:bg-border disabled:opacity-50',
+        'border border-border bg-bg-surface text-text hover:bg-bg disabled:opacity-50',
       outline:
-        'border border-border bg-bg-surface text-text hover:bg-bg-muted disabled:opacity-50',
+        'border border-border bg-bg-surface text-text hover:bg-bg disabled:opacity-50',
       ghost: 'text-text-secondary hover:bg-bg-muted hover:text-text disabled:opacity-50',
       danger: 'bg-danger text-white hover:opacity-90 disabled:opacity-50',
     };
@@ -77,7 +77,7 @@ export function Badge({
     warning: 'bg-warning-soft text-warning-fg border-warning/25',
     danger: 'bg-danger-soft text-danger-fg border-danger/25',
     info: 'bg-info-soft text-info-fg border-info/25',
-    primary: 'bg-primary-soft text-primary border-primary/25 dark:text-brand',
+    primary: 'bg-primary-soft text-primary border-primary/25',
   };
 
   const StatusIcon =
@@ -130,7 +130,7 @@ export const FloatingInput = React.forwardRef<HTMLInputElement, FloatingInputPro
           />
           <label
             htmlFor={inputId}
-            className="pointer-events-none absolute left-3.5 top-2 text-[11px] font-medium text-text-muted transition-all peer-placeholder-shown:top-3.5 peer-placeholder-shown:text-sm peer-focus:top-2 peer-focus:text-[11px] peer-focus:text-primary dark:peer-focus:text-brand"
+            className="pointer-events-none absolute left-3.5 top-2 text-[11px] font-medium text-text-muted transition-all peer-placeholder-shown:top-3.5 peer-placeholder-shown:text-sm peer-focus:top-2 peer-focus:text-[11px] peer-focus:text-primary"
           >
             {label}
           </label>
@@ -338,7 +338,7 @@ export function ToastContainer() {
                 t.variant === 'success' && 'text-success-fg',
                 t.variant === 'error' && 'text-danger-fg',
                 t.variant === 'warning' && 'text-warning-fg',
-                (!t.variant || t.variant === 'default') && 'text-primary dark:text-brand',
+                (!t.variant || t.variant === 'default') && 'text-primary',
               )}
             />
             <div className="min-w-0 flex-1">

@@ -438,7 +438,7 @@ export function PortfolioSettingsPage() {
                       </div>
                       <div className="flex items-center justify-between border-t border-border pt-2">
                         <span className="text-text-muted">Accounts / Overdue</span>
-                        <span className="font-bold text-primary dark:text-brand">
+                        <span className="font-bold text-primary">
                           {p.accountCount ?? 0} • {formatCurrency(p.totalOverdue ?? 0)}
                         </span>
                       </div>
@@ -523,7 +523,7 @@ export function PortfolioSettingsPage() {
 
             <div>
               <label className="mb-1 block text-xs font-medium text-text-muted">Choose Excel / CSV File</label>
-              <label className="flex min-h-[44px] cursor-pointer items-center justify-between rounded-control border border-dashed border-primary/50 bg-primary-soft/50 px-4 text-xs font-semibold text-primary hover:bg-primary-soft dark:text-brand">
+              <label className="flex min-h-[44px] cursor-pointer items-center justify-between rounded-control border border-dashed border-primary/50 bg-primary-soft/50 px-4 text-xs font-semibold text-primary hover:bg-primary-soft">
                 <span className="flex items-center gap-2">
                   <Upload className="h-4 w-4" />
                   {excelFileName || 'Click to select .xlsx, .xls, or .csv file'}
@@ -680,7 +680,7 @@ export function PortfolioSettingsPage() {
                   <button
                     type="button"
                     onClick={() => setSelectedAgents(data?.agents.map((a) => a.id) || [])}
-                    className="text-[11px] font-semibold text-primary hover:underline dark:text-brand"
+                    className="text-[11px] font-semibold text-primary hover:underline"
                   >
                     Select All
                   </button>
@@ -700,7 +700,7 @@ export function PortfolioSettingsPage() {
                     <label
                       key={a.id}
                       className={`flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs ${
-                        checked ? 'bg-primary-soft text-primary dark:text-brand' : 'hover:bg-bg-muted'
+                        checked ? 'bg-primary-soft text-primary' : 'hover:bg-bg-muted'
                       }`}
                     >
                       <input
@@ -728,7 +728,7 @@ export function PortfolioSettingsPage() {
                     <label
                       key={f.id}
                       className={`flex cursor-pointer items-center gap-2 rounded-lg border border-border px-2.5 py-1.5 text-xs ${
-                        checked ? 'border-primary bg-primary-soft text-primary dark:text-brand' : 'hover:bg-bg-muted'
+                        checked ? 'border-primary bg-primary-soft text-primary' : 'hover:bg-bg-muted'
                       }`}
                     >
                       <input

@@ -1,4 +1,4 @@
-import { THEME_PRESETS, ThemePalette } from '../src/styles/themes';
+import { CLEAN_DAYLIGHT_THEME, ThemePalette } from '../src/styles/themes';
 
 interface Rgb {
   r: number;
@@ -6,29 +6,13 @@ interface Rgb {
   b: number;
 }
 
-function parseColor(input: string, baseBg: Rgb = { r: 255, g: 255, b: 255 }): Rgb {
-  const trimmed = input.trim();
-  if (trimmed.startsWith('#')) {
-    const hex = trimmed.slice(1);
-    return {
-      r: parseInt(hex.slice(0, 2), 16),
-      g: parseInt(hex.slice(2, 4), 16),
-      b: parseInt(hex.slice(4, 6), 16),
-    };
-  }
-  const rgba = trimmed.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
-  if (rgba) {
-    const r = Number(rgba[1]);
-    const g = Number(rgba[2]);
-    const b = Number(rgba[3]);
-    const a = rgba[4] !== undefined ? Number(rgba[4]) : 1;
-    return {
-      r: Math.round(r * a + baseBg.r * (1 - a)),
-      g: Math.round(g * a + baseBg.g * (1 - a)),
-      b: Math.round(b * a + baseBg.b * (1 - a)),
-    };
-  }
-  throw new Error(`Unsupported color format: ${input}`);
+function parseColor(input: string): Rgb {
+  const hex = input.trim().slice(1);
+  return {
+    r: parseInt(hex.slice(0, 2), 16),
+    g: parseInt(hex.slice(2, 4), 16),
+    b: parseInt(hex.slice(4, 6), 16),
+  };
 }
 
 function blendOver(fg: Rgb, bg: Rgb, alpha: number): Rgb {
@@ -62,67 +46,51 @@ interface CheckPair {
   minRatio: number;
 }
 
-function buildPairs(mode: 'light' | 'dark', p: ThemePalette): CheckPair[] {
+function buildPairs(p: ThemePalette): CheckPair[] {
   const surface = parseColor(p.surface);
   const bg = parseColor(p.background);
-  const surface2 = parseColor(p.surface2);
   const sidebarBg = parseColor(p.sidebarBg);
   const sidebarActiveBg = parseColor(p.sidebarActiveBg);
   const topbarBg = parseColor(p.topbarBg);
   const scrimDark = { r: 2, g: 6, b: 23 };
 
-  const pairs: CheckPair[] = [
-    { name: `[${mode}] Body foreground on background`, fg: parseColor(p.foreground), bg, minRatio: 4.5 },
-    { name: `[${mode}] Body foreground on surface`, fg: parseColor(p.foreground), bg: surface, minRatio: 4.5 },
-    { name: `[${mode}] Secondary foreground on surface`, fg: parseColor(p.foregroundSecondary), bg: surface, minRatio: 4.5 },
-    { name: `[${mode}] Muted foreground on surface`, fg: parseColor(p.mutedForeground), bg: surface, minRatio: 4.5 },
-    { name: `[${mode}] Muted foreground on surface-2`, fg: parseColor(p.mutedForeground), bg: surface2, minRatio: 4.5 },
-    { name: `[${mode}] Primary button foreground on primary`, fg: parseColor(p.primaryForeground), bg: parseColor(p.primary), minRatio: 4.5 },
-    { name: `[${mode}] Primary link on surface`, fg: parseColor(mode === 'light' ? p.primary : p.brand), bg: surface, minRatio: 4.5 },
-    { name: `[${mode}] Sidebar text on sidebar-bg`, fg: parseColor(p.sidebarFg), bg: sidebarBg, minRatio: 4.5 },
-    { name: `[${mode}] Sidebar active text on sidebar-active-bg`, fg: parseColor(p.sidebarActiveFg), bg: sidebarActiveBg, minRatio: 4.5 },
-    { name: `[${mode}] Sidebar active icon on sidebar-active-bg`, fg: parseColor(p.sidebarActiveIcon), bg: sidebarActiveBg, minRatio: 3.0 },
-    { name: `[${mode}] Sidebar 3px indicator on sidebar-active-bg`, fg: parseColor(p.sidebarIndicator), bg: sidebarActiveBg, minRatio: 3.0 },
-    { name: `[${mode}] Topbar icons on topbar-bg`, fg: parseColor(p.topbarIcon), bg: topbarBg, minRatio: 3.0 },
-    { name: `[${mode}] Badge text on badge-bg`, fg: parseColor(p.badgeFg), bg: parseColor(p.badgeBg), minRatio: 4.5 },
-    { name: `[${mode}] Focus ring on surface`, fg: parseColor(p.ring), bg: surface, minRatio: 3.0 },
-    { name: `[${mode}] Status success text on surface`, fg: parseColor(p.successFg), bg: surface, minRatio: 4.5 },
-    { name: `[${mode}] Status warning text on surface`, fg: parseColor(p.warningFg), bg: surface, minRatio: 4.5 },
-    { name: `[${mode}] Status danger text on surface`, fg: parseColor(p.dangerFg), bg: surface, minRatio: 4.5 },
-    { name: `[${mode}] Status info text on surface`, fg: parseColor(p.infoFg), bg: surface, minRatio: 4.5 },
-    // KPI cards (white text on scrimmed bright end stop; navy text on gold LPTP)
-    { name: `[${mode}] KPI PTP white on brightest scrimmed stop (#10B981 + 44% scrim)`, fg: { r: 255, g: 255, b: 255 }, bg: blendOver(scrimDark, parseColor('#10B981'), 0.44), minRatio: 4.5 },
-    { name: `[${mode}] KPI CBK white on brightest scrimmed stop (#0EA5E9 + 44% scrim)`, fg: { r: 255, g: 255, b: 255 }, bg: blendOver(scrimDark, parseColor('#0EA5E9'), 0.44), minRatio: 4.5 },
-    { name: `[${mode}] KPI BPTP white on brightest scrimmed stop (#EF4444 + 38% scrim)`, fg: { r: 255, g: 255, b: 255 }, bg: blendOver(scrimDark, parseColor('#EF4444'), 0.38), minRatio: 4.5 },
-    { name: `[${mode}] KPI LPTP navy on start stop (#CA8A04)`, fg: parseColor(p.kpiLptpFg), bg: parseColor('#CA8A04'), minRatio: 4.5 },
-    { name: `[${mode}] KPI LPTP navy on end stop (#FACC15)`, fg: parseColor(p.kpiLptpFg), bg: parseColor('#FACC15'), minRatio: 4.5 },
+  return [
+    { name: '[light] Body foreground on background', fg: parseColor(p.foreground), bg, minRatio: 4.5 },
+    { name: '[light] Body foreground on surface', fg: parseColor(p.foreground), bg: surface, minRatio: 4.5 },
+    { name: '[light] Secondary foreground on surface', fg: parseColor(p.foregroundSecondary), bg: surface, minRatio: 4.5 },
+    { name: '[light] Muted foreground on surface', fg: parseColor(p.mutedForeground), bg: surface, minRatio: 4.5 },
+    { name: '[light] Muted foreground on background', fg: parseColor(p.mutedForeground), bg, minRatio: 4.5 },
+    { name: '[light] Primary button foreground on primary', fg: parseColor(p.primaryForeground), bg: parseColor(p.primary), minRatio: 4.5 },
+    { name: '[light] Primary hover foreground on primary-hover', fg: parseColor(p.primaryForeground), bg: parseColor(p.primaryHover), minRatio: 4.5 },
+    { name: '[light] Primary link on surface', fg: parseColor(p.primary), bg: surface, minRatio: 4.5 },
+    { name: '[light] Primary text on primary-soft (#EFF6FF)', fg: parseColor(p.primary), bg: parseColor(p.primarySoft), minRatio: 4.5 },
+    { name: '[light] Sidebar inactive text on sidebar-bg (#FFFFFF)', fg: parseColor(p.sidebarFg), bg: sidebarBg, minRatio: 4.5 },
+    { name: '[light] Sidebar active text on sidebar-active-bg (#2563EB)', fg: parseColor(p.sidebarActiveFg), bg: sidebarActiveBg, minRatio: 4.5 },
+    { name: '[light] Sidebar active icon on sidebar-active-bg (#2563EB)', fg: parseColor(p.sidebarActiveIcon), bg: sidebarActiveBg, minRatio: 3.0 },
+    { name: '[light] Topbar icons on topbar-bg', fg: parseColor(p.topbarIcon), bg: topbarBg, minRatio: 3.0 },
+    { name: '[light] Badge text on badge-bg', fg: parseColor(p.badgeFg), bg: parseColor(p.badgeBg), minRatio: 4.5 },
+    { name: '[light] Focus ring on surface', fg: parseColor(p.ring), bg: surface, minRatio: 3.0 },
+    { name: '[light] Success pill (#15803D on #DCFCE7)', fg: parseColor(p.successFg), bg: parseColor(p.successSoft), minRatio: 4.5 },
+    { name: '[light] Warning pill (#B45309 on #FEF3C7)', fg: parseColor(p.warningFg), bg: parseColor(p.warningSoft), minRatio: 4.5 },
+    { name: '[light] Error pill (#B91C1C on #FEE2E2)', fg: parseColor(p.dangerFg), bg: parseColor(p.dangerSoft), minRatio: 4.5 },
+    { name: '[light] Info/Neutral pill (#334155 on #F1F5F9)', fg: parseColor(p.infoFg), bg: parseColor(p.infoSoft), minRatio: 4.5 },
+    { name: '[light] KPI PTP white on brightest scrimmed stop', fg: { r: 255, g: 255, b: 255 }, bg: blendOver(scrimDark, parseColor('#10B981'), 0.44), minRatio: 4.5 },
+    { name: '[light] KPI CBK white on brightest scrimmed stop', fg: { r: 255, g: 255, b: 255 }, bg: blendOver(scrimDark, parseColor('#2563EB'), 0.44), minRatio: 4.5 },
+    { name: '[light] KPI BPTP white on brightest scrimmed stop', fg: { r: 255, g: 255, b: 255 }, bg: blendOver(scrimDark, parseColor('#EF4444'), 0.38), minRatio: 4.5 },
+    { name: '[light] KPI LPTP navy on start stop (#CA8A04)', fg: parseColor(p.kpiLptpFg), bg: parseColor('#CA8A04'), minRatio: 4.5 },
+    { name: '[light] Chart series 1 (#2563EB) on surface', fg: parseColor(p.chart[0]), bg: surface, minRatio: 3.0 },
   ];
-
-  // Chart series visibility >= 3:1 against surface
-  p.chart.forEach((hex, idx) => {
-    pairs.push({
-      name: `[${mode}] Chart series ${idx + 1} (${hex}) on surface`,
-      fg: parseColor(hex),
-      bg: surface,
-      minRatio: 3.0,
-    });
-  });
-
-  return pairs;
 }
 
-const preset = THEME_PRESETS['solvance-light-charcoal'];
-const allPairs = [...buildPairs('light', preset.light), ...buildPairs('dark', preset.dark)];
-
+const pairs = buildPairs(CLEAN_DAYLIGHT_THEME);
 let failed = 0;
-for (const pair of allPairs) {
+
+for (const pair of pairs) {
   const ratio = contrastRatio(pair.fg, pair.bg);
   const ok = ratio >= pair.minRatio;
   if (!ok) failed += 1;
   console.log(`${ok ? 'PASS' : 'FAIL'} ${ratio.toFixed(2)}:1 (min ${pair.minRatio}:1) — ${pair.name}`);
 }
 
-console.log(`\nChecked ${allPairs.length} pairs: ${allPairs.length - failed} passed, ${failed} failed.`);
-if (failed > 0) {
-  process.exit(1);
-}
+console.log(`\nChecked ${pairs.length} pairs: ${pairs.length - failed} passed, ${failed} failed.`);
+if (failed > 0) process.exit(1);

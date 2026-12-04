@@ -19,7 +19,7 @@ export function Sidebar() {
         <Link to="/" className="flex items-center" onClick={() => setMobileDrawerOpen(false)}>
           {!sidebarCollapsed || isMobile ? (
             <img
-              src="/brand/solvance-logo-reversed.svg"
+              src="/brand/solvance-logo-primary.svg"
               alt="Solvance"
               className="h-8 w-auto max-w-[180px] object-contain"
             />
@@ -68,16 +68,10 @@ export function Sidebar() {
                         className={cn(
                           'relative flex min-h-[44px] w-full items-center justify-between rounded-[12px] px-[12px] py-[10px] text-sm font-medium transition-colors duration-150',
                           anyChildActive
-                            ? 'bg-sidebar-active text-sidebar-activeFg'
-                            : 'text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-activeFg',
+                            ? 'bg-sidebar-active text-sidebar-activeFg shadow-xs'
+                            : 'text-sidebar-fg hover:bg-sidebar-hover hover:text-text',
                         )}
                       >
-                        {anyChildActive && (
-                          <span
-                            aria-hidden="true"
-                            className="absolute bottom-1.5 left-0 top-1.5 w-[3px] rounded-r bg-sidebar-indicator"
-                          />
-                        )}
                         <span className="flex items-center gap-3">
                           <Icon
                             className={cn(
@@ -106,15 +100,9 @@ export function Sidebar() {
                                     'relative flex min-h-[38px] items-center rounded-lg px-2.5 text-xs font-medium transition-colors duration-150',
                                     subActive
                                       ? 'bg-sidebar-active text-sidebar-activeFg'
-                                      : 'text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-activeFg',
+                                      : 'text-sidebar-fg hover:bg-sidebar-hover hover:text-text',
                                   )}
                                 >
-                                  {subActive && (
-                                    <span
-                                      aria-hidden="true"
-                                      className="absolute bottom-1 left-0 top-1 w-[3px] rounded-r bg-sidebar-indicator"
-                                    />
-                                  )}
                                   {sub.label}
                                 </Link>
                               </li>
@@ -135,17 +123,11 @@ export function Sidebar() {
                       className={cn(
                         'relative flex min-h-[44px] items-center gap-3 rounded-[12px] px-[12px] py-[10px] text-sm font-medium transition-colors duration-150',
                         anyChildActive
-                          ? 'bg-sidebar-active text-sidebar-activeFg shadow-sm'
-                          : 'text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-activeFg',
+                          ? 'bg-sidebar-active text-sidebar-activeFg shadow-xs'
+                          : 'text-sidebar-fg hover:bg-sidebar-hover hover:text-text',
                         sidebarCollapsed && !isMobile && 'justify-center px-0',
                       )}
                     >
-                      {anyChildActive && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute bottom-1.5 left-0 top-1.5 w-[3px] rounded-r bg-sidebar-indicator"
-                        />
-                      )}
                       <Icon
                         className={cn(
                           'h-4 w-4 shrink-0',

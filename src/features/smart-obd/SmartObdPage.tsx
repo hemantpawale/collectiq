@@ -197,7 +197,7 @@ export function SmartObdPage() {
               <tbody className="divide-y divide-border">
                 {queue.map((acc, idx) => (
                   <tr key={acc.id} className={idx === dialIndex ? 'bg-primary-soft/40' : 'hover:bg-bg-muted/50'}>
-                    <td className="py-3 pr-3 font-semibold text-primary dark:text-brand">{acc.accountNumber}</td>
+                    <td className="py-3 pr-3 font-semibold text-primary">{acc.accountNumber}</td>
                     <td className="py-3 pr-3 font-medium">{acc.customerName}</td>
                     <td className="py-3 pr-3 font-mono">{acc.phone}</td>
                     <td className="py-3 pr-3">{acc.campaign}</td>
