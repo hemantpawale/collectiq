@@ -35,13 +35,17 @@ export function verifyVobizSignature(req: Request): boolean {
     }
   }
 
-  // Optional secret path token
-  const expectedSecret = process.env.VOBIZ_WEBHOOK_SECRET;
-  if (expectedSecret && req.params.secret && req.params.secret !== expectedSecret) {
-    return false;
+  // Secret path token verification (used for /:secret/answer, /:secret/hangup, etc.)
+  const expectedSecret = (process.env.VOBIZ_WEBHOOK_SECRET || '').trim();
+  if (expectedSecret && req.params.secret) {
+    if (req.params.secret !== expectedSecret) return false;
+    // Valid secret path token on webhook URL: allow even behind reverse proxies (e.g. Render)
+    if (!req.header('X-Vobiz-Signature-V3') && !req.header('X-Vobiz-Signature-V2')) {
+      return true;
+    }
   }
 
-  // In mock mode or when no Vobiz signature header is sent in dev, allow if secret matches or mock
+  // In mock mode or when no Vobiz signature header is sent in dev, allow if mock
   const signature = sigV3 || sigV2;
   if (!signature) {
     return process.env.TELEPHONY_PROVIDER !== 'vobiz';
@@ -78,9 +82,17 @@ export function createVobizWebhookRouter(io: SocketIOServer): Router {
     const direction = String(req.body.Direction || 'inbound').toLowerCase() === 'outbound' ? 'outbound' : 'inbound';
 
     const routed = buildInboundAnswerXml({ from, to, callUuid });
+    let responseXml = routed.xml;
+    if (direction === 'outbound') {
+      const safeCustomer = mockDb.accounts.find((a) => normalizeToE164(a.phone) === normalizeToE164(to))?.customerName;
+      const greeting = safeCustomer
+        ? `Hello ${safeCustomer}, this is a call from Solvance Recovery Desk regarding your account. This call is recorded for quality and compliance.`
+        : 'Hello, this is a call from Solvance Recovery Desk. This call is recorded for quality and compliance.';
+      responseXml = `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Speak voice="WOMAN" language="en-IN">${greeting}</Speak>\n  <Wait length="5"/>\n  <Speak voice="WOMAN" language="en-IN">Thank you. Please stay on the line or contact our support desk for assistance.</Speak>\n</Response>`;
+    }
 
     // Respond fast (<2s) with VobizXML
-    res.type('application/xml').status(200).send(routed.xml);
+    res.type('application/xml').status(200).send(responseXml);
 
     // Async DB + Socket.IO dispatch
     setImmediate(() => {
@@ -103,7 +115,11 @@ export function createVobizWebhookRouter(io: SocketIOServer): Router {
       const agent = mockDb.users.find((u) => u.id === routed.agentId) || mockDb.users[0];
 
       let record = telephonyStore.calls.find((c) => c.callUuid === callUuid);
-      if (!record && direction === 'inbound') {
+      if (record) {
+        record.status = 'in-progress';
+        if (!record.answeredAt) record.answeredAt = new Date().toISOString();
+        io.emit('call:updated', record);
+      } else if (direction === 'inbound') {
         record = {
           id: `tcall-${Date.now()}`,
           callUuid,
@@ -193,9 +209,12 @@ export function createVobizWebhookRouter(io: SocketIOServer): Router {
         });
         io.emit('badge:counts', mockDb.getBadgeCounts());
         io.emit('call:missed', call);
-      } else {
-        io.emit('call:ended', call);
       }
+      call.recordingReady = true;
+      if (!call.recordingUrl) {
+        call.recordingUrl = `/api/telephony/recordings/${call.callUuid}/stream`;
+      }
+      io.emit('call:ended', call);
     });
   };
 

@@ -144,17 +144,24 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
   hangupActiveCall: async () => {
     const { activeCall } = get();
     if (!activeCall) return;
-    const res = await apiFetch<{ call: TelephonyCall }>(
-      `/telephony/calls/${encodeURIComponent(activeCall.callUuid)}/hangup`,
-      { method: 'POST' },
-    );
-    set({
-      activeCall: null,
-      wrapUpCall: res.call || activeCall,
-      muted: false,
-      onHold: false,
-      callStatusOverride: 'Wrap-up',
-    });
+    let finalCall = activeCall;
+    try {
+      const res = await apiFetch<{ call: TelephonyCall }>(
+        `/telephony/calls/${encodeURIComponent(activeCall.callUuid)}/hangup`,
+        { method: 'POST' },
+      );
+      if (res.call) finalCall = res.call;
+    } catch {
+      // Even if remote call already ended or server restarted, transition to wrap-up cleanly
+    } finally {
+      set({
+        activeCall: null,
+        wrapUpCall: finalCall,
+        muted: false,
+        onHold: false,
+        callStatusOverride: 'Wrap-up',
+      });
+    }
   },
 
   answerIncomingCall: async () => {
