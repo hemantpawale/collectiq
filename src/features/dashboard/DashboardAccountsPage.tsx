@@ -62,7 +62,7 @@ export function DashboardAccountsPage() {
         OverdueAmount: a.overdueAmount,
         Status: a.status,
       })),
-      `collectiq-accounts-${type || vintage || 'filtered'}-${new Date().toISOString().slice(0, 10)}`,
+      `solvance-accounts-${type || vintage || 'filtered'}-${new Date().toISOString().slice(0, 10)}`,
       'Filtered Accounts',
     );
     addToast({

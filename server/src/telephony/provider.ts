@@ -1,4 +1,5 @@
 import { Server as SocketIOServer } from 'socket.io';
+import { encryptSecret } from './crypto.ts';
 import { maskPhoneNumber } from './phone.ts';
 import { telephonyStore } from './store.ts';
 import { SipEndpoint, TelephonyCallRecord, TelephonyProviderMode } from './types.ts';
@@ -34,6 +35,8 @@ export interface TelephonyProvider {
     callUuid: string,
     mode: 'listen' | 'whisper' | 'barge' | 'force-end',
   ): Promise<void>;
+  getAccountBalance(): Promise<{ balanceInr: number; accountName?: string }>;
+  setupApplication(answerUrl: string, hangupUrl: string): Promise<{ applicationId: string; message: string }>;
 }
 
 export class VobizProvider implements TelephonyProvider {
@@ -178,7 +181,7 @@ export class VobizProvider implements TelephonyProvider {
       id: `ep-${Date.now()}`,
       endpointId: res.endpoint_id || `vbz-ep-${Date.now()}`,
       username,
-      password,
+      password: encryptSecret(password),
       sipUri: res.sip_uri || `sip:${username}@registrar.vobiz.ai`,
       agentId,
       agentName,
@@ -241,6 +244,38 @@ export class VobizProvider implements TelephonyProvider {
       call.supervisorMode = mode;
       this.io?.emit('call:updated', call);
     }
+  }
+
+  async getAccountBalance(): Promise<{ balanceInr: number; accountName?: string }> {
+    const data = await this.request<{ cash_credits?: string | number; balance?: string | number; name?: string }>(
+      `/api/v1/Account/${this.authId}/`,
+    );
+    const parsed = Number(data.cash_credits ?? data.balance ?? telephonyStore.walletBalanceInr);
+    if (!Number.isNaN(parsed)) {
+      telephonyStore.walletBalanceInr = parsed;
+    }
+    return { balanceInr: telephonyStore.walletBalanceInr, accountName: data.name };
+  }
+
+  async setupApplication(answerUrl: string, hangupUrl: string): Promise<{ applicationId: string; message: string }> {
+    const data = await this.request<{ app_id?: string }>(
+      `/api/v1/Account/${this.authId}/Application/`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          app_name: 'Solvance-Voice-App',
+          answer_url: answerUrl,
+          answer_method: 'POST',
+          hangup_url: hangupUrl,
+          hangup_method: 'POST',
+        }),
+      },
+    );
+    if (data.app_id) telephonyStore.applicationId = data.app_id;
+    return {
+      applicationId: telephonyStore.applicationId,
+      message: 'Vobiz Application configured. Attach your purchased DID to this app in console.vobiz.ai.',
+    };
   }
 }
 
@@ -364,7 +399,7 @@ export class MockProvider implements TelephonyProvider {
       id: `ep-${Date.now()}`,
       endpointId: `mock-ep-${Date.now()}`,
       username,
-      password,
+      password: encryptSecret(password),
       sipUri: `sip:${username}@registrar.vobiz.ai`,
       agentId,
       agentName,
@@ -401,6 +436,17 @@ export class MockProvider implements TelephonyProvider {
       call.supervisorMode = mode;
       this.io?.emit('call:updated', call);
     }
+  }
+
+  async getAccountBalance(): Promise<{ balanceInr: number; accountName?: string }> {
+    return { balanceInr: telephonyStore.walletBalanceInr, accountName: 'Mock Vobiz Prepaid' };
+  }
+
+  async setupApplication(answerUrl: string, _hangupUrl: string): Promise<{ applicationId: string; message: string }> {
+    return {
+      applicationId: telephonyStore.applicationId,
+      message: `Mock Application linked to ${answerUrl}`,
+    };
   }
 }
 

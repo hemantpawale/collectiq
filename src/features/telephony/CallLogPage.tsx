@@ -166,11 +166,11 @@ export function CallLogPage() {
           </div>
 
           <div className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={() => exportToCsv(exportRows, 'collectiq-call-logs')}>
+            <Button variant="outline" size="sm" onClick={() => exportToCsv(exportRows, 'solvance-call-logs')}>
               <Download className="h-3.5 w-3.5" /> CSV
             </Button>
-            <Button variant="outline" size="sm" onClick={() => exportToExcel(exportRows, 'collectiq-call-logs', 'CallLogs')}>
-              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" /> XLSX
+            <Button variant="outline" size="sm" onClick={() => exportToExcel(exportRows, 'solvance-call-logs', 'CallLogs')}>
+              <FileSpreadsheet className="h-3.5 w-3.5 text-success-fg" /> XLSX
             </Button>
           </div>
         </div>
@@ -204,9 +204,9 @@ export function CallLogPage() {
                     <td className="py-3 pr-3">
                       <span className="inline-flex items-center gap-1 capitalize">
                         {c.direction === 'inbound' ? (
-                          <PhoneIncoming className="h-3.5 w-3.5 text-emerald-600" />
+                          <PhoneIncoming className="h-3.5 w-3.5 text-success-fg" />
                         ) : (
-                          <PhoneOutgoing className="h-3.5 w-3.5 text-primary" />
+                          <PhoneOutgoing className="h-3.5 w-3.5 text-primary dark:text-brand" />
                         )}
                         {c.direction}
                       </span>

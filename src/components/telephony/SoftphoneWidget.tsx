@@ -88,9 +88,16 @@ export function SoftphoneWidget() {
           wssUrl: string;
           endpoint: { username: string; password: string; sipUri: string } | null;
           numbers: VobizNumberOption[];
+          walletBalanceInr: number;
+          compliance: { lowWalletWarningInr: number };
         }>('/telephony/softphone-config');
         if (!mounted) return;
-        setConfig({ providerMode: cfg.providerMode, numbers: cfg.numbers });
+        setConfig({
+          providerMode: cfg.providerMode,
+          numbers: cfg.numbers,
+          walletBalanceInr: cfg.walletBalanceInr,
+          lowWalletWarningInr: cfg.compliance?.lowWalletWarningInr,
+        });
 
         if (cfg.providerMode === 'vobiz' && cfg.endpoint) {
           void startSipRegistration({
@@ -153,7 +160,7 @@ export function SoftphoneWidget() {
       setIncomingCall(call);
       playRingtoneBeep();
       if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
-        new Notification('Incoming Call — CollectIQ', {
+        new Notification('Incoming Call — Solvance', {
           body: `${call.customerName || 'Unknown Caller'} (${call.maskedFrom})`,
         });
       }
@@ -287,46 +294,64 @@ export function SoftphoneWidget() {
 
   return (
     <>
-      {/* Incoming Call Screen-Pop Modal */}
+      {/* Incoming Call Screen-Pop Modal — Navy card with orange pulsing ring */}
       {incomingCall && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Incoming call"
-          className="fixed right-4 top-20 z-50 w-80 rounded-2xl border-2 border-emerald-500 bg-bg-surface p-4 shadow-elevated animate-in"
+          className="fixed right-4 top-20 z-50 w-80 rounded-2xl border border-accent bg-navy-900 p-4 text-white shadow-elevated ring-2 ring-accent ring-offset-2 ring-offset-bg"
         >
           <div className="flex items-center justify-between">
-            <Badge variant="success">
+            <Badge variant="success" className="border-success/40 bg-success/20 text-white">
               <PhoneIncoming className="h-3.5 w-3.5 animate-bounce" />
               Incoming Call
             </Badge>
-            <span className="text-[11px] text-text-muted">{incomingCall.maskedFrom}</span>
+            <span className="text-[11px] text-sidebar-fg">{incomingCall.maskedFrom}</span>
           </div>
 
           <div className="mt-3">
-            <p className="text-base font-bold text-text">{incomingCall.customerName || 'Unknown Caller'}</p>
+            <p className="text-base font-bold text-white">{incomingCall.customerName || 'Unknown Caller'}</p>
             {incomingCall.accountNumber ? (
-              <p className="text-xs text-text-secondary">
+              <p className="text-xs text-sidebar-fg">
                 {incomingCall.accountNumber} • Overdue{' '}
-                <span className="font-semibold text-danger">
+                <span className="font-semibold text-sidebar-activeIcon">
                   {formatCurrency(incomingCall.overdueAmount || 0)}
                 </span>
               </p>
             ) : (
-              <p className="text-xs text-amber-600">Unmatched number — create lead on answer</p>
+              <div className="mt-1 flex items-center justify-between gap-2">
+                <p className="text-xs text-sidebar-activeIcon">Unmatched caller</p>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await apiFetch('/telephony/leads', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        customerName: `Lead ${incomingCall.maskedFrom}`,
+                        phone: incomingCall.from,
+                      }),
+                    });
+                    addToast({ title: 'Lead created from incoming caller', variant: 'success' });
+                  }}
+                  className="text-[11px] font-semibold text-sidebar-activeIcon hover:underline"
+                >
+                  + Create Lead
+                </button>
+              </div>
             )}
           </div>
 
           <div className="mt-4 flex gap-2">
             <Button
               variant="primary"
-              className="flex-1 bg-emerald-600 hover:bg-emerald-700"
+              className="flex-1 bg-success text-white hover:opacity-90"
               onClick={() => void answerIncomingCall()}
             >
               <Phone className="h-4 w-4" />
               Answer
             </Button>
-            <Button variant="danger" className="flex-1" onClick={() => void rejectIncomingCall()}>
+            <Button variant="danger" className="flex-1 bg-danger text-white" onClick={() => void rejectIncomingCall()}>
               <PhoneOff className="h-4 w-4" />
               Reject
             </Button>
@@ -340,7 +365,7 @@ export function SoftphoneWidget() {
           role="dialog"
           aria-modal="true"
           aria-label="After-call wrap-up"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--backdrop)] p-4 backdrop-blur-sm"
         >
           <Card className="w-full max-w-md p-6 shadow-elevated">
             <h2 className="text-lg font-bold text-text">After-Call Wrap-Up (Required)</h2>
@@ -398,114 +423,136 @@ export function SoftphoneWidget() {
         </div>
       )}
 
-      {/* Dockable Softphone Widget */}
+      {/* Dockable Softphone Widget — Navy surface, green/red call actions, orange focus/timer/mute */}
       {!softphoneOpen ? (
         <button
           type="button"
           onClick={() => setSoftphoneOpen(true)}
           aria-label="Open softphone"
-          className="fixed bottom-5 right-5 z-40 flex h-14 items-center gap-2 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-elevated transition-transform hover:scale-105"
+          className="fixed bottom-5 right-5 z-40 flex h-14 items-center gap-2 rounded-full border border-navy-700 bg-navy-900 px-4 text-sm font-semibold text-white shadow-elevated transition-transform hover:scale-105"
         >
-          <Phone className="h-5 w-5" />
+          <Phone className="h-5 w-5 text-sidebar-activeIcon" />
           <span className="hidden sm:inline">Softphone</span>
           <span
             className={`h-2.5 w-2.5 rounded-full ${
-              sipStatus === 'registered' ? 'bg-emerald-400' : 'bg-amber-400'
+              sipStatus === 'registered' ? 'bg-success' : 'bg-warning'
             }`}
           />
         </button>
       ) : (
-        <Card className="fixed bottom-4 right-4 z-40 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden border-primary/30 shadow-elevated">
+        <Card className="fixed bottom-4 right-4 z-40 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden border-navy-700 bg-navy-900 text-white shadow-elevated">
           {/* Header */}
-          <div className="flex items-center justify-between bg-primary px-4 py-2.5 text-primary-foreground">
+          <div className="flex items-center justify-between border-b border-navy-800 bg-navy-800 px-4 py-2.5 text-white">
             <div className="flex items-center gap-2">
-              <Phone className="h-4 w-4" />
+              <Phone className="h-4 w-4 text-sidebar-activeIcon" />
               <span className="text-xs font-bold">
-                CollectIQ Softphone ({providerMode.toUpperCase()})
+                Solvance Softphone ({providerMode.toUpperCase()})
               </span>
             </div>
             <div className="flex items-center gap-1.5">
               <span
                 title={sipError || sipStatus}
                 className={`h-2 w-2 rounded-full ${
-                  sipStatus === 'registered' ? 'bg-emerald-300' : 'bg-amber-300'
+                  sipStatus === 'registered' ? 'bg-success' : 'bg-warning'
                 }`}
               />
               <button
                 type="button"
                 aria-label="Minimize softphone"
                 onClick={() => setSoftphoneOpen(false)}
-                className="rounded p-1 hover:bg-white/15"
+                className="rounded p-1 text-sidebar-fg hover:bg-navy-700 hover:text-white"
               >
                 <Minimize2 className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
 
-          <div className="p-4 text-xs space-y-3">
+          <div className="space-y-3 p-4 text-xs">
             {activeCall ? (
               /* Active Call Controls */
               <div className="space-y-3">
-                <div className="flex items-center justify-between rounded-xl border border-border bg-bg p-3">
+                <div className="flex items-center justify-between rounded-xl border border-navy-700 bg-navy-800 p-3">
                   <div>
-                    <p className="text-sm font-bold text-text">
+                    <p className="text-sm font-bold text-white">
                       {activeCall.customerName || activeCall.maskedTo}
                     </p>
-                    <p className="text-[11px] text-text-muted">
+                    <p className="text-[11px] text-sidebar-fg">
                       {activeCall.accountNumber || activeCall.maskedTo} • {activeCall.status}
                     </p>
                   </div>
                   <div className="text-right">
-                    <p className="font-mono text-sm font-bold text-primary">{formatTimer(elapsedSec)}</p>
-                    <span className="inline-flex items-center gap-1 text-[10px] text-emerald-600">
-                      <Signal className="h-3 w-3" /> HD Audio
+                    <p className="font-mono text-sm font-bold text-sidebar-activeIcon">
+                      {formatTimer(elapsedSec)}
+                    </p>
+                    <span className="inline-flex items-center gap-1 text-[10px] text-sidebar-fg">
+                      <Signal className="h-3 w-3 text-success" /> HD Audio
                     </span>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-4 gap-1.5">
                   <Button
-                    variant={muted ? 'danger' : 'outline'}
+                    variant="outline"
                     size="sm"
                     onClick={() => setMuted(!muted)}
                     aria-label="Toggle mute"
+                    className={
+                      muted
+                        ? 'border-accent bg-accent/20 text-sidebar-activeIcon'
+                        : 'border-navy-700 bg-navy-800 text-white hover:bg-navy-700'
+                    }
                   >
                     {muted ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
                   </Button>
                   <Button
-                    variant={onHold ? 'secondary' : 'outline'}
+                    variant="outline"
                     size="sm"
                     onClick={() => void handleToggleHold()}
                     aria-label="Toggle hold"
+                    className={
+                      onHold
+                        ? 'border-accent bg-accent/20 text-sidebar-activeIcon'
+                        : 'border-navy-700 bg-navy-800 text-white hover:bg-navy-700'
+                    }
                   >
                     {onHold ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
                   </Button>
                   <Button
-                    variant={dtmfOpen ? 'primary' : 'outline'}
+                    variant="outline"
                     size="sm"
                     onClick={() => setDtmfOpen((v) => !v)}
                     aria-label="DTMF keypad"
+                    className={
+                      dtmfOpen
+                        ? 'border-accent bg-accent/20 text-sidebar-activeIcon'
+                        : 'border-navy-700 bg-navy-800 text-white hover:bg-navy-700'
+                    }
                   >
                     <Grid3X3 className="h-3.5 w-3.5" />
                   </Button>
                   <Button
-                    variant={transferOpen ? 'primary' : 'outline'}
+                    variant="outline"
                     size="sm"
                     onClick={() => setTransferOpen((v) => !v)}
                     aria-label="Transfer call"
+                    className={
+                      transferOpen
+                        ? 'border-accent bg-accent/20 text-sidebar-activeIcon'
+                        : 'border-navy-700 bg-navy-800 text-white hover:bg-navy-700'
+                    }
                   >
                     <PhoneForwarded className="h-3.5 w-3.5" />
                   </Button>
                 </div>
 
                 {dtmfOpen && (
-                  <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-border p-2">
+                  <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-navy-700 p-2">
                     {DIAL_KEYS.map((k) => (
                       <button
                         key={k}
                         type="button"
                         onClick={() => void handleSendDtmf(k)}
-                        className="h-9 rounded-lg border border-border bg-bg font-semibold hover:bg-bg-muted"
+                        className="h-9 rounded-lg border border-navy-700 bg-navy-800 font-semibold text-white hover:bg-navy-700"
                       >
                         {k}
                       </button>
@@ -514,19 +561,19 @@ export function SoftphoneWidget() {
                 )}
 
                 {transferOpen && (
-                  <div className="space-y-2 rounded-xl border border-border p-2.5">
+                  <div className="space-y-2 rounded-xl border border-navy-700 p-2.5">
                     <input
                       type="text"
                       placeholder="Target SIP / phone..."
                       value={transferTarget}
                       onChange={(e) => setTransferTarget(e.target.value)}
-                      className="w-full rounded-lg border border-border bg-bg px-2.5 py-1.5 text-xs"
+                      className="w-full rounded-lg border border-navy-700 bg-navy-800 px-2.5 py-1.5 text-xs text-white"
                     />
                     <div className="flex gap-1.5">
                       <select
                         value={transferMode}
                         onChange={(e) => setTransferMode(e.target.value as 'blind' | 'attended')}
-                        className="rounded-lg border border-border bg-bg px-2 py-1 text-xs"
+                        className="rounded-lg border border-navy-700 bg-navy-800 px-2 py-1 text-xs text-white"
                       >
                         <option value="blind">Blind</option>
                         <option value="attended">Attended</option>
@@ -545,15 +592,20 @@ export function SoftphoneWidget() {
                       placeholder="Quick in-call note..."
                       value={quickNote}
                       onChange={(e) => setQuickNote(e.target.value)}
-                      className="flex-1 rounded-lg border border-border bg-bg px-2.5 py-1.5 text-xs"
+                      className="flex-1 rounded-lg border border-navy-700 bg-navy-800 px-2.5 py-1.5 text-xs text-white placeholder:text-sidebar-fg"
                     />
-                    <Button variant="outline" size="sm" onClick={() => void handleQuickNote()}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void handleQuickNote()}
+                      className="border-navy-700 bg-navy-800 text-white hover:bg-navy-700"
+                    >
                       Save
                     </Button>
                   </div>
                 )}
 
-                <Button variant="danger" className="w-full" onClick={() => void hangupActiveCall()}>
+                <Button variant="danger" className="w-full bg-danger text-white" onClick={() => void hangupActiveCall()}>
                   <PhoneOff className="h-4 w-4" />
                   Hang Up
                 </Button>
@@ -562,12 +614,12 @@ export function SoftphoneWidget() {
               /* Manual Dial Pad */
               <div className="space-y-2.5">
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-text-muted">Caller ID</label>
+                  <label className="mb-1 block text-[11px] font-medium text-sidebar-fg">Caller ID</label>
                   <select
                     aria-label="Caller ID"
                     value={callerId}
                     onChange={(e) => setCallerId(e.target.value)}
-                    className="min-h-[36px] w-full rounded-lg border border-border bg-bg px-2.5 text-xs"
+                    className="min-h-[36px] w-full rounded-lg border border-navy-700 bg-navy-800 px-2.5 text-xs text-white"
                   >
                     {numbers.map((n) => (
                       <option key={n.id} value={n.number}>
@@ -584,14 +636,14 @@ export function SoftphoneWidget() {
                     onChange={(e) => setDialInput(e.target.value)}
                     placeholder="Enter 10-digit or +91..."
                     aria-label="Phone number to dial"
-                    className="min-h-[42px] w-full rounded-control border border-border bg-bg px-3 pr-8 text-sm font-semibold"
+                    className="min-h-[42px] w-full rounded-control border border-navy-700 bg-navy-800 px-3 pr-8 text-sm font-semibold text-white placeholder:text-sidebar-fg"
                   />
                   {dialInput && (
                     <button
                       type="button"
                       onClick={() => setDialInput('')}
                       aria-label="Clear number"
-                      className="absolute right-2.5 top-3 text-text-muted hover:text-text"
+                      className="absolute right-2.5 top-3 text-sidebar-fg hover:text-white"
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -599,7 +651,7 @@ export function SoftphoneWidget() {
                 </div>
 
                 {dialError && (
-                  <p role="alert" className="rounded-lg bg-danger/10 p-2 text-[11px] font-medium text-danger">
+                  <p role="alert" className="rounded-lg bg-danger/20 p-2 text-[11px] font-medium text-white">
                     {dialError}
                   </p>
                 )}
@@ -610,7 +662,7 @@ export function SoftphoneWidget() {
                       key={k}
                       type="button"
                       onClick={() => setDialInput((prev) => `${prev}${k}`)}
-                      className="h-9 rounded-lg border border-border bg-bg font-semibold hover:bg-bg-muted"
+                      className="h-9 rounded-lg border border-navy-700 bg-navy-800 font-semibold text-white hover:bg-navy-700"
                     >
                       {k}
                     </button>
@@ -618,13 +670,13 @@ export function SoftphoneWidget() {
                 </div>
 
                 {audioDevices.length > 0 && (
-                  <div className="flex items-center gap-1.5 text-[11px] text-text-muted">
+                  <div className="flex items-center gap-1.5 text-[11px] text-sidebar-fg">
                     <Volume2 className="h-3.5 w-3.5 shrink-0" />
                     <select
                       aria-label="Audio input device"
                       value={selectedMic}
                       onChange={(e) => setSelectedMic(e.target.value)}
-                      className="w-full truncate rounded border border-border bg-bg px-2 py-1 text-[11px]"
+                      className="w-full truncate rounded border border-navy-700 bg-navy-800 px-2 py-1 text-[11px] text-white"
                     >
                       {audioDevices.map((d, i) => (
                         <option key={d.deviceId || i} value={d.deviceId}>
@@ -635,7 +687,11 @@ export function SoftphoneWidget() {
                   </div>
                 )}
 
-                <Button className="w-full" onClick={() => void handleDial()} disabled={!dialInput.trim()}>
+                <Button
+                  className="w-full bg-success text-white hover:opacity-90"
+                  onClick={() => void handleDial()}
+                  disabled={!dialInput.trim()}
+                >
                   <Phone className="h-4 w-4" />
                   Call (+91)
                 </Button>

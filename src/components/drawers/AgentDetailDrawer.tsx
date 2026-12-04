@@ -60,7 +60,7 @@ export function AgentDetailDrawer({
             </div>
             <div>
               <p className="text-text-muted">Collected</p>
-              <p className="text-base font-bold text-emerald-600">
+              <p className="text-base font-bold text-success-fg">
                 {formatCompactCurrency(data.agent.collectedAmount)}
               </p>
             </div>

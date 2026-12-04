@@ -24,7 +24,13 @@ export function PageHeader({
           {breadcrumbs.map((crumb, idx) => (
             <span key={crumb} className="flex items-center gap-1.5">
               {idx > 0 && <span>/</span>}
-              <span className={idx === breadcrumbs.length - 1 ? 'font-medium text-text-secondary' : ''}>
+              <span
+                className={
+                  idx === breadcrumbs.length - 1
+                    ? 'font-semibold text-primary-hover dark:text-brand'
+                    : ''
+                }
+              >
                 {crumb}
               </span>
             </span>

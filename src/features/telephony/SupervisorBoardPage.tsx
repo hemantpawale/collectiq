@@ -86,7 +86,7 @@ export function SupervisorBoardPage() {
         </Card>
         <Card className="p-4">
           <p className="text-xs text-text-muted">Inbound Queue Length</p>
-          <p className="mt-1 text-2xl font-bold text-amber-600">{queueLength}</p>
+          <p className="mt-1 text-2xl font-bold text-warning-fg">{queueLength}</p>
         </Card>
         <Card className="p-4">
           <p className="text-xs text-text-muted">Avg Queue Wait</p>

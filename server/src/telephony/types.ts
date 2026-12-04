@@ -81,6 +81,15 @@ export interface TelephonyComplianceConfig {
   holidays: string[]; // YYYY-MM-DD
   enableCampaigns: boolean;
   enforceDnd: boolean;
+  outboundKillSwitch: boolean;
+  minWalletBalanceInr: number;
+  lowWalletWarningInr: number;
+  maxCps: number;
+  maxConcurrency: number;
+  dailyOrgCallCap: number;
+  perAgentDailyMinuteCap: number;
+  dialAllowListOnly: boolean;
+  dialAllowList: string[];
 }
 
 export interface TelephonyCampaign {

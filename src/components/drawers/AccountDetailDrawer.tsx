@@ -273,7 +273,7 @@ export function AccountDetailDrawer({
                 className="rounded-xl border border-border p-3.5 space-y-2.5"
               >
                 <p className="flex items-center gap-1.5 font-semibold text-text">
-                  <Calendar className="h-4 w-4 text-emerald-600" /> Set Promise to Pay (PTP)
+                  <Calendar className="h-4 w-4 text-success-fg" /> Set Promise to Pay (PTP)
                 </p>
                 <div className="grid grid-cols-3 gap-2">
                   <input
@@ -325,7 +325,7 @@ export function AccountDetailDrawer({
                 className="rounded-xl border border-border p-3.5 space-y-2.5"
               >
                 <p className="flex items-center gap-1.5 font-semibold text-text">
-                  <PhoneCall className="h-4 w-4 text-sky-600" /> Schedule Callback / Log Call
+                  <PhoneCall className="h-4 w-4 text-info-fg" /> Schedule Callback / Log Call
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   <input
@@ -407,7 +407,7 @@ export function AccountDetailDrawer({
                 className="rounded-xl border border-border p-3.5 space-y-2.5"
               >
                 <p className="flex items-center gap-1.5 font-semibold text-text">
-                  <CreditCard className="h-4 w-4 text-emerald-600" /> Record Payment
+                  <CreditCard className="h-4 w-4 text-success-fg" /> Record Payment
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   <input
@@ -555,7 +555,7 @@ export function AccountDetailDrawer({
                           <p className="text-text-muted">{pay.mode} • {pay.collectedBy}</p>
                         </div>
                         <div className="text-right">
-                          <p className="font-bold text-emerald-600">{formatCurrency(pay.amount)}</p>
+                          <p className="font-bold text-success-fg">{formatCurrency(pay.amount)}</p>
                           <Badge variant="success">{pay.status}</Badge>
                         </div>
                       </div>

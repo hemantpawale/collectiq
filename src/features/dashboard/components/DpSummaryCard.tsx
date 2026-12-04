@@ -28,6 +28,11 @@ export function DpSummaryCard({
   const cardRef = useRef<HTMLDivElement>(null);
   const addToast = useUIStore((s) => s.addToast);
 
+  const chartData = data.map((entry, idx) => ({
+    ...entry,
+    tokenColor: `var(--chart-${(idx % 8) + 1})`,
+  }));
+
   const handleExcel = () => {
     const rows = filteredAccounts.map((a) => ({
       AccountNumber: a.accountNumber,
@@ -71,7 +76,7 @@ export function DpSummaryCard({
         </div>
         <div className="flex items-center gap-1.5">
           <Button variant="outline" size="sm" onClick={handleExcel} aria-label={`Export ${title} to Excel`}>
-            <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
+            <FileSpreadsheet className="h-3.5 w-3.5 text-success-fg" />
             <span className="hidden sm:inline">Export Excel</span>
           </Button>
           <Button variant="outline" size="sm" onClick={handleImage} aria-label={`Download ${title} as image`}>
@@ -87,7 +92,7 @@ export function DpSummaryCard({
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
-                  data={data}
+                  data={chartData}
                   dataKey="count"
                   nameKey="code"
                   cx="50%"
@@ -100,17 +105,17 @@ export function DpSummaryCard({
                   }}
                   className="cursor-pointer"
                 >
-                  {data.map((entry) => (
-                    <Cell key={entry.code} fill={entry.color} />
+                  {chartData.map((entry) => (
+                    <Cell key={entry.code} fill={entry.tokenColor} />
                   ))}
                 </Pie>
                 <Tooltip
                   formatter={(value: number, name: string) => [`${value} accounts`, name]}
                   contentStyle={{
                     borderRadius: '10px',
-                    borderColor: 'var(--color-border)',
-                    backgroundColor: 'var(--color-surface)',
-                    color: 'var(--color-text)',
+                    borderColor: 'var(--border)',
+                    backgroundColor: 'var(--surface)',
+                    color: 'var(--foreground)',
                     fontSize: '12px',
                   }}
                 />
@@ -118,7 +123,7 @@ export function DpSummaryCard({
             </ResponsiveContainer>
           </div>
           <div className="space-y-1">
-            {data.map((item) => (
+            {chartData.map((item) => (
               <button
                 key={item.code}
                 type="button"
@@ -126,12 +131,12 @@ export function DpSummaryCard({
                 className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-xs transition-colors hover:bg-bg-muted"
               >
                 <div className="flex items-center gap-2 truncate">
-                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: item.tokenColor }} />
                   <span className="font-medium text-text">{item.code}</span>
                   <span className="truncate text-text-muted">{item.label}</span>
                 </div>
                 <div className="shrink-0 text-right tabular-nums">
-                  <span className="font-semibold text-primary">{item.count}</span>
+                  <span className="font-semibold text-primary dark:text-brand">{item.count}</span>
                   <span className="ml-1.5 text-text-muted">({item.percentage}%)</span>
                 </div>
               </button>
@@ -151,13 +156,13 @@ export function DpSummaryCard({
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {data.map((item) => (
+              {chartData.map((item) => (
                 <tr
                   key={item.code}
                   onClick={() => onDrillDown(item.code)}
                   className="cursor-pointer transition-colors hover:bg-bg-muted/60"
                 >
-                  <td className="py-2 pr-3 font-semibold text-primary">{item.code}</td>
+                  <td className="py-2 pr-3 font-semibold text-primary dark:text-brand">{item.code}</td>
                   <td className="py-2 pr-3 text-text-secondary">{item.label}</td>
                   <td className="py-2 pr-3 text-right tabular-nums font-medium">{item.count}</td>
                   <td className="py-2 pr-3 text-right tabular-nums">{formatCompactCurrency(item.amount)}</td>

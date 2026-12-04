@@ -75,4 +75,23 @@ router.patch('/status', authenticate, (req: AuthedRequest, res) => {
   res.json({ user: toSafeUser(user) });
 });
 
+const appearanceSchema = z.object({
+  appearance: z.enum(['light', 'dark', 'system']),
+});
+
+router.patch('/theme', authenticate, (req: AuthedRequest, res) => {
+  const parsed = appearanceSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid appearance mode' });
+    return;
+  }
+  const user = mockDb.users.find((u) => u.id === req.user?.sub);
+  if (!user) {
+    res.status(404).json({ error: 'User not found' });
+    return;
+  }
+  user.appearance = parsed.data.appearance;
+  res.json({ user: toSafeUser(user) });
+});
+
 export default router;

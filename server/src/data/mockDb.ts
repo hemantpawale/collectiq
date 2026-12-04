@@ -410,7 +410,7 @@ const seededModules: Record<string, ModuleItem[]> = {
   ],
 };
 
-const FLOW_COLORS = ['#0B5C8E', '#0891B2', '#10B981', '#F59E0B', '#EF4444', '#6366F1', '#8B5CF6', '#EC4899'];
+const FLOW_COLORS = ['#EA580C', '#0284C7', '#0F766E', '#A16207', '#7C3AED', '#DB2777', '#16A34A', '#64748B'];
 
 export const mockDb = {
   users: seededUsers,

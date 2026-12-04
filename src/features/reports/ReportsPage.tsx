@@ -75,7 +75,7 @@ export function ReportsPage() {
             <Button
               variant="outline"
               onClick={() => {
-                exportToCsv(rows, `collectiq-${reportType}-${preset}`);
+                exportToCsv(rows, `solvance-${reportType}-${preset}`);
                 addToast({ title: 'CSV exported', variant: 'success' });
               }}
             >
@@ -85,16 +85,16 @@ export function ReportsPage() {
             <Button
               variant="outline"
               onClick={() => {
-                exportToExcel(rows, `collectiq-${reportType}-${preset}`, reportType);
+                exportToExcel(rows, `solvance-${reportType}-${preset}`, reportType);
                 addToast({ title: 'XLSX exported', variant: 'success' });
               }}
             >
-              <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+              <FileSpreadsheet className="h-4 w-4 text-success-fg" />
               XLSX
             </Button>
             <Button
               onClick={() => {
-                exportToPdf(rows, `${reportType} (${preset})`, `collectiq-${reportType}-${preset}`);
+                exportToPdf(rows, `${reportType} (${preset})`, `solvance-${reportType}-${preset}`);
                 addToast({ title: 'PDF exported', variant: 'success' });
               }}
             >

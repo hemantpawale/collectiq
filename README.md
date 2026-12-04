@@ -1,6 +1,6 @@
-# CollectIQ — Debt Collection & Contact-Center Management Platform
+# Solvance — Smart Recovery & Contact-Center Management Platform
 
-CollectIQ is a full-stack, real-time collections and contact-center admin platform built with React 18, TypeScript, Tailwind CSS, Recharts, TanStack Table, Zustand, Leaflet, and an Express + Socket.IO backend.
+Solvance is a full-stack, real-time collections and contact-center admin platform built with React 18, TypeScript, Tailwind CSS, Recharts, TanStack Table, Zustand, Leaflet, and an Express + Socket.IO backend.
 
 ## Demo Credentials
 - **Admin**: `admin@demo.com` / `Demo@12345`
@@ -38,7 +38,22 @@ CollectIQ is a full-stack, real-time collections and contact-center admin platfo
 - `src/features/`: Modular feature pages (`dashboard`, `allocations`, `field-work`, `tasks`, `payments`, `reports`, `history`, `admin`, `modules`).
 
 ## Telephony (Vobiz)
-CollectIQ integrates Vobiz cloud telephony via a swappable `TelephonyProvider` (`TELEPHONY_PROVIDER=mock|vobiz`) and browser WebRTC (`sip.js` over WSS):
+Solvance integrates Vobiz cloud telephony via a swappable `TelephonyProvider` (`TELEPHONY_PROVIDER=mock|vobiz`) and browser WebRTC (`sip.js` over WSS):
 - **Mock Mode (default)**: Zero credentials required; simulates outbound/inbound calls, ringing, hold, transfer, recordings, missed calls, and supervisor controls.
 - **Vobiz Mode**: Set `TELEPHONY_PROVIDER=vobiz`, `VOBIZ_AUTH_ID`, `VOBIZ_AUTH_TOKEN`, `VOBIZ_CALLER_ID`, `VOBIZ_WEBHOOK_SECRET`, and `PUBLIC_BASE_URL`. See [vobiz-integration.md](docs/vobiz-integration.md) and [vobiz-go-live-checklist.md](docs/vobiz-go-live-checklist.md).
 - **Compliance Notice**: Default calling-hours windows (IST), daily attempt caps, DND/NDNC scrubbing, and call-recording consent prompts are configurable by admins in **Telephony Settings** and **should be reviewed with a qualified compliance or legal advisor** before production use.
+
+## Reset and Seed Data
+Solvance stores its persisted data in `server/data/collectiq-db.json` (git-ignored). Use these scripts for safe backup, reset, and deterministic fresh seeding:
+- `npm run db:backup` — Copies `server/data/collectiq-db.json` to `backups/collectiq-db-<timestamp>.json`.
+- `npm run db:reset:fresh` — Prompts to type `RESET` (refuses when `NODE_ENV=production` unless `ALLOW_DESTRUCTIVE_RESET=true`). Deletes **only** business data (accounts, calls, payments, PTPs, tasks, history) while preserving users, roles, Vobiz settings, encrypted endpoints, webhook secrets, and theme settings.
+- `npm run db:seed:fresh` — Seeds **300 accounts** across 5 portfolios/buckets/campaigns, 20 agents, 5 FOS, 5 TCLs, 30 days of history, and non-zero Today KPIs. Pass `--small` for 30 accounts or `--seed=<number>` for a deterministic seed.
+
+### Demo Logins (Password: `Demo@12345`)
+- **Admin**: `admin@demo.com` (Aarav Mehta)
+- **Manager**: `manager@demo.com` (Priya Sharma), `manager2@demo.com`, `manager3@demo.com`
+- **Agent**: `agent@demo.com` (Rohan Verma)
+- **FOS**: `fos@demo.com` (Vikram Singh)
+
+### Test Accounts (Safe for Live Vobiz Calls)
+All 300 demo customers use non-routable fake numbers (`+910000000001`–`+910000000300`). Set `TEST_PHONE_1` and `TEST_PHONE_2` in `server/.env` to assign your real mobile numbers to `AC-TEST-001` and `AC-TEST-002`. In `vobiz` mode, the dial allow-list guard blocks calling any non-test number until disabled in **Telephony Settings**.

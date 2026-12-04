@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   Bell,
   CheckCheck,
+  Laptop,
   LogOut,
   Menu,
   Monitor,
@@ -19,6 +20,7 @@ import { useUIStore } from '@/store/useUIStore';
 import { useRealtimeStore } from '@/store/useRealtimeStore';
 import { useTelephonyStore } from '@/store/useTelephonyStore';
 import { apiFetch } from '@/services/api';
+import { AppearanceMode } from '@/styles/themes';
 import {
   ActiveCallItem,
   AgentStatus,
@@ -31,11 +33,11 @@ import { cn, formatTimeAgo } from '@/lib/utils';
 import { Badge } from '@/components/ui/Primitives';
 
 const STATUS_DOT: Record<string, string> = {
-  Available: 'bg-emerald-500',
-  'On Call': 'bg-rose-500 animate-pulse',
-  'Wrap-up': 'bg-sky-500',
-  Break: 'bg-amber-500',
-  Offline: 'bg-slate-400',
+  Available: 'bg-success',
+  'On Call': 'bg-danger animate-pulse',
+  'Wrap-up': 'bg-info',
+  Break: 'bg-warning',
+  Offline: 'bg-text-muted',
 };
 
 type PanelKey = 'calls' | 'devices' | 'screenShare' | 'notifications' | null;
@@ -52,8 +54,8 @@ export function TopBar() {
   const navigate = useNavigate();
   const { user, updateStatus, logout } = useAuthStore();
   const {
-    theme,
-    toggleTheme,
+    appearance,
+    setAppearance,
     sidebarCollapsed,
     toggleSidebar,
     setMobileDrawerOpen,
@@ -61,10 +63,12 @@ export function TopBar() {
     addToast,
   } = useUIStore();
   const { badgeCounts, setBadgeCounts } = useRealtimeStore();
-  const { callStatusOverride } = useTelephonyStore();
+  const { callStatusOverride, walletBalanceInr, lowWalletWarningInr, sipStatus } = useTelephonyStore();
   const displayStatus = callStatusOverride || user?.status || 'Available';
+  const lowBalance = walletBalanceInr <= lowWalletWarningInr;
 
   const [statusOpen, setStatusOpen] = useState(false);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [activePanel, setActivePanel] = useState<PanelKey>(null);
   const [panelsData, setPanelsData] = useState<PanelsPayload | null>(null);
@@ -117,6 +121,19 @@ export function TopBar() {
     }
   };
 
+  const handleAppearanceChange = async (next: AppearanceMode) => {
+    setAppearance(next);
+    setAppearanceOpen(false);
+    try {
+      await apiFetch('/auth/theme', {
+        method: 'PATCH',
+        body: JSON.stringify({ appearance: next }),
+      });
+    } catch {
+      // localStorage fallback already applied
+    }
+  };
+
   const badgeIcons: { key: Exclude<PanelKey, null>; label: string; count: number; Icon: typeof Phone }[] = [
     { key: 'calls', label: 'Active calls', count: badgeCounts.calls, Icon: Phone },
     { key: 'devices', label: 'Connected devices', count: badgeCounts.devices, Icon: Monitor },
@@ -124,14 +141,16 @@ export function TopBar() {
     { key: 'notifications', label: 'Notifications', count: badgeCounts.notifications, Icon: Bell },
   ];
 
+  const AppearanceIcon = appearance === 'dark' ? Moon : appearance === 'light' ? Sun : Laptop;
+
   return (
-    <header className="glass-bar sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b px-3 sm:px-4 lg:px-6">
+    <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-border bg-topbar px-3 sm:px-4 lg:px-6">
       <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
         <button
           type="button"
           onClick={() => setMobileDrawerOpen(true)}
           aria-label="Open navigation drawer"
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-text-secondary hover:bg-bg-muted md:hidden"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control text-topbar-icon hover:bg-bg-muted md:hidden"
         >
           <Menu className="h-5 w-5" />
         </button>
@@ -140,7 +159,7 @@ export function TopBar() {
           type="button"
           onClick={toggleSidebar}
           aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-control text-text-secondary hover:bg-bg-muted md:flex"
+          className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-control text-topbar-icon hover:bg-bg-muted md:flex"
         >
           {sidebarCollapsed ? <PanelLeftOpen className="h-5 w-5" /> : <PanelLeftClose className="h-5 w-5" />}
         </button>
@@ -149,19 +168,35 @@ export function TopBar() {
           type="button"
           onClick={() => setCommandPaletteOpen(true)}
           aria-label="Open global search"
-          className="flex min-h-[40px] w-full max-w-[160px] items-center justify-between gap-2 rounded-control border border-border bg-bg-surface/80 px-3 text-xs text-text-muted transition-colors hover:border-border-strong sm:w-64 sm:max-w-none lg:w-80"
+          className="flex min-h-[40px] w-full max-w-[130px] flex-1 items-center justify-between gap-2 rounded-control border border-border bg-bg px-2.5 text-xs text-text-muted transition-colors hover:border-border-strong sm:max-w-[190px] sm:px-3 lg:max-w-[320px]"
         >
           <span className="flex items-center gap-2 truncate">
-            <Search className="h-4 w-4 shrink-0" />
-            <span className="truncate">Search routes or AC-...</span>
+            <Search className="h-4 w-4 shrink-0 text-topbar-icon" />
+            <span className="truncate">Search...</span>
           </span>
-          <kbd className="hidden rounded border border-border bg-bg-muted px-1.5 py-0.5 text-[10px] font-medium sm:inline-block">
+          <kbd className="hidden rounded border border-border bg-bg-surface px-1.5 py-0.5 text-[10px] font-medium text-text-muted xl:inline-block">
             Ctrl+K
           </kbd>
         </button>
       </div>
 
       <div className="relative flex shrink-0 items-center gap-1 sm:gap-2">
+        {/* Wallet Balance & SIP Pill */}
+        <button
+          type="button"
+          onClick={() => navigate('/telephony-settings')}
+          title={`Vobiz Wallet Balance: ₹${walletBalanceInr} | SIP: ${sipStatus}`}
+          className={cn(
+            'hidden min-h-[36px] items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold lg:inline-flex',
+            lowBalance
+              ? 'border-warning/40 bg-warning-soft text-warning-fg'
+              : 'border-border bg-bg text-text',
+          )}
+        >
+          <span className={cn('h-2 w-2 rounded-full', sipStatus === 'registered' ? 'bg-success' : 'bg-warning')} />
+          <span>₹{walletBalanceInr.toFixed(0)}</span>
+        </button>
+
         {/* Agent Status Pill */}
         <div className="relative">
           <button
@@ -180,7 +215,7 @@ export function TopBar() {
                 <button
                   key={st}
                   type="button"
-                  onClick={() => handleStatusChange(st)}
+                  onClick={() => void handleStatusChange(st)}
                   className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-text hover:bg-bg-muted"
                 >
                   <span className={cn('h-2 w-2 rounded-full', STATUS_DOT[st])} />
@@ -191,7 +226,7 @@ export function TopBar() {
           )}
         </div>
 
-        {/* Live Badge Buttons */}
+        {/* Live Badge Buttons (18px+ pill, 12px bold text, AA contrast) */}
         <div className="flex items-center gap-0.5 sm:gap-1">
           {badgeIcons.map(({ key, label, count, Icon }) => (
             <button
@@ -202,14 +237,14 @@ export function TopBar() {
               aria-expanded={activePanel === key}
               onClick={() => void openPanel(key)}
               className={cn(
-                'relative flex h-10 w-10 items-center justify-center rounded-control text-text-secondary hover:bg-bg-muted hover:text-text sm:h-11 sm:w-11',
+                'relative flex h-10 w-10 items-center justify-center rounded-control text-topbar-icon hover:bg-bg-muted hover:text-text sm:h-11 sm:w-11',
                 key !== 'notifications' && 'hidden lg:flex',
                 activePanel === key && 'bg-primary-soft text-primary',
               )}
             >
               <Icon className="h-[18px] w-[18px]" />
               {count > 0 && (
-                <span className="absolute right-1 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground">
+                <span className="absolute right-0.5 top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-badge px-1 text-[12px] font-bold leading-none text-badge-fg">
                   {count}
                 </span>
               )}
@@ -235,7 +270,7 @@ export function TopBar() {
                 <button
                   type="button"
                   onClick={() => void markAllRead()}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline dark:text-brand"
                 >
                   <CheckCheck className="h-3.5 w-3.5" />
                   Mark all read
@@ -336,7 +371,7 @@ export function TopBar() {
                         <button
                           type="button"
                           onClick={() => void markNotificationRead(n.id)}
-                          className="shrink-0 text-[11px] font-medium text-primary hover:underline"
+                          className="shrink-0 text-[11px] font-medium text-primary hover:underline dark:text-brand"
                         >
                           Mark read
                         </button>
@@ -349,15 +384,44 @@ export function TopBar() {
           </div>
         )}
 
-        {/* Theme Toggle */}
-        <button
-          type="button"
-          onClick={toggleTheme}
-          aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
-          className="flex h-10 w-10 items-center justify-center rounded-control text-text-secondary hover:bg-bg-muted hover:text-text sm:h-11 sm:w-11"
-        >
-          {theme === 'light' ? <Moon className="h-[18px] w-[18px]" /> : <Sun className="h-[18px] w-[18px]" />}
-        </button>
+        {/* Light / Dark / System Appearance Selector */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setAppearanceOpen((v) => !v)}
+            aria-label={`Appearance (${appearance})`}
+            title={`Appearance: ${appearance}`}
+            className="flex h-10 w-10 items-center justify-center rounded-control text-topbar-icon hover:bg-bg-muted hover:text-text sm:h-11 sm:w-11"
+          >
+            <AppearanceIcon className="h-[18px] w-[18px]" />
+          </button>
+          {appearanceOpen && (
+            <div className="absolute right-0 top-full z-40 mt-2 w-36 rounded-card border border-border bg-bg-surface p-1.5 shadow-elevated">
+              {(
+                [
+                  { id: 'light', label: 'Light', Icon: Sun },
+                  { id: 'dark', label: 'Dark', Icon: Moon },
+                  { id: 'system', label: 'System', Icon: Laptop },
+                ] as const
+              ).map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => void handleAppearanceChange(id)}
+                  className={cn(
+                    'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium',
+                    appearance === id
+                      ? 'bg-primary-soft text-primary dark:text-brand'
+                      : 'text-text hover:bg-bg-muted',
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* Profile Menu */}
         <div className="relative">
@@ -370,7 +434,7 @@ export function TopBar() {
             <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
               {user?.avatarInitials || 'AM'}
             </div>
-            <div className="hidden text-left md:block">
+            <div className="hidden text-left lg:block">
               <p className="text-xs font-semibold leading-tight text-text">{user?.name || 'Admin'}</p>
               <p className="text-[11px] leading-tight text-text-muted">{user?.role || 'Admin'}</p>
             </div>
@@ -388,7 +452,7 @@ export function TopBar() {
                   setProfileOpen(false);
                   logout();
                 }}
-                className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-danger hover:bg-danger/10"
+                className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-danger-fg hover:bg-danger-soft"
               >
                 <LogOut className="h-4 w-4" />
                 Sign out

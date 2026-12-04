@@ -61,13 +61,18 @@ export function FieldWorkPage() {
     const map = mapRef.current;
     if (!map) return;
 
+    const styles = getComputedStyle(document.documentElement);
+    const primaryHex = styles.getPropertyValue('--primary').trim() || '#C2410C';
+    const successHex = styles.getPropertyValue('--success').trim() || '#16A34A';
+    const warningHex = styles.getPropertyValue('--warning').trim() || '#CA8A04';
+
     officers.forEach((fos) => {
       const color =
         fos.status === 'On Route'
-          ? '#0B5C8E'
+          ? primaryHex
           : fos.status === 'At Customer'
-            ? '#10B981'
-            : '#F59E0B';
+            ? successHex
+            : warningHex;
       const existing = markersRef.current[fos.id];
       if (existing) {
         existing.setLatLng([fos.lat, fos.lng]);
@@ -146,7 +151,7 @@ export function FieldWorkPage() {
                     </div>
                     <div>
                       <p className="text-text-muted">Collected</p>
-                      <p className="font-semibold text-emerald-600 dark:text-emerald-400">
+                      <p className="font-semibold text-success-fg">
                         {formatCurrency(fos.collectedToday)}
                       </p>
                     </div>

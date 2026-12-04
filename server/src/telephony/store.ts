@@ -1,5 +1,6 @@
 import { mockDb } from '../data/mockDb.ts';
-import { maskPhoneNumber } from './phone.ts';
+import { encryptSecret } from './crypto.ts';
+import { maskPhoneNumber, normalizeToE164 } from './phone.ts';
 import {
   SipEndpoint,
   TelephonyAuditEntry,
@@ -45,7 +46,7 @@ const seededEndpoints: SipEndpoint[] = [
     id: 'ep-1',
     endpointId: 'vobiz-ep-01',
     username: 'agent_aarav',
-    password: 'mock-sip-pass-aarav',
+    password: encryptSecret('mock-sip-pass-aarav'),
     sipUri: 'sip:agent_aarav@registrar.vobiz.ai',
     agentId: 'usr-1',
     agentName: 'Aarav Mehta',
@@ -56,7 +57,7 @@ const seededEndpoints: SipEndpoint[] = [
     id: 'ep-2',
     endpointId: 'vobiz-ep-02',
     username: 'agent_priya',
-    password: 'mock-sip-pass-priya',
+    password: encryptSecret('mock-sip-pass-priya'),
     sipUri: 'sip:agent_priya@registrar.vobiz.ai',
     agentId: 'usr-2',
     agentName: 'Priya Sharma',
@@ -67,7 +68,7 @@ const seededEndpoints: SipEndpoint[] = [
     id: 'ep-3',
     endpointId: 'vobiz-ep-03',
     username: 'agent_rohan',
-    password: 'mock-sip-pass-rohan',
+    password: encryptSecret('mock-sip-pass-rohan'),
     sipUri: 'sip:agent_rohan@registrar.vobiz.ai',
     agentId: 'usr-3',
     agentName: 'Rohan Verma',
@@ -78,7 +79,7 @@ const seededEndpoints: SipEndpoint[] = [
     id: `ep-${idx + 4}`,
     endpointId: `vobiz-ep-0${idx + 4}`,
     username: ag.name.toLowerCase().replace(/\s+/g, '_'),
-    password: `mock-sip-pass-${idx + 4}`,
+    password: encryptSecret(`mock-sip-pass-${idx + 4}`),
     sipUri: `sip:${ag.name.toLowerCase().replace(/\s+/g, '_')}@registrar.vobiz.ai`,
     agentId: ag.id,
     agentName: ag.name,
@@ -142,10 +143,22 @@ const complianceConfig: TelephonyComplianceConfig = {
   recordingEnabled: true,
   consentPrompt: 'This call may be recorded for quality and compliance purposes.',
   afterHoursMessage:
-    'Thank you for calling CollectIQ Support. Our collections desk is open 8 AM to 8 PM IST. Please leave a message after the tone.',
+    'Thank you for calling Solvance Support. Our collections desk is open 8 AM to 8 PM IST. Please leave a message after the tone.',
   holidays: ['2026-01-26', '2026-08-15', '2026-10-02'],
   enableCampaigns: process.env.ENABLE_CAMPAIGNS !== 'false',
   enforceDnd: true,
+  outboundKillSwitch: false,
+  minWalletBalanceInr: 20,
+  lowWalletWarningInr: 100,
+  maxCps: 2,
+  maxConcurrency: 5,
+  dailyOrgCallCap: 500,
+  perAgentDailyMinuteCap: 240,
+  dialAllowListOnly: true,
+  dialAllowList: [
+    normalizeToE164(process.env.TEST_PHONE_1 || '') || '+910000009901',
+    normalizeToE164(process.env.TEST_PHONE_2 || '') || '+910000009902',
+  ],
 };
 
 const seededCampaigns: TelephonyCampaign[] = [
@@ -182,6 +195,9 @@ export const telephonyStore = {
   dndList: seededDndList,
   compliance: complianceConfig,
   campaigns: seededCampaigns,
+  walletBalanceInr: 525,
+  applicationId: 'app-collectiq-main',
+  recentCallTimestamps: [] as number[],
   auditLogs: [] as TelephonyAuditEntry[],
   webhookLogs: [] as WebhookLogEntry[],
   processedEvents: new Set<string>(),

@@ -61,7 +61,7 @@ export function FosDetailDrawer({
             </div>
             <div>
               <p className="text-text-muted">Collected Today</p>
-              <p className="text-base font-bold text-emerald-600">
+              <p className="text-base font-bold text-success-fg">
                 {formatCurrency(data.officer.collectedToday)}
               </p>
             </div>

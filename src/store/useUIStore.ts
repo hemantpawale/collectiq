@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { AppearanceMode, THEME_PRESETS } from '@/styles/themes';
 
 export interface ToastMessage {
   id: string;
@@ -8,13 +9,33 @@ export interface ToastMessage {
   variant?: 'default' | 'success' | 'error' | 'warning';
 }
 
+export function resolveIsDark(appearance: AppearanceMode): boolean {
+  if (appearance === 'dark') return true;
+  if (appearance === 'light') return false;
+  return typeof window !== 'undefined'
+    ? window.matchMedia('(prefers-color-scheme: dark)').matches
+    : false;
+}
+
+export function applyAppearanceToDom(appearance: AppearanceMode): void {
+  if (typeof document === 'undefined') return;
+  const isDark = resolveIsDark(appearance);
+  document.documentElement.classList.toggle('dark', isDark);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    const palette = isDark ? THEME_PRESETS['orange-navy'].dark : THEME_PRESETS['orange-navy'].light;
+    meta.setAttribute('content', palette.metaThemeColor);
+  }
+}
+
 interface UIState {
-  theme: 'light' | 'dark';
+  appearance: AppearanceMode;
   sidebarCollapsed: boolean;
   mobileDrawerOpen: boolean;
   commandPaletteOpen: boolean;
   toasts: ToastMessage[];
-  toggleTheme: () => void;
+  setAppearance: (mode: AppearanceMode) => void;
+  cycleAppearance: () => AppearanceMode;
   setSidebarCollapsed: (v: boolean) => void;
   toggleSidebar: () => void;
   setMobileDrawerOpen: (v: boolean) => void;
@@ -25,18 +46,24 @@ interface UIState {
 
 export const useUIStore = create<UIState>()(
   persist(
-    (set) => ({
-      theme: 'light',
+    (set, get) => ({
+      appearance: 'system',
       sidebarCollapsed: false,
       mobileDrawerOpen: false,
       commandPaletteOpen: false,
       toasts: [],
-      toggleTheme: () =>
-        set((state) => {
-          const next = state.theme === 'light' ? 'dark' : 'light';
-          document.documentElement.classList.toggle('dark', next === 'dark');
-          return { theme: next };
-        }),
+      setAppearance: (appearance) => {
+        applyAppearanceToDom(appearance);
+        set({ appearance });
+      },
+      cycleAppearance: () => {
+        const order: AppearanceMode[] = ['light', 'dark', 'system'];
+        const cur = get().appearance;
+        const next = order[(order.indexOf(cur) + 1) % order.length];
+        applyAppearanceToDom(next);
+        set({ appearance: next });
+        return next;
+      },
       setSidebarCollapsed: (v) => set({ sidebarCollapsed: v }),
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
       setMobileDrawerOpen: (v) => set({ mobileDrawerOpen: v }),
@@ -51,8 +78,8 @@ export const useUIStore = create<UIState>()(
       removeToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
     }),
     {
-      name: 'collectiq-ui',
-      partialize: (state) => ({ theme: state.theme, sidebarCollapsed: state.sidebarCollapsed }),
+      name: 'solvance-ui',
+      partialize: (state) => ({ appearance: state.appearance, sidebarCollapsed: state.sidebarCollapsed }),
     },
   ),
 );

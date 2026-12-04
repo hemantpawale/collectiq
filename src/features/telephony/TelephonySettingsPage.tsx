@@ -31,6 +31,13 @@ interface ComplianceConfig {
   recordingEnabled: boolean;
   enforceDnd: boolean;
   enableCampaigns: boolean;
+  outboundKillSwitch: boolean;
+  minWalletBalanceInr: number;
+  lowWalletWarningInr: number;
+  maxCps: number;
+  maxConcurrency: number;
+  dailyOrgCallCap: number;
+  perAgentDailyMinuteCap: number;
 }
 
 interface CampaignItem {
@@ -208,7 +215,7 @@ export function TelephonySettingsPage() {
         </Card>
         <Card className="p-4">
           <p className="text-xs text-text-muted">SIP Registered Agents</p>
-          <p className="mt-1 text-lg font-bold text-emerald-600">
+          <p className="mt-1 text-lg font-bold text-success-fg">
             {health?.registeredAgents ?? 0} / {health?.totalEndpoints ?? 0}
           </p>
         </Card>
@@ -239,9 +246,23 @@ export function TelephonySettingsPage() {
             <h2 className="flex items-center gap-2 text-base font-semibold text-text">
               <Activity className="h-4 w-4 text-primary" /> Vobiz Webhook URLs
             </h2>
-            <Button size="sm" variant="outline" onClick={() => void handleTestWebhook()}>
-              Test Webhook
-            </Button>
+            <div className="flex gap-1.5">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={async () => {
+                  const res = await apiFetch<{ message: string }>('/telephony/application/setup', {
+                    method: 'POST',
+                  });
+                  addToast({ title: 'Vobiz Application', description: res.message, variant: 'success' });
+                }}
+              >
+                Setup App
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => void handleTestWebhook()}>
+                Test Webhook
+              </Button>
+            </div>
           </div>
           <div className="space-y-1.5 rounded-xl border border-border bg-bg p-3 font-mono text-[11px]">
             <p>Answer URL: {webhookBase}/answer</p>
@@ -263,7 +284,7 @@ export function TelephonySettingsPage() {
         {/* Compliance & DND */}
         <Card className="p-5 space-y-4 text-xs">
           <h2 className="flex items-center gap-2 text-base font-semibold text-text">
-            <ShieldAlert className="h-4 w-4 text-amber-500" /> India Collections Compliance &amp; DND
+            <ShieldAlert className="h-4 w-4 text-warning-fg" /> India Collections Compliance &amp; DND
           </h2>
           {compliance && (
             <form onSubmit={handleSaveCompliance} className="grid grid-cols-2 gap-3">
@@ -314,8 +335,63 @@ export function TelephonySettingsPage() {
                   Enforce DND Scrub
                 </label>
               </div>
+              <div>
+                <label className="mb-1 block text-text-muted">Min Wallet Balance (₹)</label>
+                <input
+                  type="number"
+                  value={compliance.minWalletBalanceInr}
+                  onChange={(e) =>
+                    setCompliance({ ...compliance, minWalletBalanceInr: Number(e.target.value) })
+                  }
+                  className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-2.5"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-text-muted">Max CPS / Concurrency</label>
+                <div className="flex gap-1.5">
+                  <input
+                    type="number"
+                    aria-label="Max CPS"
+                    value={compliance.maxCps}
+                    onChange={(e) => setCompliance({ ...compliance, maxCps: Number(e.target.value) })}
+                    className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-2.5"
+                  />
+                  <input
+                    type="number"
+                    aria-label="Max Concurrency"
+                    value={compliance.maxConcurrency}
+                    onChange={(e) =>
+                      setCompliance({ ...compliance, maxConcurrency: Number(e.target.value) })
+                    }
+                    className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-2.5"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-text-muted">Org Daily Call Cap</label>
+                <input
+                  type="number"
+                  value={compliance.dailyOrgCallCap}
+                  onChange={(e) =>
+                    setCompliance({ ...compliance, dailyOrgCallCap: Number(e.target.value) })
+                  }
+                  className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-2.5"
+                />
+              </div>
+              <div className="flex items-center">
+                <label className="flex items-center gap-2 font-semibold text-danger">
+                  <input
+                    type="checkbox"
+                    checked={compliance.outboundKillSwitch}
+                    onChange={(e) =>
+                      setCompliance({ ...compliance, outboundKillSwitch: e.target.checked })
+                    }
+                  />
+                  Outbound Kill Switch (Disable All Outbound)
+                </label>
+              </div>
               <Button type="submit" size="sm" className="col-span-2">
-                Save Compliance Rules
+                Save Compliance &amp; Safeguards
               </Button>
             </form>
           )}

@@ -29,6 +29,7 @@ export function AdministrationPage() {
   const addToast = useUIStore((s) => s.addToast);
   const [users, setUsers] = useState<SafeUser[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<SafeUser | null>(null);
+  const [simulatorOn, setSimulatorOn] = useState(false);
 
   const {
     register,
@@ -42,8 +43,12 @@ export function AdministrationPage() {
 
   const load = async () => {
     try {
-      const res = await apiFetch<{ users: SafeUser[] }>('/admin/users');
+      const [res, sim] = await Promise.all([
+        apiFetch<{ users: SafeUser[] }>('/admin/users'),
+        apiFetch<{ enabled: boolean }>('/admin/simulator').catch(() => ({ enabled: false })),
+      ]);
       setUsers(res.users);
+      setSimulatorOn(sim.enabled);
     } catch (err) {
       addToast({
         title: 'Access restricted',
@@ -104,6 +109,32 @@ export function AdministrationPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="Administration & RBAC" breadcrumbs={['System', 'Administration']} />
+
+      <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
+        <div>
+          <h2 className="text-sm font-semibold text-text">Live Data Simulator (Dev / QA)</h2>
+          <p className="text-xs text-text-muted">
+            Generates realistic PTP, payment, callback, and FOS events every ~4.5s and broadcasts via Socket.IO.
+          </p>
+        </div>
+        <Button
+          variant={simulatorOn ? 'danger' : 'primary'}
+          size="sm"
+          onClick={async () => {
+            const res = await apiFetch<{ enabled: boolean }>('/admin/simulator/toggle', {
+              method: 'POST',
+              body: JSON.stringify({ enabled: !simulatorOn }),
+            });
+            setSimulatorOn(res.enabled);
+            addToast({
+              title: res.enabled ? 'Live Simulator Started' : 'Live Simulator Stopped',
+              variant: res.enabled ? 'success' : 'default',
+            });
+          }}
+        >
+          {simulatorOn ? 'Stop Simulator' : 'Start Simulator'}
+        </Button>
+      </Card>
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
         <Card className="p-5">
@@ -202,7 +233,7 @@ export function AdministrationPage() {
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         title="Delete user?"
-        description={`Remove ${deleteTarget?.name} (${deleteTarget?.email}) from CollectIQ?`}
+        description={`Remove ${deleteTarget?.name} (${deleteTarget?.email}) from Solvance?`}
         confirmLabel="Delete"
         onCancel={() => setDeleteTarget(null)}
         onConfirm={() => void handleDelete()}

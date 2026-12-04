@@ -40,6 +40,7 @@ import { DpSummaryCard } from './components/DpSummaryCard';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { apiFetch } from '@/services/api';
+import { getSocket } from '@/services/socket';
 import { useRealtimeStore } from '@/store/useRealtimeStore';
 import { Account, DashboardPayload } from '@/types';
 import { cn, formatCompactCurrency, formatCurrency, formatTimeAgo } from '@/lib/utils';
@@ -137,6 +138,15 @@ export function DashboardPage() {
 
   useEffect(() => {
     void fetchDashboard();
+  }, [fetchDashboard]);
+
+  useEffect(() => {
+    const socket = getSocket();
+    const onSync = () => void fetchDashboard();
+    socket.on('dashboard:sync', onSync);
+    return () => {
+      socket.off('dashboard:sync', onSync);
+    };
   }, [fetchDashboard]);
 
   const drillToAccounts = (extra: Record<string, string>) => {
@@ -427,13 +437,13 @@ export function DashboardPage() {
           <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-bg-surface px-3 py-1.5 text-xs font-medium">
             {connected ? (
               <>
-                <Wifi className="h-3.5 w-3.5 text-emerald-500" />
-                <span className="text-emerald-600 dark:text-emerald-400">Live Socket</span>
+                <Wifi className="h-3.5 w-3.5 text-success-fg" />
+                <span className="text-success-fg">Live Socket</span>
               </>
             ) : (
               <>
-                <WifiOff className="h-3.5 w-3.5 text-amber-500" />
-                <span className="text-amber-600">Connecting...</span>
+                <WifiOff className="h-3.5 w-3.5 text-warning-fg" />
+                <span className="text-warning-fg">Connecting...</span>
               </>
             )}
           </span>
@@ -642,7 +652,7 @@ export function DashboardPage() {
           <Card className="p-5">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="flex items-center gap-2 text-base font-semibold text-text">
-                <Trophy className="h-4 w-4 text-amber-500" />
+                <Trophy className="h-4 w-4 text-warning-fg" />
                 Live Agent Leaderboard
               </h2>
             </div>
@@ -665,7 +675,7 @@ export function DashboardPage() {
                       </p>
                     </div>
                   </div>
-                  <span className="font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                  <span className="font-bold tabular-nums text-success-fg">
                     {formatCompactCurrency(agent.collectedAmount)}
                   </span>
                 </button>

@@ -3,8 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Lock, Shield } from 'lucide-react';
-import { Button, Card, FloatingInput } from '@/components/ui/Primitives';
+import { Lock } from 'lucide-react';
+import { Button, FloatingInput } from '@/components/ui/Primitives';
 import { apiFetch } from '@/services/api';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useUIStore } from '@/store/useUIStore';
@@ -20,7 +20,7 @@ type LoginFormValues = z.infer<typeof loginSchema>;
 export function LoginPage() {
   const navigate = useNavigate();
   const setAuth = useAuthStore((s) => s.setAuth);
-  const addToast = useUIStore((s) => s.addToast);
+  const { addToast, setAppearance } = useUIStore();
   const [serverError, setServerError] = useState<string | null>(null);
 
   const {
@@ -41,6 +41,9 @@ export function LoginPage() {
         body: JSON.stringify(values),
       });
       setAuth(data.token, data.user);
+      if (data.user.appearance) {
+        setAppearance(data.user.appearance);
+      }
       addToast({ title: `Welcome back, ${data.user.name}`, variant: 'success' });
       navigate('/', { replace: true });
     } catch (err) {
@@ -54,25 +57,47 @@ export function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-bg px-4 py-10">
-      <div className="w-full max-w-md space-y-6">
+    <div
+      style={{ background: 'linear-gradient(135deg, var(--navy-900) 0%, var(--navy-800) 100%)' }}
+      className="relative flex min-h-screen items-center justify-center overflow-hidden px-4 py-10"
+    >
+      {/* Subtle orange ambient glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-24 left-1/2 h-96 w-96 -translate-x-1/2 rounded-full bg-accent/20 blur-3xl"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -bottom-24 right-1/4 h-80 w-80 rounded-full bg-brand/15 blur-3xl"
+      />
+
+      <div className="relative z-10 w-full max-w-md space-y-6">
         <div className="text-center">
-          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-elevated">
-            <Shield className="h-7 w-7" />
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-text">CollectIQ</h1>
-          <p className="mt-1 text-sm text-text-secondary">
+          <img
+            src="/brand/solvance-logo-reversed.svg"
+            alt="Solvance"
+            className="mx-auto h-10 w-auto object-contain"
+          />
+          <p className="mt-2 text-sm text-sidebar-fg">
             Debt Collection &amp; Contact-Center Management
           </p>
         </div>
 
-        <Card className="p-6 sm:p-8">
+        <div className="rounded-card border border-border bg-white p-6 text-navy-900 shadow-elevated sm:p-8">
+          <div className="mb-5 flex justify-center border-b border-border pb-4">
+            <img
+              src="/brand/solvance-logo-primary.svg"
+              alt="Solvance"
+              className="h-10 w-auto object-contain"
+            />
+          </div>
           <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
             <FloatingInput
               label="Email address"
               type="email"
               autoComplete="email"
               error={errors.email?.message}
+              className="bg-white text-navy-900"
               {...register('email')}
             />
             <FloatingInput
@@ -80,13 +105,14 @@ export function LoginPage() {
               type="password"
               autoComplete="current-password"
               error={errors.password?.message}
+              className="bg-white text-navy-900"
               {...register('password')}
             />
 
             {serverError && (
               <div
                 role="alert"
-                className="rounded-control border border-danger/30 bg-danger/10 px-3 py-2 text-xs font-medium text-danger"
+                className="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-xs font-medium text-danger-fg"
               >
                 {serverError}
               </div>
@@ -99,7 +125,9 @@ export function LoginPage() {
           </form>
 
           <div className="mt-6 border-t border-border pt-4">
-            <p className="mb-2 text-xs font-medium text-text-muted">Quick-fill demo accounts (Demo@12345):</p>
+            <p className="mb-2 text-xs font-medium text-navy-700">
+              Quick-fill demo accounts (Demo@12345):
+            </p>
             <div className="grid grid-cols-2 gap-2">
               {[
                 { label: 'Admin', email: 'admin@demo.com' },
@@ -111,14 +139,14 @@ export function LoginPage() {
                   key={acc.email}
                   type="button"
                   onClick={() => fillDemo(acc.email)}
-                  className="min-h-[38px] rounded-lg border border-border bg-bg px-2.5 text-xs font-medium text-text-secondary transition-colors hover:border-primary hover:text-primary"
+                  className="min-h-[38px] rounded-lg border border-border bg-bg px-2.5 text-xs font-medium text-navy-800 transition-colors hover:border-primary hover:text-primary"
                 >
                   {acc.label}: {acc.email.split('@')[0]}
                 </button>
               ))}
             </div>
           </div>
-        </Card>
+        </div>
       </div>
     </div>
   );

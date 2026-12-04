@@ -64,19 +64,33 @@ export function Badge({
   children,
   variant = 'neutral',
   className,
+  showIcon = true,
 }: {
   children: React.ReactNode;
   variant?: 'neutral' | 'success' | 'warning' | 'danger' | 'info' | 'primary';
   className?: string;
+  showIcon?: boolean;
 }) {
   const styles = {
     neutral: 'bg-bg-muted text-text-secondary border-border',
-    success: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20',
-    warning: 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20',
-    danger: 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/20',
-    info: 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/20',
-    primary: 'bg-primary-soft text-primary border-primary/20',
+    success: 'bg-success-soft text-success-fg border-success/25',
+    warning: 'bg-warning-soft text-warning-fg border-warning/25',
+    danger: 'bg-danger-soft text-danger-fg border-danger/25',
+    info: 'bg-info-soft text-info-fg border-info/25',
+    primary: 'bg-primary-soft text-primary border-primary/25 dark:text-brand',
   };
+
+  const StatusIcon =
+    variant === 'success'
+      ? CheckCircle2
+      : variant === 'warning'
+        ? AlertTriangle
+        : variant === 'danger'
+          ? XCircle
+          : variant === 'info'
+            ? Info
+            : null;
+
   return (
     <span
       className={cn(
@@ -85,6 +99,7 @@ export function Badge({
         className,
       )}
     >
+      {showIcon && StatusIcon && <StatusIcon className="h-3 w-3 shrink-0" aria-hidden="true" />}
       {children}
     </span>
   );
@@ -107,7 +122,7 @@ export const FloatingInput = React.forwardRef<HTMLInputElement, FloatingInputPro
             placeholder=" "
             aria-invalid={Boolean(error)}
             className={cn(
-              'peer block min-h-[48px] w-full rounded-control border bg-bg-surface px-3.5 pb-1.5 pt-5 text-sm text-text transition-colors focus:border-primary focus:outline-none',
+              'peer block min-h-[48px] w-full rounded-control border bg-bg-surface px-3.5 pb-1.5 pt-5 text-sm text-text transition-colors focus:border-primary focus:outline-none disabled:opacity-50',
               error ? 'border-danger' : 'border-border',
               className,
             )}
@@ -115,13 +130,13 @@ export const FloatingInput = React.forwardRef<HTMLInputElement, FloatingInputPro
           />
           <label
             htmlFor={inputId}
-            className="pointer-events-none absolute left-3.5 top-2 text-[11px] font-medium text-text-muted transition-all peer-placeholder-shown:top-3.5 peer-placeholder-shown:text-sm peer-focus:top-2 peer-focus:text-[11px] peer-focus:text-primary"
+            className="pointer-events-none absolute left-3.5 top-2 text-[11px] font-medium text-text-muted transition-all peer-placeholder-shown:top-3.5 peer-placeholder-shown:text-sm peer-focus:top-2 peer-focus:text-[11px] peer-focus:text-primary dark:peer-focus:text-brand"
           >
             {label}
           </label>
         </div>
         {error && (
-          <p className="mt-1 text-xs text-danger" role="alert">
+          <p className="mt-1 text-xs text-danger-fg" role="alert">
             {error}
           </p>
         )}
@@ -145,7 +160,7 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-card border border-dashed border-border px-6 py-12 text-center">
+    <div className="flex flex-col items-center justify-center rounded-card border border-dashed border-border bg-bg-surface/50 px-6 py-12 text-center">
       <Info className="mb-3 h-10 w-10 text-text-muted" />
       <h3 className="text-base font-semibold text-text">{title}</h3>
       <p className="mt-1 max-w-md text-sm text-text-muted">{description}</p>
@@ -164,9 +179,9 @@ export function ErrorState({
   return (
     <div
       role="alert"
-      className="flex flex-col items-center justify-center rounded-card border border-danger/30 bg-danger/5 px-6 py-10 text-center"
+      className="flex flex-col items-center justify-center rounded-card border border-danger/30 bg-danger-soft px-6 py-10 text-center"
     >
-      <AlertTriangle className="mb-3 h-9 w-9 text-danger" />
+      <AlertTriangle className="mb-3 h-9 w-9 text-danger-fg" />
       <h3 className="text-base font-semibold text-text">Unable to load data</h3>
       <p className="mt-1 max-w-md text-sm text-text-secondary">{message}</p>
       {onRetry && (
@@ -196,7 +211,7 @@ export function ConfirmDialog({
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--backdrop)] p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-title"
@@ -232,7 +247,7 @@ export function Drawer({
 }) {
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/40 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex justify-end bg-[var(--backdrop)] backdrop-blur-xs">
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
       <aside
         role="dialog"
@@ -270,7 +285,7 @@ export function BottomSheet({
 }) {
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end bg-slate-950/50 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-end bg-[var(--backdrop)] backdrop-blur-xs">
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
       <div
         role="dialog"
@@ -320,10 +335,10 @@ export function ToastContainer() {
             <Icon
               className={cn(
                 'mt-0.5 h-5 w-5 shrink-0',
-                t.variant === 'success' && 'text-success',
-                t.variant === 'error' && 'text-danger',
-                t.variant === 'warning' && 'text-warning',
-                (!t.variant || t.variant === 'default') && 'text-primary',
+                t.variant === 'success' && 'text-success-fg',
+                t.variant === 'error' && 'text-danger-fg',
+                t.variant === 'warning' && 'text-warning-fg',
+                (!t.variant || t.variant === 'default') && 'text-primary dark:text-brand',
               )}
             />
             <div className="min-w-0 flex-1">

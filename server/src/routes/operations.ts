@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { mockDb } from '../data/mockDb.ts';
 import { authenticate, requireRole, sanitizeString } from '../middleware/auth.ts';
+import { isSimulatorEnabled, setSimulatorEnabled } from '../socket/realtime.ts';
 
 const router = Router();
 
@@ -167,6 +168,17 @@ router.get('/history', authenticate, (req, res) => {
     return true;
   });
   res.json({ history: items });
+});
+
+// Admin Live Data Simulator Toggle (dev-only)
+router.get('/admin/simulator', authenticate, requireRole('Admin', 'Manager'), (_req, res) => {
+  res.json({ enabled: isSimulatorEnabled() });
+});
+
+router.post('/admin/simulator/toggle', authenticate, requireRole('Admin'), (req, res) => {
+  const next = typeof req.body?.enabled === 'boolean' ? req.body.enabled : !isSimulatorEnabled();
+  setSimulatorEnabled(next);
+  res.json({ enabled: isSimulatorEnabled() });
 });
 
 // Admin users CRUD

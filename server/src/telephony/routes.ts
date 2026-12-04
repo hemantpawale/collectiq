@@ -3,6 +3,7 @@ import { Server as SocketIOServer } from 'socket.io';
 import { z } from 'zod';
 import { mockDb } from '../data/mockDb.ts';
 import { authenticate, AuthedRequest, requireRole, sanitizeString } from '../middleware/auth.ts';
+import { decryptSecret } from './crypto.ts';
 import { maskPhoneNumber, normalizeToE164 } from './phone.ts';
 import { TelephonyProvider } from './provider.ts';
 import { runPreCallChecks } from './routing.ts';
@@ -50,14 +51,97 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       endpoint: endpoint
         ? {
             username: endpoint.username,
-            password: endpoint.password,
+            password: decryptSecret(endpoint.password),
             sipUri: endpoint.sipUri,
             registered: endpoint.registered,
           }
         : null,
+      walletBalanceInr: telephonyStore.walletBalanceInr,
       numbers: telephonyStore.numbers.filter((n) => n.active),
       compliance: telephonyStore.compliance,
     });
+  });
+
+  // Wallet balance & prepaid safeguards
+  router.get('/balance', authenticate, async (_req, res) => {
+    try {
+      const info = await provider.getAccountBalance();
+      res.json({
+        balanceInr: info.balanceInr,
+        accountName: info.accountName,
+        lowWarningInr: telephonyStore.compliance.lowWalletWarningInr,
+        minBalanceInr: telephonyStore.compliance.minWalletBalanceInr,
+      });
+    } catch (err) {
+      res.json({
+        balanceInr: telephonyStore.walletBalanceInr,
+        lowWarningInr: telephonyStore.compliance.lowWalletWarningInr,
+        minBalanceInr: telephonyStore.compliance.minWalletBalanceInr,
+        error: err instanceof Error ? err.message : 'Unable to fetch live balance',
+      });
+    }
+  });
+
+  // Setup Vobiz Application
+  router.post('/application/setup', authenticate, requireRole('Admin', 'Manager'), async (_req, res) => {
+    const publicBase = process.env.PUBLIC_BASE_URL || 'http://localhost:3000';
+    const secret = process.env.VOBIZ_WEBHOOK_SECRET ? `/${process.env.VOBIZ_WEBHOOK_SECRET}` : '';
+    try {
+      const result = await provider.setupApplication(
+        `${publicBase}/webhooks/vobiz${secret}/answer`,
+        `${publicBase}/webhooks/vobiz${secret}/hangup`,
+      );
+      res.json(result);
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Application setup failed' });
+    }
+  });
+
+  // Create lead from unknown incoming caller
+  router.post('/leads', authenticate, (req: AuthedRequest, res) => {
+    const schema = z.object({
+      customerName: z.string().min(2),
+      phone: z.string().min(6),
+      city: z.string().default('Mumbai'),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid lead details' });
+      return;
+    }
+    const e164 = normalizeToE164(parsed.data.phone) || parsed.data.phone;
+    const newAcc = {
+      id: `acc-${Date.now()}`,
+      accountNumber: `AC-${Math.floor(20261000 + Math.random() * 8999)}`,
+      customerName: sanitizeString(parsed.data.customerName),
+      crNumber: `CR-${Math.floor(901000 + Math.random() * 8999)}`,
+      phone: e164,
+      altPhone: e164,
+      email: 'lead@solvance.invalid',
+      address: parsed.data.city,
+      city: sanitizeString(parsed.data.city),
+      source: 'Inbound Call',
+      campaign: 'Inbound-Leads',
+      group: 'North-A',
+      bucket: 'B0 (1-30)',
+      tcl: 'TCL-Standard',
+      fosId: 'fos-1',
+      fosName: 'Vikram Singh',
+      agentId: req.user?.sub || 'usr-1',
+      agentName: req.user?.name || 'Aarav Mehta',
+      principalAmount: 0,
+      overdueAmount: 0,
+      ptpAmount: 0,
+      dpd: 0,
+      disposition: 'CBK' as const,
+      dpCode: 'CBK-1',
+      vintage: '0-3M',
+      lastContactedAt: new Date().toISOString(),
+      nextFollowUpAt: new Date(Date.now() + 86400000).toISOString(),
+      status: 'Active' as const,
+    };
+    mockDb.accounts.unshift(newAcc);
+    res.status(201).json({ account: newAcc });
   });
 
   // Outbound call
@@ -80,6 +164,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     const check = runPreCallChecks({
       phone: parsed.data.to,
       accountId: parsed.data.accountId,
+      agentId: user?.id,
       agentStatus: user?.status || 'Available',
       sipRegistered: parsed.data.sipRegistered ?? true,
       micGranted: parsed.data.micGranted ?? true,
@@ -89,6 +174,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       res.status(400).json({ error: check.reason || 'Pre-call check failed' });
       return;
     }
+    telephonyStore.recentCallTimestamps.push(Date.now());
 
     const account = parsed.data.accountId
       ? mockDb.accounts.find((a) => a.id === parsed.data.accountId || a.accountNumber === parsed.data.accountId)
@@ -467,6 +553,14 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     if (typeof body.recordingEnabled === 'boolean') telephonyStore.compliance.recordingEnabled = body.recordingEnabled;
     if (typeof body.enforceDnd === 'boolean') telephonyStore.compliance.enforceDnd = body.enforceDnd;
     if (typeof body.enableCampaigns === 'boolean') telephonyStore.compliance.enableCampaigns = body.enableCampaigns;
+    if (typeof body.outboundKillSwitch === 'boolean') telephonyStore.compliance.outboundKillSwitch = body.outboundKillSwitch;
+    if (typeof body.dialAllowListOnly === 'boolean') telephonyStore.compliance.dialAllowListOnly = body.dialAllowListOnly;
+    if (typeof body.minWalletBalanceInr === 'number') telephonyStore.compliance.minWalletBalanceInr = Math.max(0, body.minWalletBalanceInr);
+    if (typeof body.lowWalletWarningInr === 'number') telephonyStore.compliance.lowWalletWarningInr = Math.max(0, body.lowWalletWarningInr);
+    if (typeof body.maxCps === 'number') telephonyStore.compliance.maxCps = Math.max(1, body.maxCps);
+    if (typeof body.maxConcurrency === 'number') telephonyStore.compliance.maxConcurrency = Math.max(1, body.maxConcurrency);
+    if (typeof body.dailyOrgCallCap === 'number') telephonyStore.compliance.dailyOrgCallCap = Math.max(1, body.dailyOrgCallCap);
+    if (typeof body.perAgentDailyMinuteCap === 'number') telephonyStore.compliance.perAgentDailyMinuteCap = Math.max(1, body.perAgentDailyMinuteCap);
     telephonyStore.recordAudit(req.user?.name || 'Admin', 'UPDATE_COMPLIANCE', 'telephony');
     res.json({ compliance: telephonyStore.compliance });
   });

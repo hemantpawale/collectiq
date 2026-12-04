@@ -75,7 +75,7 @@ export function exportToPdf<T extends Record<string, unknown>>(
 ): void {
   const doc = new jsPDF({ orientation: 'landscape' });
   doc.setFontSize(14);
-  doc.text(`CollectIQ — ${title}`, 14, 16);
+  doc.text(`Solvance — ${title}`, 14, 16);
   doc.setFontSize(9);
   doc.text(`Generated: ${new Date().toLocaleString()}`, 14, 22);
 
@@ -87,7 +87,7 @@ export function exportToPdf<T extends Record<string, unknown>>(
       head: [columns],
       body,
       styles: { fontSize: 8 },
-      headStyles: { fillColor: [11, 92, 142] },
+      headStyles: { fillColor: [15, 23, 42] },
     });
   }
 

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ChevronDown, ChevronRight, Shield, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useUIStore } from '@/store/useUIStore';
 import { NAV_GROUPS } from './navConfig';
@@ -14,19 +14,21 @@ export function Sidebar() {
     path === '/' ? location.pathname === '/' : location.pathname.startsWith(path);
 
   const navContent = (isMobile = false) => (
-    <div className="flex h-full flex-col bg-bg-surface">
-      <div className="flex h-16 items-center justify-between border-b border-border px-4">
-        <Link to="/" className="flex items-center gap-2.5" onClick={() => setMobileDrawerOpen(false)}>
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
-            <Shield className="h-5 w-5" />
-          </div>
-          {(!sidebarCollapsed || isMobile) && (
-            <div>
-              <span className="text-base font-bold tracking-tight text-text">CollectIQ</span>
-              <span className="block text-[10px] font-medium uppercase tracking-wider text-text-muted">
-                Collections Suite
-              </span>
-            </div>
+    <div className="flex h-full flex-col bg-sidebar text-sidebar-fg">
+      <div className="flex h-16 items-center justify-between border-b border-navy-800 px-4">
+        <Link to="/" className="flex items-center" onClick={() => setMobileDrawerOpen(false)}>
+          {!sidebarCollapsed || isMobile ? (
+            <img
+              src="/brand/solvance-logo-reversed.svg"
+              alt="Solvance"
+              className="h-8 w-auto max-w-[180px] object-contain"
+            />
+          ) : (
+            <img
+              src="/brand/solvance-icon.svg"
+              alt="Solvance"
+              className="h-8 w-8 object-contain"
+            />
           )}
         </Link>
         {isMobile && (
@@ -34,7 +36,7 @@ export function Sidebar() {
             type="button"
             onClick={() => setMobileDrawerOpen(false)}
             aria-label="Close navigation menu"
-            className="flex h-11 w-11 items-center justify-center rounded-lg text-text-muted hover:bg-bg-muted"
+            className="flex h-11 w-11 items-center justify-center rounded-lg text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-activeFg"
           >
             <X className="h-5 w-5" />
           </button>
@@ -45,7 +47,7 @@ export function Sidebar() {
         {NAV_GROUPS.map((group) => (
           <div key={group.title}>
             {(!sidebarCollapsed || isMobile) && (
-              <p className="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+              <p className="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-sidebar-fg/70">
                 {group.title}
               </p>
             )}
@@ -64,14 +66,25 @@ export function Sidebar() {
                         onClick={() => setDashboardExpanded((v) => !v)}
                         aria-expanded={dashboardExpanded}
                         className={cn(
-                          'flex min-h-[44px] w-full items-center justify-between rounded-control px-3 text-sm font-medium transition-colors',
+                          'relative flex min-h-[44px] w-full items-center justify-between rounded-control px-3 text-sm font-medium transition-colors duration-150',
                           anyChildActive
-                            ? 'bg-primary-soft text-primary'
-                            : 'text-text-secondary hover:bg-bg-muted hover:text-text',
+                            ? 'bg-sidebar-active text-sidebar-activeFg'
+                            : 'text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-activeFg',
                         )}
                       >
+                        {anyChildActive && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute bottom-1.5 left-0 top-1.5 w-[3px] rounded-r bg-sidebar-indicator"
+                          />
+                        )}
                         <span className="flex items-center gap-3">
-                          <Icon className="h-4 w-4 shrink-0" />
+                          <Icon
+                            className={cn(
+                              'h-4 w-4 shrink-0',
+                              anyChildActive ? 'text-sidebar-activeIcon' : 'text-sidebar-fg',
+                            )}
+                          />
                           <span>{item.label}</span>
                         </span>
                         {dashboardExpanded ? (
@@ -82,22 +95,31 @@ export function Sidebar() {
                       </button>
                       {dashboardExpanded && (
                         <ul className="mt-1 space-y-0.5 pl-9">
-                          {item.children!.map((sub) => (
-                            <li key={sub.path}>
-                              <Link
-                                to={sub.path}
-                                onClick={() => setMobileDrawerOpen(false)}
-                                className={cn(
-                                  'flex min-h-[38px] items-center rounded-lg px-2.5 text-xs font-medium transition-colors',
-                                  location.pathname === sub.path
-                                    ? 'bg-primary text-primary-foreground'
-                                    : 'text-text-secondary hover:bg-bg-muted hover:text-text',
-                                )}
-                              >
-                                {sub.label}
-                              </Link>
-                            </li>
-                          ))}
+                          {item.children!.map((sub) => {
+                            const subActive = location.pathname === sub.path;
+                            return (
+                              <li key={sub.path}>
+                                <Link
+                                  to={sub.path}
+                                  onClick={() => setMobileDrawerOpen(false)}
+                                  className={cn(
+                                    'relative flex min-h-[38px] items-center rounded-lg px-2.5 text-xs font-medium transition-colors duration-150',
+                                    subActive
+                                      ? 'bg-sidebar-active text-sidebar-activeFg'
+                                      : 'text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-activeFg',
+                                  )}
+                                >
+                                  {subActive && (
+                                    <span
+                                      aria-hidden="true"
+                                      className="absolute bottom-1 left-0 top-1 w-[3px] rounded-r bg-sidebar-indicator"
+                                    />
+                                  )}
+                                  {sub.label}
+                                </Link>
+                              </li>
+                            );
+                          })}
                         </ul>
                       )}
                     </li>
@@ -111,14 +133,25 @@ export function Sidebar() {
                       title={sidebarCollapsed ? item.label : undefined}
                       onClick={() => setMobileDrawerOpen(false)}
                       className={cn(
-                        'flex min-h-[44px] items-center gap-3 rounded-control px-3 text-sm font-medium transition-colors',
+                        'relative flex min-h-[44px] items-center gap-3 rounded-control px-3 text-sm font-medium transition-colors duration-150',
                         anyChildActive
-                          ? 'bg-primary text-primary-foreground shadow-sm'
-                          : 'text-text-secondary hover:bg-bg-muted hover:text-text',
+                          ? 'bg-sidebar-active text-sidebar-activeFg shadow-sm'
+                          : 'text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-activeFg',
                         sidebarCollapsed && !isMobile && 'justify-center px-0',
                       )}
                     >
-                      <Icon className="h-4 w-4 shrink-0" />
+                      {anyChildActive && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute bottom-1.5 left-0 top-1.5 w-[3px] rounded-r bg-sidebar-indicator"
+                        />
+                      )}
+                      <Icon
+                        className={cn(
+                          'h-4 w-4 shrink-0',
+                          anyChildActive ? 'text-sidebar-activeIcon' : 'text-sidebar-fg',
+                        )}
+                      />
                       {(!sidebarCollapsed || isMobile) && <span>{item.label}</span>}
                     </Link>
                   </li>
@@ -135,7 +168,7 @@ export function Sidebar() {
     <>
       <aside
         className={cn(
-          'hidden shrink-0 border-r border-border transition-all duration-200 md:block',
+          'hidden shrink-0 border-r border-navy-800 transition-all duration-200 md:block',
           sidebarCollapsed ? 'w-[72px]' : 'w-64',
         )}
       >
@@ -145,11 +178,11 @@ export function Sidebar() {
       {mobileDrawerOpen && (
         <div className="fixed inset-0 z-50 flex md:hidden">
           <div
-            className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs"
+            className="fixed inset-0 bg-[var(--backdrop)] backdrop-blur-xs"
             onClick={() => setMobileDrawerOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative z-10 h-full w-72 border-r border-border shadow-elevated">
+          <aside className="relative z-10 h-full w-72 border-r border-navy-800 shadow-elevated">
             {navContent(true)}
           </aside>
         </div>

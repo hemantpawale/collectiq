@@ -4,8 +4,11 @@ node_modules
 .env.*.local
 dist
 *.db
+*.db.json
 *.sqlite
 *.sqlite3
+backups/
+server/data/collectiq-db.json
 playwright-report
 test-results
 .DS_Store

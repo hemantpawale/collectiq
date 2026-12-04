@@ -58,13 +58,20 @@ export function PaymentsPage() {
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={chart}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-                <XAxis dataKey="label" stroke="var(--color-text-muted)" fontSize={12} />
-                <YAxis stroke="var(--color-text-muted)" fontSize={12} />
-                <Tooltip />
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                <XAxis dataKey="label" stroke="var(--muted-foreground)" fontSize={12} />
+                <YAxis stroke="var(--muted-foreground)" fontSize={12} />
+                <Tooltip
+                  contentStyle={{
+                    borderRadius: '10px',
+                    borderColor: 'var(--border)',
+                    backgroundColor: 'var(--surface)',
+                    color: 'var(--foreground)',
+                  }}
+                />
                 <Legend />
-                <Bar dataKey="collected" name="Collected (₹L)" fill="#10B981" radius={[6, 6, 0, 0]} />
-                <Bar dataKey="target" name="Target (₹L)" fill="#0B5C8E" radius={[6, 6, 0, 0]} />
+                <Bar dataKey="collected" name="Collected (₹L)" fill="var(--chart-7)" radius={[6, 6, 0, 0]} />
+                <Bar dataKey="target" name="Target (₹L)" fill="var(--chart-1)" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>

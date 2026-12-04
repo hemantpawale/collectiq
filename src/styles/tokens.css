@@ -1,63 +1,159 @@
 :root {
-  --color-primary: #0b5c8e;
-  --color-primary-hover: #094a73;
-  --color-primary-foreground: #ffffff;
-  --color-primary-soft: rgba(11, 92, 142, 0.1);
+  --primary: #C2410C;
+  --primary-hsl: 17 88% 40%;
+  --primary-hover: #9A3412;
+  --primary-foreground: #FFFFFF;
+  --brand: #EA580C;
+  --accent: #F97316;
+  --primary-soft: #FFEDD5;
+  --ring: #EA580C;
 
-  --color-bg: #f4f7fb;
-  --color-surface: #ffffff;
-  --color-elevated: #ffffff;
-  --color-muted: #eef2f7;
+  --navy-900: #0F172A;
+  --navy-800: #1E293B;
+  --navy-700: #334155;
 
-  --color-text: #0f172a;
-  --color-text-secondary: #475569;
-  --color-text-muted: #64748b;
+  --background: #F8FAFC;
+  --background-hsl: 210 40% 98%;
+  --surface: #FFFFFF;
+  --surface-hsl: 0 0% 100%;
+  --surface-2: #F1F5F9;
+  --border: #E2E8F0;
+  --border-strong: #CBD5E1;
 
-  --color-border: #e2e8f0;
-  --color-border-strong: #cbd5e1;
+  --foreground: #0F172A;
+  --foreground-secondary: #334155;
+  --muted-foreground: #4E5D73;
 
-  --color-success: #059669;
-  --color-warning: #d97706;
-  --color-danger: #dc2626;
-  --color-info: #0284c7;
+  --sidebar-bg: #0F172A;
+  --sidebar-fg: #CBD5E1;
+  --sidebar-hover-bg: #1E293B;
+  --sidebar-active-bg: #1E293B;
+  --sidebar-active-fg: #FFFFFF;
+  --sidebar-indicator: #F97316;
+  --sidebar-active-icon: #FB923C;
 
-  --kpi-ptp: linear-gradient(135deg, #0b5c8e 0%, #0891b2 100%);
-  --kpi-cbk: linear-gradient(135deg, #047857 0%, #10b981 100%);
-  --kpi-bptp: linear-gradient(135deg, #be123c 0%, #f43f5e 100%);
-  --kpi-lptp: linear-gradient(135deg, #b45309 0%, #f59e0b 100%);
+  --topbar-bg: #FFFFFF;
+  --topbar-icon: #334155;
+  --badge-bg: #C2410C;
+  --badge-fg: #FFFFFF;
 
-  --glass-bg: rgba(255, 255, 255, 0.78);
-  --glass-border: rgba(226, 232, 240, 0.85);
+  --selection-bg: #FFEDD5;
+  --selection-fg: #0F172A;
+
+  --glass-bg: rgba(255, 255, 255, 0.88);
+  --glass-border: #E2E8F0;
+  --backdrop: rgba(15, 23, 42, 0.55);
+
+  /* Fixed status colors (independent of brand) */
+  --success: #16A34A;
+  --success-fg: #15803D;
+  --success-soft: rgba(22, 163, 74, 0.12);
+  --warning: #CA8A04;
+  --warning-fg: #854D0E;
+  --warning-soft: rgba(202, 138, 4, 0.14);
+  --danger: #DC2626;
+  --danger-fg: #B91C1C;
+  --danger-soft: rgba(220, 38, 38, 0.12);
+  --info: #0284C7;
+  --info-fg: #0369A1;
+  --info-soft: rgba(2, 132, 199, 0.12);
+
+  /* KPI Card Gradients (with darkening scrim on bright stops for AA contrast) */
+  --kpi-ptp: linear-gradient(135deg, rgba(2, 6, 23, 0.34), rgba(2, 6, 23, 0.44)), linear-gradient(135deg, #047857 0%, #10B981 100%);
+  --kpi-cbk: linear-gradient(135deg, rgba(2, 6, 23, 0.34), rgba(2, 6, 23, 0.44)), linear-gradient(135deg, #0369A1 0%, #0EA5E9 100%);
+  --kpi-bptp: linear-gradient(135deg, rgba(2, 6, 23, 0.28), rgba(2, 6, 23, 0.38)), linear-gradient(135deg, #B91C1C 0%, #EF4444 100%);
+  --kpi-lptp: linear-gradient(135deg, #CA8A04 0%, #FACC15 100%);
+  --kpi-lptp-fg: #0F172A;
+
+  /* Chart Palette */
+  --chart-1: #EA580C;
+  --chart-2: #0284C7;
+  --chart-3: #0F766E;
+  --chart-4: #A16207;
+  --chart-5: #7C3AED;
+  --chart-6: #DB2777;
+  --chart-7: #16A34A;
+  --chart-8: #64748B;
+
+  /* Semantic aliases */
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-bg: var(--background);
+  --color-surface: var(--surface);
+  --color-elevated: var(--surface);
+  --color-muted: var(--surface-2);
+  --color-text: var(--foreground);
+  --color-text-secondary: var(--foreground-secondary);
+  --color-text-muted: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-success: var(--success-fg);
+  --color-warning: var(--warning-fg);
+  --color-danger: var(--danger-fg);
+  --color-info: var(--info-fg);
 }
 
 .dark {
-  --color-primary: #38bdf8;
-  --color-primary-hover: #0ea5e9;
-  --color-primary-foreground: #082f49;
-  --color-primary-soft: rgba(56, 189, 248, 0.14);
+  --primary: #F97316;
+  --primary-hsl: 25 95% 53%;
+  --primary-hover: #FB923C;
+  --primary-foreground: #0F172A;
+  --brand: #FB923C;
+  --accent: #F97316;
+  --primary-soft: rgba(249, 115, 22, 0.15);
+  --ring: #F97316;
 
-  --color-bg: #0b1120;
-  --color-surface: #111827;
-  --color-elevated: #1e293b;
-  --color-muted: #1e293b;
+  --background: #020617;
+  --background-hsl: 222 84% 5%;
+  --surface: #0F172A;
+  --surface-hsl: 222 47% 11%;
+  --surface-2: #1E293B;
+  --border: #1E293B;
+  --border-strong: #334155;
 
-  --color-text: #f8fafc;
-  --color-text-secondary: #cbd5e1;
-  --color-text-muted: #94a3b8;
+  --foreground: #F8FAFC;
+  --foreground-secondary: #CBD5E1;
+  --muted-foreground: #94A3B8;
 
-  --color-border: #1f2937;
-  --color-border-strong: #334155;
+  --sidebar-bg: #020617;
+  --sidebar-fg: #CBD5E1;
+  --sidebar-hover-bg: #1E293B;
+  --sidebar-active-bg: #1E293B;
+  --sidebar-active-fg: #FFFFFF;
+  --sidebar-indicator: #F97316;
+  --sidebar-active-icon: #FB923C;
 
-  --color-success: #34d399;
-  --color-warning: #fbbf24;
-  --color-danger: #f87171;
-  --color-info: #38bdf8;
+  --topbar-bg: #0F172A;
+  --topbar-icon: #CBD5E1;
+  --badge-bg: #F97316;
+  --badge-fg: #0F172A;
 
-  --kpi-ptp: linear-gradient(135deg, #075985 0%, #0e7490 100%);
-  --kpi-cbk: linear-gradient(135deg, #065f46 0%, #059669 100%);
-  --kpi-bptp: linear-gradient(135deg, #9f1239 0%, #e11d48 100%);
-  --kpi-lptp: linear-gradient(135deg, #92400e 0%, #d97706 100%);
+  --selection-bg: rgba(249, 115, 22, 0.25);
+  --selection-fg: #F8FAFC;
 
-  --glass-bg: rgba(17, 24, 39, 0.78);
-  --glass-border: rgba(51, 65, 85, 0.75);
+  --glass-bg: rgba(15, 23, 42, 0.88);
+  --glass-border: #1E293B;
+  --backdrop: rgba(2, 6, 23, 0.72);
+
+  /* Dark mode readable text variants for fixed status colors */
+  --success-fg: #4ADE80;
+  --success-soft: rgba(22, 163, 74, 0.18);
+  --warning-fg: #FACC15;
+  --warning-soft: rgba(202, 138, 4, 0.18);
+  --danger-fg: #F87171;
+  --danger-soft: rgba(220, 38, 38, 0.18);
+  --info-fg: #38BDF8;
+  --info-soft: rgba(2, 132, 199, 0.18);
+
+  /* Dark mode lightened chart palette */
+  --chart-1: #FB923C;
+  --chart-2: #38BDF8;
+  --chart-3: #2DD4BF;
+  --chart-4: #FACC15;
+  --chart-5: #A78BFA;
+  --chart-6: #F472B6;
+  --chart-7: #4ADE80;
+  --chart-8: #94A3B8;
 }

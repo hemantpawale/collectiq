@@ -1,5 +1,5 @@
 {
-  "name": "collectiq",
+  "name": "solvance",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -12,6 +12,10 @@
     "preview": "vite preview",
     "lint": "eslint src server",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"server/**/*.ts\"",
+    "theme:contrast": "tsx scripts/check-theme-contrast.ts",
+    "db:backup": "tsx scripts/db-backup.ts",
+    "db:reset:fresh": "tsx scripts/db-reset-fresh.ts",
+    "db:seed:fresh": "tsx scripts/db-seed-fresh.ts",
     "test": "vitest run",
     "test:e2e": "playwright test"
   },

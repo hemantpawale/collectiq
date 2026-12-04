@@ -37,6 +37,7 @@ export function isWithinCallingHours(
 export interface PreCallCheckInput {
   phone: string;
   accountId?: string;
+  agentId?: string;
   agentStatus?: string;
   sipRegistered?: boolean;
   micGranted?: boolean;
@@ -44,9 +45,79 @@ export interface PreCallCheckInput {
 }
 
 export function runPreCallChecks(input: PreCallCheckInput): { allowed: boolean; reason?: string; e164?: string } {
+  if (telephonyStore.compliance.outboundKillSwitch) {
+    return { allowed: false, reason: 'Outbound calling is currently disabled by Admin Kill Switch.' };
+  }
+
+  if (telephonyStore.walletBalanceInr < telephonyStore.compliance.minWalletBalanceInr) {
+    return {
+      allowed: false,
+      reason: `Wallet balance (₹${telephonyStore.walletBalanceInr.toFixed(2)}) is below minimum ₹${telephonyStore.compliance.minWalletBalanceInr}. Add funds in Vobiz Console.`,
+    };
+  }
+
+  const activeCount = telephonyStore.calls.filter((c) =>
+    ['initiating', 'ringing', 'in-progress', 'on-hold'].includes(c.status),
+  ).length;
+  if (activeCount >= telephonyStore.compliance.maxConcurrency) {
+    return {
+      allowed: false,
+      reason: `Concurrency limit (${telephonyStore.compliance.maxConcurrency} simultaneous calls) reached. Please wait.`,
+    };
+  }
+
+  const nowMs = (input.now || new Date()).getTime();
+  telephonyStore.recentCallTimestamps = telephonyStore.recentCallTimestamps.filter((t) => nowMs - t < 1000);
+  if (telephonyStore.recentCallTimestamps.length >= telephonyStore.compliance.maxCps) {
+    return {
+      allowed: false,
+      reason: `CPS rate limit (${telephonyStore.compliance.maxCps} calls/sec) reached. Retrying shortly.`,
+    };
+  }
+
+  const todayPrefix = new Date(nowMs).toISOString().slice(0, 10);
+  const orgCallsToday = telephonyStore.calls.filter(
+    (c) => c.direction === 'outbound' && c.startedAt.slice(0, 10) === todayPrefix,
+  ).length;
+  if (orgCallsToday >= telephonyStore.compliance.dailyOrgCallCap) {
+    return {
+      allowed: false,
+      reason: `Organization daily outbound cap (${telephonyStore.compliance.dailyOrgCallCap} calls) reached.`,
+    };
+  }
+
+  if (input.agentId) {
+    const agentMinToday =
+      telephonyStore.calls
+        .filter(
+          (c) =>
+            c.agentId === input.agentId &&
+            c.direction === 'outbound' &&
+            c.startedAt.slice(0, 10) === todayPrefix,
+        )
+        .reduce((s, c) => s + c.durationSec, 0) / 60;
+    if (agentMinToday >= telephonyStore.compliance.perAgentDailyMinuteCap) {
+      return {
+        allowed: false,
+        reason: `Agent daily minute cap (${telephonyStore.compliance.perAgentDailyMinuteCap}m) reached.`,
+      };
+    }
+  }
+
   const e164 = normalizeToE164(input.phone);
   if (!e164) {
     return { allowed: false, reason: 'Invalid phone number format. Enter a valid 10-digit or E.164 number.' };
+  }
+
+  if (
+    process.env.TELEPHONY_PROVIDER === 'vobiz' &&
+    telephonyStore.compliance.dialAllowListOnly &&
+    !telephonyStore.compliance.dialAllowList.includes(e164)
+  ) {
+    return {
+      allowed: false,
+      reason: 'Vobiz Dial Guard is ON: only TEST_PHONE numbers in the allow-list can be dialed.',
+    };
   }
 
   if (input.agentStatus && input.agentStatus !== 'Available') {

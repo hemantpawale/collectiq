@@ -63,13 +63,20 @@ export function AnalysisPage() {
             <div className="h-72 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={data.bucketRecovery}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-                  <XAxis dataKey="bucket" stroke="var(--color-text-muted)" fontSize={12} />
-                  <YAxis stroke="var(--color-text-muted)" fontSize={12} />
-                  <Tooltip />
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                  <XAxis dataKey="bucket" stroke="var(--muted-foreground)" fontSize={12} />
+                  <YAxis stroke="var(--muted-foreground)" fontSize={12} />
+                  <Tooltip
+                    contentStyle={{
+                      borderRadius: '10px',
+                      borderColor: 'var(--border)',
+                      backgroundColor: 'var(--surface)',
+                      color: 'var(--foreground)',
+                    }}
+                  />
                   <Legend />
-                  <Bar dataKey="overdueLakhs" name="Overdue (₹L)" fill="#0B5C8E" radius={[6, 6, 0, 0]} />
-                  <Bar dataKey="ptpLakhs" name="PTP Commitment (₹L)" fill="#10B981" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="overdueLakhs" name="Overdue (₹L)" fill="var(--chart-1)" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="ptpLakhs" name="PTP Commitment (₹L)" fill="var(--chart-3)" radius={[6, 6, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -85,13 +92,20 @@ export function AnalysisPage() {
             <div className="h-72 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={data.hourlyTrend}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-                  <XAxis dataKey="hour" stroke="var(--color-text-muted)" fontSize={12} />
-                  <YAxis stroke="var(--color-text-muted)" fontSize={12} />
-                  <Tooltip />
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                  <XAxis dataKey="hour" stroke="var(--muted-foreground)" fontSize={12} />
+                  <YAxis stroke="var(--muted-foreground)" fontSize={12} />
+                  <Tooltip
+                    contentStyle={{
+                      borderRadius: '10px',
+                      borderColor: 'var(--border)',
+                      backgroundColor: 'var(--surface)',
+                      color: 'var(--foreground)',
+                    }}
+                  />
                   <Legend />
-                  <Line type="monotone" dataKey="calls" name="Calls Handled" stroke="#0891B2" strokeWidth={2.5} />
-                  <Line type="monotone" dataKey="ptp" name="PTPs Secured" stroke="#F59E0B" strokeWidth={2.5} />
+                  <Line type="monotone" dataKey="calls" name="Calls Handled" stroke="var(--chart-2)" strokeWidth={2.5} />
+                  <Line type="monotone" dataKey="ptp" name="PTPs Secured" stroke="var(--chart-4)" strokeWidth={2.5} />
                 </LineChart>
               </ResponsiveContainer>
             </div>

@@ -11,6 +11,7 @@ export interface User {
   passwordHash: string;
   role: Role;
   status: AgentStatus;
+  appearance?: 'light' | 'dark' | 'system';
   team: string;
   avatarInitials: string;
   active: boolean;
@@ -23,6 +24,7 @@ export interface SafeUser {
   email: string;
   role: Role;
   status: AgentStatus;
+  appearance?: 'light' | 'dark' | 'system';
   team: string;
   avatarInitials: string;
   active: boolean;

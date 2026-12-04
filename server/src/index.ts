@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import express from 'express';
 import http from 'http';
 import path from 'path';
@@ -14,6 +14,7 @@ import accountRoutes from './routes/accounts.ts';
 import operationsRoutes from './routes/operations.ts';
 import { setupRealtime } from './socket/realtime.ts';
 import { mockDb } from './data/mockDb.ts';
+import { initPersistence } from './data/persistence.ts';
 import { createTelephonyProvider } from './telephony/provider.ts';
 import { createVobizWebhookRouter } from './telephony/webhooks.ts';
 import { createTelephonyRouter } from './telephony/routes.ts';
@@ -21,23 +22,24 @@ import { createTelephonyRouter } from './telephony/routes.ts';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+dotenv.config({ path: path.resolve(__dirname, '../.env') });
+dotenv.config();
+
 const PORT = Number(process.env.PORT || 3000);
 const NODE_ENV = process.env.NODE_ENV || 'development';
 const CORS_ORIGIN = process.env.CORS_ORIGIN || process.env.CLIENT_ORIGIN || '';
 
 function ensureSeeded() {
-  if (mockDb.accounts.length === 0 || mockDb.users.length === 0) {
-    console.warn('[Seed] Repository empty on startup — check mockDb initialization');
-  } else {
-    console.log(
-      `[Seed] Ready (${mockDb.accounts.length} accounts, ${mockDb.users.length} users, ${mockDb.agents.length} agents)`,
-    );
-  }
+  initPersistence();
+  console.log(
+    `[Seed] Ready (${mockDb.accounts.length} accounts, ${mockDb.users.length} users, ${mockDb.agents.length} agents)`,
+  );
 }
 
 ensureSeeded();
 
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 
 app.use(
@@ -80,7 +82,7 @@ app.get('/healthz', (_req, res) => {
 });
 
 app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', service: 'collectiq-api', env: NODE_ENV, timestamp: new Date().toISOString() });
+  res.json({ status: 'ok', service: 'solvance-api', env: NODE_ENV, timestamp: new Date().toISOString() });
 });
 
 // API Routes
@@ -127,5 +129,5 @@ process.on('SIGTERM', () => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`CollectIQ (${NODE_ENV}) listening on http://0.0.0.0:${PORT}`);
+  console.log(`Solvance (${NODE_ENV}) listening on http://0.0.0.0:${PORT}`);
 });
