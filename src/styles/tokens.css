@@ -1,16 +1,16 @@
 :root {
   color-scheme: light;
 
-  --primary: #2563EB;
-  --primary-hover: #1D4ED8;
+  --primary: #6D28D9;
+  --primary-hover: #5B21B6;
   --primary-foreground: #FFFFFF;
-  --brand: #2563EB;
-  --accent: #2563EB;
-  --primary-soft: #EFF6FF;
-  --ring: #2563EB;
+  --brand: #7C3AED;
+  --accent: #7C3AED;
+  --primary-soft: #F5F3FF;
+  --ring: #7C3AED;
 
-  --navy-900: #0F172A;
-  --navy-800: #1E293B;
+  --navy-900: #131122;
+  --navy-800: #1E1B33;
   --navy-700: #334155;
 
   --background: #F8FAFC;
@@ -26,23 +26,23 @@
 
   --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.04);
 
-  /* Light Sidebar Tokens */
-  --sidebar-bg: #FFFFFF;
-  --sidebar-fg: #475569;
-  --sidebar-muted: #64748B;
-  --sidebar-line: #E2E8F0;
-  --sidebar-hover-bg: #F1F5F9;
-  --sidebar-active-bg: #2563EB;
+  /* Obsidian Indigo Sidebar Tokens */
+  --sidebar-bg: #131122;
+  --sidebar-fg: #CBD5E1;
+  --sidebar-muted: #94A3B8;
+  --sidebar-line: #1E1B33;
+  --sidebar-hover-bg: #1E1B33;
+  --sidebar-active-bg: #6D28D9;
   --sidebar-active-fg: #FFFFFF;
-  --sidebar-indicator: #2563EB;
+  --sidebar-indicator: #7C3AED;
   --sidebar-active-icon: #FFFFFF;
 
   --topbar-bg: #FFFFFF;
   --topbar-icon: #475569;
-  --badge-bg: #2563EB;
+  --badge-bg: #6D28D9;
   --badge-fg: #FFFFFF;
 
-  --selection-bg: #EFF6FF;
+  --selection-bg: #F5F3FF;
   --selection-fg: #0F172A;
 
   --glass-bg: rgba(255, 255, 255, 0.94);
@@ -64,18 +64,18 @@
   --info-soft: #F1F5F9;
 
   /* KPI Card Gradients */
-  --kpi-ptp: linear-gradient(135deg, rgba(2, 6, 23, 0.34), rgba(2, 6, 23, 0.44)), linear-gradient(135deg, #047857 0%, #10B981 100%);
-  --kpi-cbk: linear-gradient(135deg, rgba(2, 6, 23, 0.34), rgba(2, 6, 23, 0.44)), linear-gradient(135deg, #1D4ED8 0%, #2563EB 100%);
-  --kpi-bptp: linear-gradient(135deg, rgba(2, 6, 23, 0.28), rgba(2, 6, 23, 0.38)), linear-gradient(135deg, #B91C1C 0%, #EF4444 100%);
-  --kpi-lptp: linear-gradient(135deg, #CA8A04 0%, #FACC15 100%);
+  --kpi-ptp: linear-gradient(135deg, #064E3B 0%, #059669 100%);
+  --kpi-cbk: linear-gradient(135deg, #1E3A8A 0%, #2563EB 100%);
+  --kpi-bptp: linear-gradient(135deg, #7F1D1D 0%, #B91C1C 100%);
+  --kpi-lptp: linear-gradient(135deg, #D97706 0%, #F59E0B 100%);
   --kpi-lptp-fg: #0F172A;
 
   /* Chart Palette */
-  --chart-1: #2563EB;
-  --chart-2: #DBEAFE;
-  --chart-3: #0F766E;
-  --chart-4: #B45309;
-  --chart-5: #7C3AED;
+  --chart-1: #6D28D9;
+  --chart-2: #DDD6FE;
+  --chart-3: #059669;
+  --chart-4: #D97706;
+  --chart-5: #2563EB;
   --chart-6: #DB2777;
   --chart-7: #15803D;
   --chart-8: #64748B;

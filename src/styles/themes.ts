@@ -1,4 +1,4 @@
-export type ThemePresetId = 'clean-daylight';
+export type ThemePresetId = 'solvance-violet';
 export type AppearanceMode = 'light';
 
 export interface ThemePalette {
@@ -48,13 +48,13 @@ export interface ThemePalette {
 }
 
 export const CLEAN_DAYLIGHT_THEME: ThemePalette = {
-  primary: '#2563EB',
-  primaryHover: '#1D4ED8',
+  primary: '#6D28D9',
+  primaryHover: '#5B21B6',
   primaryForeground: '#FFFFFF',
-  brand: '#2563EB',
-  accent: '#2563EB',
-  primarySoft: '#EFF6FF',
-  ring: '#2563EB',
+  brand: '#7C3AED',
+  accent: '#7C3AED',
+  primarySoft: '#F5F3FF',
+  ring: '#7C3AED',
   background: '#F8FAFC',
   surface: '#FFFFFF',
   surface2: '#F1F5F9',
@@ -64,17 +64,17 @@ export const CLEAN_DAYLIGHT_THEME: ThemePalette = {
   foregroundSecondary: '#334155',
   mutedForeground: '#64748B',
   placeholder: '#94A3B8',
-  sidebarBg: '#FFFFFF',
-  sidebarFg: '#475569',
-  sidebarMuted: '#64748B',
-  sidebarLine: '#E2E8F0',
-  sidebarHoverBg: '#F1F5F9',
-  sidebarActiveBg: '#2563EB',
+  sidebarBg: '#131122',
+  sidebarFg: '#CBD5E1',
+  sidebarMuted: '#94A3B8',
+  sidebarLine: '#1E1B33',
+  sidebarHoverBg: '#1E1B33',
+  sidebarActiveBg: '#6D28D9',
   sidebarActiveFg: '#FFFFFF',
   sidebarActiveIcon: '#FFFFFF',
   topbarBg: '#FFFFFF',
   topbarIcon: '#475569',
-  badgeBg: '#2563EB',
+  badgeBg: '#6D28D9',
   badgeFg: '#FFFFFF',
   success: '#15803D',
   successFg: '#15803D',
@@ -89,13 +89,13 @@ export const CLEAN_DAYLIGHT_THEME: ThemePalette = {
   infoFg: '#334155',
   infoSoft: '#F1F5F9',
   kpiLptpFg: '#0F172A',
-  chart: ['#2563EB', '#DBEAFE', '#0F766E', '#B45309', '#7C3AED', '#DB2777', '#15803D', '#64748B'],
+  chart: ['#6D28D9', '#DDD6FE', '#059669', '#D97706', '#2563EB', '#DB2777', '#15803D', '#64748B'],
   metaThemeColor: '#FFFFFF',
 };
 
 export const THEME_PRESETS: Record<ThemePresetId, { label: string; light: ThemePalette }> = {
-  'clean-daylight': {
-    label: 'Clean Daylight Minimal',
+  'solvance-violet': {
+    label: 'Solvance Daylight + Obsidian Violet',
     light: CLEAN_DAYLIGHT_THEME,
   },
 };

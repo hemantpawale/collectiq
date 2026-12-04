@@ -23,7 +23,20 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { useUIStore } from '@/store/useUIStore';
 import { formatCurrency } from '@/lib/utils';
 
-const DIAL_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
+const DIAL_KEYS: { digit: string; sub?: string }[] = [
+  { digit: '1' },
+  { digit: '2', sub: 'ABC' },
+  { digit: '3', sub: 'DEF' },
+  { digit: '4', sub: 'GHI' },
+  { digit: '5', sub: 'JKL' },
+  { digit: '6', sub: 'MNO' },
+  { digit: '7', sub: 'PQRS' },
+  { digit: '8', sub: 'TUV' },
+  { digit: '9', sub: 'WXYZ' },
+  { digit: '*' },
+  { digit: '0', sub: '+' },
+  { digit: '#' },
+];
 
 export function SoftphoneWidget() {
   const token = useAuthStore((s) => s.token);
@@ -442,44 +455,56 @@ export function SoftphoneWidget() {
         </div>
       )}
 
-      {/* Dockable Softphone Widget — Clean Daylight Minimal */}
+      {/* Dockable Softphone Widget — Obsidian Header + Clean White Keypad + Violet CTA */}
       {!softphoneOpen ? (
         <button
           type="button"
           onClick={() => setSoftphoneOpen(true)}
           aria-label="Open softphone"
-          className="fixed bottom-5 right-5 z-40 flex h-14 items-center gap-2 rounded-full border border-border bg-bg-surface px-4 text-sm font-semibold text-text shadow-elevated transition-transform hover:scale-105 hover:bg-bg-muted"
+          className="fixed bottom-5 right-5 z-40 flex h-13 items-center gap-2.5 rounded-full border border-navy-800 bg-navy-900 py-2 pl-2.5 pr-4 text-sm font-semibold text-white shadow-elevated transition-transform hover:scale-105"
         >
-          <Phone className="h-5 w-5 text-primary" />
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-white">
+            <Phone className="h-4 w-4" />
+          </span>
           <span className="hidden sm:inline">Softphone</span>
           <span
             className={`h-2.5 w-2.5 rounded-full ${
-              sipStatus === 'registered' ? 'bg-success' : 'bg-warning'
+              sipStatus === 'registered' ? 'bg-emerald-400' : 'bg-amber-400'
             }`}
           />
         </button>
       ) : (
         <Card className="fixed bottom-4 right-4 z-40 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden border-border bg-bg-surface text-text shadow-elevated">
-          {/* Header */}
-          <div className="flex items-center justify-between border-b border-border bg-bg px-4 py-2.5 text-text">
-            <div className="flex items-center gap-2">
-              <Phone className="h-4 w-4 text-primary" />
-              <span className="text-xs font-bold">
-                Solvance Softphone ({providerMode.toUpperCase()})
+          {/* Dark Obsidian Header */}
+          <div className="flex items-center justify-between bg-navy-900 px-4 py-3 text-white">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-navy-800 text-brand">
+                <Phone className="h-4 w-4" />
               </span>
+              <div>
+                <p className="text-xs font-bold leading-tight text-white">Solvance Softphone</p>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  {providerMode.toUpperCase()} SIP GATEWAY
+                </p>
+              </div>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2">
               <span
                 title={sipError || sipStatus}
-                className={`h-2 w-2 rounded-full ${
-                  sipStatus === 'registered' ? 'bg-success' : 'bg-warning'
-                }`}
-              />
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-navy-800 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400"
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    sipStatus === 'registered' ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                />
+                {sipStatus === 'registered' ? 'Ready' : 'Standby'}
+              </span>
               <button
                 type="button"
                 aria-label="Minimize softphone"
                 onClick={() => setSoftphoneOpen(false)}
-                className="rounded p-1 text-text-muted hover:bg-bg-muted hover:text-text"
+                className="rounded-lg border border-white/10 bg-navy-800 p-1.5 text-slate-300 hover:text-white"
               >
                 <Minimize2 className="h-3.5 w-3.5" />
               </button>
@@ -566,14 +591,15 @@ export function SoftphoneWidget() {
 
                 {dtmfOpen && (
                   <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-border bg-bg p-2">
-                    {DIAL_KEYS.map((k) => (
+                    {DIAL_KEYS.map(({ digit, sub }) => (
                       <button
-                        key={k}
+                        key={digit}
                         type="button"
-                        onClick={() => void handleSendDtmf(k)}
-                        className="h-9 rounded-lg border border-border bg-bg-surface font-semibold text-text hover:bg-bg-muted"
+                        onClick={() => void handleSendDtmf(digit)}
+                        className="flex h-10 flex-col items-center justify-center rounded-lg border border-border bg-bg-surface font-semibold text-text hover:bg-bg-muted"
                       >
-                        {k}
+                        <span className="text-xs leading-none">{digit}</span>
+                        {sub && <span className="mt-0.5 text-[9px] font-medium text-text-placeholder">{sub}</span>}
                       </button>
                     ))}
                   </div>
@@ -674,15 +700,16 @@ export function SoftphoneWidget() {
                   </p>
                 )}
 
-                <div className="grid grid-cols-3 gap-1.5">
-                  {DIAL_KEYS.map((k) => (
+                <div className="grid grid-cols-3 gap-2">
+                  {DIAL_KEYS.map(({ digit, sub }) => (
                     <button
-                      key={k}
+                      key={digit}
                       type="button"
-                      onClick={() => setDialInput((prev) => `${prev}${k}`)}
-                      className="h-9 rounded-lg border border-border bg-bg-muted font-semibold text-text hover:bg-border/60"
+                      onClick={() => setDialInput((prev) => `${prev}${digit}`)}
+                      className="flex h-11 flex-col items-center justify-center rounded-xl border border-border bg-bg-surface font-semibold text-text shadow-2xs transition-colors hover:bg-bg-muted"
                     >
-                      {k}
+                      <span className="text-sm leading-none">{digit}</span>
+                      {sub && <span className="mt-0.5 text-[9px] font-semibold tracking-wider text-text-placeholder">{sub}</span>}
                     </button>
                   ))}
                 </div>

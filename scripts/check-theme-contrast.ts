@@ -63,10 +63,10 @@ function buildPairs(p: ThemePalette): CheckPair[] {
     { name: '[light] Primary button foreground on primary', fg: parseColor(p.primaryForeground), bg: parseColor(p.primary), minRatio: 4.5 },
     { name: '[light] Primary hover foreground on primary-hover', fg: parseColor(p.primaryForeground), bg: parseColor(p.primaryHover), minRatio: 4.5 },
     { name: '[light] Primary link on surface', fg: parseColor(p.primary), bg: surface, minRatio: 4.5 },
-    { name: '[light] Primary text on primary-soft (#EFF6FF)', fg: parseColor(p.primary), bg: parseColor(p.primarySoft), minRatio: 4.5 },
-    { name: '[light] Sidebar inactive text on sidebar-bg (#FFFFFF)', fg: parseColor(p.sidebarFg), bg: sidebarBg, minRatio: 4.5 },
-    { name: '[light] Sidebar active text on sidebar-active-bg (#2563EB)', fg: parseColor(p.sidebarActiveFg), bg: sidebarActiveBg, minRatio: 4.5 },
-    { name: '[light] Sidebar active icon on sidebar-active-bg (#2563EB)', fg: parseColor(p.sidebarActiveIcon), bg: sidebarActiveBg, minRatio: 3.0 },
+    { name: '[light] Primary text on primary-soft (#F5F3FF)', fg: parseColor(p.primary), bg: parseColor(p.primarySoft), minRatio: 4.5 },
+    { name: '[light] Sidebar inactive text on sidebar-bg (#131122)', fg: parseColor(p.sidebarFg), bg: sidebarBg, minRatio: 4.5 },
+    { name: '[light] Sidebar active text on sidebar-active-bg (#6D28D9)', fg: parseColor(p.sidebarActiveFg), bg: sidebarActiveBg, minRatio: 4.5 },
+    { name: '[light] Sidebar active icon on sidebar-active-bg (#6D28D9)', fg: parseColor(p.sidebarActiveIcon), bg: sidebarActiveBg, minRatio: 3.0 },
     { name: '[light] Topbar icons on topbar-bg', fg: parseColor(p.topbarIcon), bg: topbarBg, minRatio: 3.0 },
     { name: '[light] Badge text on badge-bg', fg: parseColor(p.badgeFg), bg: parseColor(p.badgeBg), minRatio: 4.5 },
     { name: '[light] Focus ring on surface', fg: parseColor(p.ring), bg: surface, minRatio: 3.0 },
@@ -78,7 +78,7 @@ function buildPairs(p: ThemePalette): CheckPair[] {
     { name: '[light] KPI CBK white on brightest scrimmed stop', fg: { r: 255, g: 255, b: 255 }, bg: blendOver(scrimDark, parseColor('#2563EB'), 0.44), minRatio: 4.5 },
     { name: '[light] KPI BPTP white on brightest scrimmed stop', fg: { r: 255, g: 255, b: 255 }, bg: blendOver(scrimDark, parseColor('#EF4444'), 0.38), minRatio: 4.5 },
     { name: '[light] KPI LPTP navy on start stop (#CA8A04)', fg: parseColor(p.kpiLptpFg), bg: parseColor('#CA8A04'), minRatio: 4.5 },
-    { name: '[light] Chart series 1 (#2563EB) on surface', fg: parseColor(p.chart[0]), bg: surface, minRatio: 3.0 },
+    { name: '[light] Chart series 1 (#6D28D9) on surface', fg: parseColor(p.chart[0]), bg: surface, minRatio: 3.0 },
   ];
 }
 
