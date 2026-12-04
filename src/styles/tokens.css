@@ -1,47 +1,49 @@
 :root {
   --primary: #C2410C;
-  --primary-hsl: 17 88% 40%;
   --primary-hover: #9A3412;
   --primary-foreground: #FFFFFF;
   --brand: #EA580C;
   --accent: #F97316;
-  --primary-soft: #FFEDD5;
+  --primary-soft: #FFF7ED;
   --ring: #EA580C;
 
   --navy-900: #0F172A;
   --navy-800: #1E293B;
   --navy-700: #334155;
 
-  --background: #F8FAFC;
-  --background-hsl: 210 40% 98%;
+  --background: #F6F7FB;
   --surface: #FFFFFF;
-  --surface-hsl: 0 0% 100%;
   --surface-2: #F1F5F9;
-  --border: #E2E8F0;
+  --border: #E8ECF2;
   --border-strong: #CBD5E1;
 
   --foreground: #0F172A;
   --foreground-secondary: #334155;
   --muted-foreground: #4E5D73;
 
-  --sidebar-bg: #0F172A;
-  --sidebar-fg: #CBD5E1;
-  --sidebar-hover-bg: #1E293B;
-  --sidebar-active-bg: #1E293B;
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 20px rgba(15, 23, 42, 0.05);
+
+  /* Charcoal sidebar tokens */
+  --sidebar-bg: #1C1917;
+  --sidebar-fg: #D6D3D1;
+  --sidebar-muted: #A8A29E;
+  --sidebar-line: #292524;
+  --sidebar-hover-bg: #292524;
+  --sidebar-active-bg: #292524;
   --sidebar-active-fg: #FFFFFF;
   --sidebar-indicator: #F97316;
-  --sidebar-active-icon: #FB923C;
+  --sidebar-active-icon: #EA580C;
 
   --topbar-bg: #FFFFFF;
   --topbar-icon: #334155;
   --badge-bg: #C2410C;
   --badge-fg: #FFFFFF;
 
-  --selection-bg: #FFEDD5;
+  --selection-bg: #FFF7ED;
   --selection-fg: #0F172A;
 
-  --glass-bg: rgba(255, 255, 255, 0.88);
-  --glass-border: #E2E8F0;
+  --glass-bg: rgba(255, 255, 255, 0.90);
+  --glass-border: #E8ECF2;
   --backdrop: rgba(15, 23, 42, 0.55);
 
   /* Fixed status colors (independent of brand) */
@@ -58,7 +60,7 @@
   --info-fg: #0369A1;
   --info-soft: rgba(2, 132, 199, 0.12);
 
-  /* KPI Card Gradients (with darkening scrim on bright stops for AA contrast) */
+  /* KPI Card Gradients */
   --kpi-ptp: linear-gradient(135deg, rgba(2, 6, 23, 0.34), rgba(2, 6, 23, 0.44)), linear-gradient(135deg, #047857 0%, #10B981 100%);
   --kpi-cbk: linear-gradient(135deg, rgba(2, 6, 23, 0.34), rgba(2, 6, 23, 0.44)), linear-gradient(135deg, #0369A1 0%, #0EA5E9 100%);
   --kpi-bptp: linear-gradient(135deg, rgba(2, 6, 23, 0.28), rgba(2, 6, 23, 0.38)), linear-gradient(135deg, #B91C1C 0%, #EF4444 100%);
@@ -97,7 +99,6 @@
 
 .dark {
   --primary: #F97316;
-  --primary-hsl: 25 95% 53%;
   --primary-hover: #FB923C;
   --primary-foreground: #0F172A;
   --brand: #FB923C;
@@ -106,21 +107,23 @@
   --ring: #F97316;
 
   --background: #020617;
-  --background-hsl: 222 84% 5%;
   --surface: #0F172A;
-  --surface-hsl: 222 47% 11%;
   --surface-2: #1E293B;
-  --border: #1E293B;
-  --border-strong: #334155;
+  --border: #334155;
+  --border-strong: #475569;
 
   --foreground: #F8FAFC;
   --foreground-secondary: #CBD5E1;
   --muted-foreground: #94A3B8;
 
-  --sidebar-bg: #020617;
-  --sidebar-fg: #CBD5E1;
-  --sidebar-hover-bg: #1E293B;
-  --sidebar-active-bg: #1E293B;
+  --shadow-card: 0 2px 12px -2px rgba(2, 6, 23, 0.45), 0 1px 4px -1px rgba(2, 6, 23, 0.35);
+
+  --sidebar-bg: #0C0A09;
+  --sidebar-fg: #D6D3D1;
+  --sidebar-muted: #A8A29E;
+  --sidebar-line: #292524;
+  --sidebar-hover-bg: #1C1917;
+  --sidebar-active-bg: #292524;
   --sidebar-active-fg: #FFFFFF;
   --sidebar-indicator: #F97316;
   --sidebar-active-icon: #FB923C;
@@ -133,11 +136,10 @@
   --selection-bg: rgba(249, 115, 22, 0.25);
   --selection-fg: #F8FAFC;
 
-  --glass-bg: rgba(15, 23, 42, 0.88);
-  --glass-border: #1E293B;
+  --glass-bg: rgba(15, 23, 42, 0.90);
+  --glass-border: #334155;
   --backdrop: rgba(2, 6, 23, 0.72);
 
-  /* Dark mode readable text variants for fixed status colors */
   --success-fg: #4ADE80;
   --success-soft: rgba(22, 163, 74, 0.18);
   --warning-fg: #FACC15;
@@ -147,7 +149,6 @@
   --info-fg: #38BDF8;
   --info-soft: rgba(2, 132, 199, 0.18);
 
-  /* Dark mode lightened chart palette */
   --chart-1: #FB923C;
   --chart-2: #38BDF8;
   --chart-3: #2DD4BF;

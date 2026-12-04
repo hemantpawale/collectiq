@@ -23,7 +23,7 @@ export function applyAppearanceToDom(appearance: AppearanceMode): void {
   document.documentElement.classList.toggle('dark', isDark);
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    const palette = isDark ? THEME_PRESETS['orange-navy'].dark : THEME_PRESETS['orange-navy'].light;
+    const palette = isDark ? THEME_PRESETS['solvance-light-charcoal'].dark : THEME_PRESETS['solvance-light-charcoal'].light;
     meta.setAttribute('content', palette.metaThemeColor);
   }
 }
@@ -47,7 +47,7 @@ interface UIState {
 export const useUIStore = create<UIState>()(
   persist(
     (set, get) => ({
-      appearance: 'system',
+      appearance: 'light',
       sidebarCollapsed: false,
       mobileDrawerOpen: false,
       commandPaletteOpen: false,
@@ -79,6 +79,14 @@ export const useUIStore = create<UIState>()(
     }),
     {
       name: 'solvance-ui',
+      version: 2,
+      migrate: (persistedState: unknown, version: number) => {
+        const state = (persistedState as Record<string, unknown>) || {};
+        if (version < 2 && (!state.appearance || state.appearance === 'system')) {
+          return { ...state, appearance: 'light' };
+        }
+        return state;
+      },
       partialize: (state) => ({ appearance: state.appearance, sidebarCollapsed: state.sidebarCollapsed }),
     },
   ),

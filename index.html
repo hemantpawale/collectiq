@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0F172A" />
+    <meta name="theme-color" content="#FFFFFF" />
     <meta name="description" content="Solvance — Smart Recovery & Contact-Center Management Platform" />
     <title>Solvance — Smart Recovery Platform</title>
     <link rel="icon" type="image/svg+xml" href="/brand/solvance-icon.svg" />
@@ -21,13 +21,16 @@
         try {
           var raw = localStorage.getItem('solvance-ui');
           var parsed = raw ? JSON.parse(raw) : null;
-          var pref = (parsed && parsed.state && parsed.state.appearance) || 'system';
+          var pref = (parsed && parsed.state && parsed.state.appearance) || 'light';
+          if (parsed && (!parsed.version || parsed.version < 2) && pref === 'system') {
+            pref = 'light';
+          }
           var isDark =
             pref === 'dark' ||
             (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
           document.documentElement.classList.toggle('dark', isDark);
           var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', isDark ? '#020617' : '#0F172A');
+          if (meta) meta.setAttribute('content', isDark ? '#020617' : '#FFFFFF');
         } catch (e) {}
       })();
     </script>

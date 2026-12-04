@@ -111,7 +111,7 @@ function buildPairs(mode: 'light' | 'dark', p: ThemePalette): CheckPair[] {
   return pairs;
 }
 
-const preset = THEME_PRESETS['orange-navy'];
+const preset = THEME_PRESETS['solvance-light-charcoal'];
 const allPairs = [...buildPairs('light', preset.light), ...buildPairs('dark', preset.dark)];
 
 let failed = 0;

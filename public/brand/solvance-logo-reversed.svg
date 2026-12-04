@@ -5,7 +5,7 @@
       <stop offset="100%" stop-color="#FB923C" />
     </linearGradient>
   </defs>
-  <rect width="64" height="64" rx="16" fill="#1E293B" />
+  <rect x="0.5" y="0.5" width="63" height="63" rx="15.5" fill="#1E293B" stroke="rgba(255,255,255,0.12)" stroke-width="1" />
   <path
     d="M17 34.5L26.5 44L46 21.5"
     stroke="url(#solvanceArrowRev)"

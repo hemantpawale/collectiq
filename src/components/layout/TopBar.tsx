@@ -441,10 +441,39 @@ export function TopBar() {
           </button>
 
           {profileOpen && (
-            <div className="absolute right-0 top-full z-40 mt-2 w-52 rounded-card border border-border bg-bg-surface p-2 shadow-elevated">
+            <div className="absolute right-0 top-full z-40 mt-2 w-56 rounded-card border border-border bg-bg-surface p-2 shadow-elevated">
               <div className="border-b border-border px-3 py-2">
                 <p className="text-xs font-semibold text-text">{user?.name}</p>
                 <p className="truncate text-[11px] text-text-muted">{user?.email}</p>
+              </div>
+              <div className="border-b border-border px-2 py-2">
+                <p className="mb-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+                  Appearance
+                </p>
+                <div className="grid grid-cols-3 gap-1 rounded-control bg-bg-muted p-1">
+                  {(
+                    [
+                      { id: 'light', label: 'Light', Icon: Sun },
+                      { id: 'dark', label: 'Dark', Icon: Moon },
+                      { id: 'system', label: 'System', Icon: Laptop },
+                    ] as const
+                  ).map(({ id, label, Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => void handleAppearanceChange(id)}
+                      className={cn(
+                        'flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors',
+                        appearance === id
+                          ? 'bg-bg-surface text-primary shadow-xs dark:text-brand'
+                          : 'text-text-secondary hover:text-text',
+                      )}
+                    >
+                      <Icon className="h-3 w-3" />
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
               <button
                 type="button"

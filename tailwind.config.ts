@@ -26,6 +26,8 @@ export default {
         sidebar: {
           DEFAULT: 'var(--sidebar-bg)',
           fg: 'var(--sidebar-fg)',
+          muted: 'var(--sidebar-muted)',
+          line: 'var(--sidebar-line)',
           hover: 'var(--sidebar-hover-bg)',
           active: 'var(--sidebar-active-bg)',
           activeFg: 'var(--sidebar-active-fg)',
@@ -77,11 +79,12 @@ export default {
         },
       },
       borderRadius: {
-        card: '14px',
+        card: '16px',
         control: '10px',
+        shell: '20px',
       },
       boxShadow: {
-        soft: '0 2px 12px -2px rgba(15, 23, 42, 0.06), 0 1px 4px -1px rgba(15, 23, 42, 0.04)',
+        soft: 'var(--shadow-card)',
         elevated: '0 10px 30px -6px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(15, 23, 42, 0.08)',
       },
     },

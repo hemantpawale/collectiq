@@ -15,7 +15,7 @@ export function Sidebar() {
 
   const navContent = (isMobile = false) => (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-fg">
-      <div className="flex h-16 items-center justify-between border-b border-navy-800 px-4">
+      <div className="flex h-16 items-center justify-between border-b border-sidebar-line px-4">
         <Link to="/" className="flex items-center" onClick={() => setMobileDrawerOpen(false)}>
           {!sidebarCollapsed || isMobile ? (
             <img
@@ -43,11 +43,11 @@ export function Sidebar() {
         )}
       </div>
 
-      <nav aria-label="Main navigation" className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+      <nav aria-label="Main navigation" className="flex-1 space-y-5 overflow-y-auto px-[14px] py-[20px]">
         {NAV_GROUPS.map((group) => (
           <div key={group.title}>
             {(!sidebarCollapsed || isMobile) && (
-              <p className="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-sidebar-fg/70">
+              <p className="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-sidebar-muted">
                 {group.title}
               </p>
             )}
@@ -66,7 +66,7 @@ export function Sidebar() {
                         onClick={() => setDashboardExpanded((v) => !v)}
                         aria-expanded={dashboardExpanded}
                         className={cn(
-                          'relative flex min-h-[44px] w-full items-center justify-between rounded-control px-3 text-sm font-medium transition-colors duration-150',
+                          'relative flex min-h-[44px] w-full items-center justify-between rounded-[12px] px-[12px] py-[10px] text-sm font-medium transition-colors duration-150',
                           anyChildActive
                             ? 'bg-sidebar-active text-sidebar-activeFg'
                             : 'text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-activeFg',
@@ -133,7 +133,7 @@ export function Sidebar() {
                       title={sidebarCollapsed ? item.label : undefined}
                       onClick={() => setMobileDrawerOpen(false)}
                       className={cn(
-                        'relative flex min-h-[44px] items-center gap-3 rounded-control px-3 text-sm font-medium transition-colors duration-150',
+                        'relative flex min-h-[44px] items-center gap-3 rounded-[12px] px-[12px] py-[10px] text-sm font-medium transition-colors duration-150',
                         anyChildActive
                           ? 'bg-sidebar-active text-sidebar-activeFg shadow-sm'
                           : 'text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-activeFg',
@@ -168,8 +168,8 @@ export function Sidebar() {
     <>
       <aside
         className={cn(
-          'hidden shrink-0 border-r border-navy-800 transition-all duration-200 md:block',
-          sidebarCollapsed ? 'w-[72px]' : 'w-64',
+          'hidden shrink-0 border-r border-sidebar-line transition-all duration-200 md:block',
+          sidebarCollapsed ? 'w-[72px]' : 'w-[248px]',
         )}
       >
         <div className="sticky top-0 h-screen">{navContent(false)}</div>
@@ -182,7 +182,7 @@ export function Sidebar() {
             onClick={() => setMobileDrawerOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative z-10 h-full w-72 border-r border-navy-800 shadow-elevated">
+          <aside className="relative z-10 h-full w-72 border-r border-sidebar-line shadow-elevated">
             {navContent(true)}
           </aside>
         </div>
