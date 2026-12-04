@@ -18,6 +18,7 @@ export type CallLifecycleStatus =
 export interface TelephonyCallRecord {
   id: string;
   callUuid: string;
+  vobizCallUuid?: string;
   direction: CallDirection;
   from: string;
   to: string;

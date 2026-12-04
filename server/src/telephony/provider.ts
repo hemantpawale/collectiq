@@ -117,14 +117,21 @@ export class VobizProvider implements TelephonyProvider {
   }
 
   async hangup(callUuid: string): Promise<void> {
-    try {
-      await this.request(`/api/v1/Account/${this.authId}/Call/${encodeURIComponent(callUuid)}/`, {
-        method: 'DELETE',
-      });
-    } catch {
-      // Call may already have disconnected on Vobiz; still clear local state cleanly
+    const call = telephonyStore.calls.find(
+      (c) => c.callUuid === callUuid || c.vobizCallUuid === callUuid,
+    );
+    const uuidsToTerminate = Array.from(
+      new Set([callUuid, call?.vobizCallUuid, call?.callUuid].filter((u): u is string => Boolean(u))),
+    );
+    for (const id of uuidsToTerminate) {
+      try {
+        await this.request(`/api/v1/Account/${this.authId}/Call/${encodeURIComponent(id)}/`, {
+          method: 'DELETE',
+        });
+      } catch {
+        // Call may already have disconnected on Vobiz; still clear local state cleanly
+      }
     }
-    const call = telephonyStore.calls.find((c) => c.callUuid === callUuid);
     if (call) {
       call.status = 'completed';
       call.endedAt = new Date().toISOString();

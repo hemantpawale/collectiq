@@ -84,11 +84,20 @@ export function createVobizWebhookRouter(io: SocketIOServer): Router {
     const routed = buildInboundAnswerXml({ from, to, callUuid });
     let responseXml = routed.xml;
     if (direction === 'outbound') {
-      const safeCustomer = mockDb.accounts.find((a) => normalizeToE164(a.phone) === normalizeToE164(to))?.customerName;
-      const greeting = safeCustomer
-        ? `Hello ${safeCustomer}, this is a call from Solvance Recovery Desk regarding your account. This call is recorded for quality and compliance.`
-        : 'Hello, this is a call from Solvance Recovery Desk. This call is recorded for quality and compliance.';
-      responseXml = `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Speak voice="WOMAN" language="en-IN">${greeting}</Speak>\n  <Wait length="5"/>\n  <Speak voice="WOMAN" language="en-IN">Thank you. Please stay on the line or contact our support desk for assistance.</Speak>\n</Response>`;
+      const normalizedTo = normalizeToE164(to) || to;
+      const agentBridgePhone = process.env.TEST_PHONE_1 ? normalizeToE164(process.env.TEST_PHONE_1) || '' : '';
+      const callerDid = normalizeToE164(from) || process.env.VOBIZ_CALLER_ID || '+918064272029';
+
+      if (agentBridgePhone && agentBridgePhone !== normalizedTo) {
+        // Bridge customer to agent's live phone for real 2-way voice discussion
+        responseXml = `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Speak voice="WOMAN" language="en-IN">Connecting your call with Solvance Recovery Desk.</Speak>\n  <Dial callerId="${callerDid}" timeLimit="1800">\n    <Number>${agentBridgePhone}</Number>\n  </Dial>\n</Response>`;
+      } else {
+        const safeCustomer = mockDb.accounts.find((a) => normalizeToE164(a.phone) === normalizedTo)?.customerName;
+        const greeting = safeCustomer
+          ? `Hello ${safeCustomer}, this is a live call from Solvance Recovery Desk. Audio is working properly.`
+          : 'Hello, this is a live call from Solvance Recovery Desk. Audio is working properly.';
+        responseXml = `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Speak voice="WOMAN" language="en-IN">${greeting}</Speak>\n  <Wait length="15"/>\n  <Speak voice="WOMAN" language="en-IN">Thank you for testing Solvance. Goodbye.</Speak>\n</Response>`;
+      }
     }
 
     // Respond fast (<2s) with VobizXML
@@ -109,13 +118,24 @@ export function createVobizWebhookRouter(io: SocketIOServer): Router {
       });
 
       const normalizedFrom = normalizeToE164(from) || from;
+      const normalizedTo = normalizeToE164(to) || to;
       const account = mockDb.accounts.find(
         (a) => normalizeToE164(a.phone) === normalizedFrom || a.id === routed.accountId,
       );
       const agent = mockDb.users.find((u) => u.id === routed.agentId) || mockDb.users[0];
 
-      let record = telephonyStore.calls.find((c) => c.callUuid === callUuid);
+      let record =
+        telephonyStore.calls.find((c) => c.callUuid === callUuid || c.vobizCallUuid === callUuid) ||
+        (direction === 'outbound'
+          ? telephonyStore.calls.find(
+              (c) =>
+                c.direction === 'outbound' &&
+                ['initiating', 'ringing'].includes(c.status) &&
+                normalizeToE164(c.to) === normalizedTo,
+            )
+          : undefined);
       if (record) {
+        record.vobizCallUuid = callUuid;
         record.status = 'in-progress';
         if (!record.answeredAt) record.answeredAt = new Date().toISOString();
         io.emit('call:updated', record);
@@ -169,7 +189,9 @@ export function createVobizWebhookRouter(io: SocketIOServer): Router {
         receivedAt: new Date().toISOString(),
       });
 
-      const call = telephonyStore.calls.find((c) => c.callUuid === callUuid);
+      const call = telephonyStore.calls.find(
+        (c) => c.callUuid === callUuid || c.vobizCallUuid === callUuid,
+      );
       if (!call) return;
 
       const isMissed =
@@ -225,7 +247,9 @@ export function createVobizWebhookRouter(io: SocketIOServer): Router {
 
     setImmediate(() => {
       if (!callUuid) return;
-      const call = telephonyStore.calls.find((c) => c.callUuid === callUuid);
+      const call = telephonyStore.calls.find(
+        (c) => c.callUuid === callUuid || c.vobizCallUuid === callUuid,
+      );
       if (call && statusRaw) {
         call.status = statusRaw;
         if (statusRaw === 'in-progress' && !call.answeredAt) {
@@ -247,7 +271,9 @@ export function createVobizWebhookRouter(io: SocketIOServer): Router {
       if (telephonyStore.processedEvents.has(eventKey)) return;
       telephonyStore.processedEvents.add(eventKey);
 
-      const call = telephonyStore.calls.find((c) => c.callUuid === callUuid);
+      const call = telephonyStore.calls.find(
+        (c) => c.callUuid === callUuid || c.vobizCallUuid === callUuid,
+      );
       if (call) {
         call.recordingReady = true;
         call.recordingUrl = recordUrl || `/api/telephony/recordings/${callUuid}/stream`;
