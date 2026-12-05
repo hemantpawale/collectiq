@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import bcrypt from 'bcryptjs';
-import { generateDefaultDpCodes, mockDb } from './mockDb.ts';
+import { mockDb } from './mockDb.ts';
 import { telephonyStore } from '../telephony/store.ts';
 import { generateDefaultSubscriptionPlans } from './seedGenerator.ts';
 
@@ -14,6 +14,7 @@ export const DB_FILE_PATH = path.resolve(__dirname, '../../data/collectiq-db.jso
 export interface PersistedDatabase {
   version: number;
   purgedV2?: boolean;
+  purgedPortfolioV3?: boolean;
   updatedAt: string;
   preserved: {
     agencies?: typeof mockDb.agencies;
@@ -68,6 +69,7 @@ export function snapshotDatabase(): PersistedDatabase {
   return {
     version: 2,
     purgedV2: true,
+    purgedPortfolioV3: true,
     updatedAt: new Date().toISOString(),
     preserved: {
       agencies: mockDb.agencies,
@@ -168,7 +170,7 @@ function resetMemoryToBlankSlate(): void {
   mockDb.fos = [];
   mockDb.accounts = [];
   mockDb.portfolios = [];
-  mockDb.dpCodes = generateDefaultDpCodes();
+  mockDb.dpCodes = [];
   mockDb.portfolioValues = [];
   mockDb.portfolioValueHistory = [];
   mockDb.allocationBatches = [];
@@ -264,10 +266,7 @@ export function applySnapshotToMemory(db: PersistedDatabase): void {
   telephonyStore.calls = Array.isArray(db.business.calls) ? db.business.calls : [];
   telephonyStore.campaigns = Array.isArray(db.business.campaigns) ? db.business.campaigns : [];
   mockDb.portfolios = Array.isArray(db.business.portfolios) ? db.business.portfolios : [];
-  mockDb.dpCodes =
-    Array.isArray(db.business.dpCodes) && db.business.dpCodes.length > 0
-      ? db.business.dpCodes
-      : generateDefaultDpCodes();
+  mockDb.dpCodes = Array.isArray(db.business.dpCodes) ? db.business.dpCodes : [];
   mockDb.portfolioValues = Array.isArray(db.business.portfolioValues) ? db.business.portfolioValues : [];
   mockDb.portfolioValueHistory = Array.isArray(db.business.portfolioValueHistory)
     ? db.business.portfolioValueHistory
@@ -283,6 +282,24 @@ export function applySnapshotToMemory(db: PersistedDatabase): void {
   mockDb.manualFormats = Array.isArray(db.business.manualFormats) ? db.business.manualFormats : [];
   mockDb.uploadJobs = Array.isArray(db.business.uploadJobs) ? db.business.uploadJobs : [];
   mockDb.auditLogs = Array.isArray(db.business.auditLogs) ? db.business.auditLogs : [];
+
+  if (!db.purgedPortfolioV3) {
+    mockDb.accounts = [];
+    mockDb.portfolios = [];
+    mockDb.dpCodes = [];
+    mockDb.portfolioValues = [];
+    mockDb.portfolioValueHistory = [];
+    mockDb.allocationBatches = [];
+    mockDb.batchAllocationHistory = [];
+    mockDb.revertPolicies = [];
+    mockDb.revertPolicyRuns = [];
+    mockDb.dataVisibilityRules = [];
+    mockDb.campaignFormats = [];
+    mockDb.manualFormats = [];
+    mockDb.uploadJobs = [];
+    mockDb.auditLogs = [];
+    saveDatabase();
+  }
 }
 
 export function initPersistence(): void {

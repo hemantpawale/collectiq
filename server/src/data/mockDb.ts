@@ -18,7 +18,6 @@ import {
   CredentialAuditLog,
   DataVisibilityRule,
   DeviceItem,
-  DispositionCode,
   DpCodeConfig,
   DpCodeMetric,
   FosOfficer,
@@ -43,17 +42,6 @@ import { generateDefaultSubscriptionPlans } from './seedGenerator.ts';
 
 const VINTAGES = ['0-3M', '3-6M', '6-12M', '12-24M', '24M+'];
 
-const DISPOSITIONS: DispositionCode[] = ['PTP', 'CBK', 'BPTP', 'LPTP', 'PAID', 'NC', 'RNR', 'DISP'];
-const DP_CODE_LABELS: Record<DispositionCode, string> = {
-  PTP: 'Promise to Pay',
-  CBK: 'Callback',
-  BPTP: 'Broken PTP',
-  LPTP: 'Late PTP',
-  PAID: 'Paid / Settled',
-  NC: 'Not Contactable',
-  RNR: 'Ring No Response',
-  DISP: 'Disputed',
-};
 const FLOW_COLORS = [
   '#10B981',
   '#3B82F6',
@@ -109,7 +97,7 @@ export const mockDb = {
   fos: [] as FosOfficer[],
   accounts: [] as Account[],
   portfolios: [] as PortfolioConfig[],
-  dpCodes: generateDefaultDpCodes() as DpCodeConfig[],
+  dpCodes: [] as DpCodeConfig[],
   portfolioValues: [] as PortfolioValuesConfig[],
   portfolioValueHistory: [] as PortfolioValueHistoryEntry[],
   allocationBatches: [] as AllocationBatch[],
@@ -167,32 +155,18 @@ export const mockDb = {
   computeDpFlows(accounts: Account[]): DpCodeMetric[] {
     const total = accounts.length || 1;
     const activeCodes = this.dpCodes.filter((d) => d.isActive).sort((a, b) => a.sortOrder - b.sortOrder);
-    if (activeCodes.length > 0) {
-      return activeCodes.map((dp) => {
-        const matching = accounts.filter(
-          (a) => a.disposition === dp.code || a.dpCode === dp.code,
-        );
-        const amount = matching.reduce((sum, a) => sum + a.overdueAmount, 0);
-        return {
-          code: dp.code,
-          label: dp.label,
-          count: matching.length,
-          amount,
-          percentage: accounts.length === 0 ? 0 : Number(((matching.length / total) * 100).toFixed(1)),
-          color: dp.color,
-        };
-      });
-    }
-    return DISPOSITIONS.map((code, idx) => {
-      const matching = accounts.filter((a) => a.disposition === code);
+    return activeCodes.map((dp) => {
+      const matching = accounts.filter(
+        (a) => a.disposition === dp.code || a.dpCode === dp.code,
+      );
       const amount = matching.reduce((sum, a) => sum + a.overdueAmount, 0);
       return {
-        code,
-        label: DP_CODE_LABELS[code],
+        code: dp.code,
+        label: dp.label,
         count: matching.length,
         amount,
         percentage: accounts.length === 0 ? 0 : Number(((matching.length / total) * 100).toFixed(1)),
-        color: FLOW_COLORS[idx % FLOW_COLORS.length],
+        color: dp.color,
       };
     });
   },
