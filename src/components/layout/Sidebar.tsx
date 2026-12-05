@@ -90,7 +90,7 @@ export function Sidebar() {
                 const hasChildren = Boolean(item.children?.length);
                 const anyChildActive =
                   item.children?.some((c) => isPathActive(c.path)) ?? isPathActive(item.path);
-                const isExpanded = Boolean(expandedGroups[item.label] || anyChildActive);
+                const isExpanded = Boolean(expandedGroups[item.label]);
 
                 if (hasChildren && (!sidebarCollapsed || isMobile)) {
                   return (
