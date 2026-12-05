@@ -1,6 +1,6 @@
 import { Server as SocketIOServer } from 'socket.io';
 import { encryptSecret } from './crypto.ts';
-import { maskPhoneNumber } from './phone.ts';
+import { maskPhoneNumber, normalizeToE164 } from './phone.ts';
 import { telephonyStore } from './store.ts';
 import { SipEndpoint, TelephonyCallRecord, TelephonyProviderMode } from './types.ts';
 
@@ -60,6 +60,7 @@ export interface TelephonyProvider {
   ): Promise<void>;
   getAccountBalance(currency?: string): Promise<AccountBalanceDetails>;
   getTransactions(): Promise<VobizTransaction[]>;
+  getPurchasedNumbers(): Promise<Array<{ number: string; alias?: string; region?: string; active: boolean }>>;
   setupApplication(answerUrl: string, hangupUrl: string): Promise<{ applicationId: string; message: string }>;
 }
 
@@ -350,6 +351,36 @@ export class VobizProvider implements TelephonyProvider {
     }));
   }
 
+  async getPurchasedNumbers(): Promise<Array<{ number: string; alias?: string; region?: string; active: boolean }>> {
+    try {
+      const data = await this.request<{
+        objects?: Array<{ number?: string; alias?: string; region?: string; active?: boolean }>;
+        numbers?: Array<{ number?: string; alias?: string; region?: string; active?: boolean }>;
+      }>(`/api/v1/Account/${this.authId}/Number/`);
+      const list = data.objects || data.numbers || [];
+      const mapped = list
+        .map((n) => {
+          const norm = normalizeToE164(n.number || '');
+          return norm
+            ? { number: norm, alias: n.alias, region: n.region, active: n.active !== false }
+            : null;
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
+      if (mapped.length > 0) return mapped;
+    } catch {
+      // Fallback to env & stored numbers if VOBIZ Number API is unreachable
+    }
+    const fallback = new Set<string>();
+    const envNum = process.env.VOBIZ_CALLER_ID ? normalizeToE164(process.env.VOBIZ_CALLER_ID) : null;
+    if (envNum) fallback.add(envNum);
+    fallback.add('+917965862088');
+    telephonyStore.numbers.forEach((n) => {
+      const norm = normalizeToE164(n.number);
+      if (norm) fallback.add(norm);
+    });
+    return Array.from(fallback).map((number) => ({ number, active: true }));
+  }
+
   async setupApplication(answerUrl: string, hangupUrl: string): Promise<{ applicationId: string; message: string }> {
     const data = await this.request<{ app_id?: string }>(
       `/api/v1/Account/${this.authId}/Application/`,
@@ -559,6 +590,17 @@ export class MockProvider implements TelephonyProvider {
         status: 'completed',
         createdAt: c.endedAt || c.startedAt,
       }));
+  }
+
+  async getPurchasedNumbers(): Promise<Array<{ number: string; alias?: string; region?: string; active: boolean }>> {
+    const nums = new Set<string>(['+917965862088', '+918064272029', '+918064272030', '+918064272031', '+918064272032', '+918064272033']);
+    const envNum = process.env.VOBIZ_CALLER_ID ? normalizeToE164(process.env.VOBIZ_CALLER_ID) : null;
+    if (envNum) nums.add(envNum);
+    telephonyStore.numbers.forEach((n) => {
+      const norm = normalizeToE164(n.number);
+      if (norm) nums.add(norm);
+    });
+    return Array.from(nums).map((number) => ({ number, active: true }));
   }
 
   async setupApplication(answerUrl: string, _hangupUrl: string): Promise<{ applicationId: string; message: string }> {

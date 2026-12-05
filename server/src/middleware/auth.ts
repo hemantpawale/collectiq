@@ -29,6 +29,15 @@ export interface AuthedRequest extends Request {
 
 export function toSafeUser(user: User): SafeUser {
   const { passwordHash: _, ...safe } = user;
+  if (user.role !== 'Super Admin') {
+    const activeDid = mockDb.assignedNumbers.find(
+      (n) =>
+        n.assignedUserId === user.id &&
+        n.agencyId === user.agencyId &&
+        n.status === 'active',
+    );
+    safe.assignedMobileNumber = activeDid?.phoneNumber;
+  }
   return safe;
 }
 

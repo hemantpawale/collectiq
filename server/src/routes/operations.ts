@@ -341,12 +341,22 @@ router.get('/admin/agencies', authenticate, requireRole('Super Admin', 'Agency A
   const enriched = visibleAgencies.map((a) => {
     const primaryAdminUser =
       mockDb.users.find((u) => u.agencyId === a.id && (u.role === 'Agency Admin' || u.role === 'Admin')) || null;
+    const primaryAdminDid = primaryAdminUser
+      ? mockDb.assignedNumbers.find(
+          (n) => n.assignedUserId === primaryAdminUser.id && n.agencyId === a.id && n.status === 'active',
+        )?.phoneNumber || null
+      : null;
     return {
       ...a,
       usedSeats: mockDb.users.filter((u) => u.agencyId === a.id && u.active).length,
-      assignedNumbersCount: mockDb.assignedNumbers.filter((n) => n.agencyId === a.id && n.status !== 'released').length,
+      assignedNumbersCount: mockDb.assignedNumbers.filter((n) => n.agencyId === a.id && n.status === 'active').length,
       primaryAdmin: primaryAdminUser
-        ? { id: primaryAdminUser.id, name: primaryAdminUser.name, email: primaryAdminUser.email }
+        ? {
+            id: primaryAdminUser.id,
+            name: primaryAdminUser.name,
+            email: primaryAdminUser.email,
+            assignedDid: primaryAdminDid,
+          }
         : null,
       subscription: buildAgencySubscriptionSummary(a.id),
     };
@@ -458,13 +468,31 @@ router.patch('/admin/agencies/:id', authenticate, requireRole('Super Admin'), (r
   if (req.body.status === 'active' || req.body.status === 'suspended') {
     agency.status = req.body.status;
   }
+  if (req.body.assignedDid !== undefined) {
+    const primaryAdminUser = mockDb.users.find(
+      (u) => u.agencyId === agency.id && (u.role === 'Agency Admin' || u.role === 'Admin'),
+    );
+    if (primaryAdminUser) {
+      const rawDid = String(req.body.assignedDid || '').trim();
+      const syncRes = syncUserAssignedNumber(
+        primaryAdminUser.id,
+        agency.id,
+        rawDid || undefined,
+        req.user?.sub || 'usr-0',
+      );
+      if (!syncRes.ok) {
+        res.status(syncRes.status).json({ error: syncRes.error });
+        return;
+      }
+    }
+  }
   agency.updatedAt = new Date().toISOString();
   saveDatabase();
   res.json({
     agency: {
       ...agency,
       usedSeats: mockDb.users.filter((u) => u.agencyId === agency.id && u.active).length,
-      assignedNumbersCount: mockDb.assignedNumbers.filter((n) => n.agencyId === agency.id && n.status !== 'released').length,
+      assignedNumbersCount: mockDb.assignedNumbers.filter((n) => n.agencyId === agency.id && n.status === 'active').length,
     },
   });
 });
@@ -484,9 +512,19 @@ router.delete('/admin/agencies/:id', authenticate, requireRole('Super Admin'), (
   res.json({ deleted: true });
 });
 
-// ── Super Admin: Onboard Agency + optional Primary Agency Admin ──
+const onboardAgencySchema = z.object({
+  agencyName: z.string().min(2),
+  registrationNumber: z.string().optional(),
+  contactEmail: z.string().email().optional(),
+  contactPhone: z.string().optional(),
+  maxSeats: z.number().int().min(1).default(5),
+  status: z.enum(['active', 'suspended']).default('active'),
+  assignedDid: z.string().optional(),
+});
+
+// ── Super Admin: Onboard Agency + Primary Agency Admin + Atomic DID Linkage ──
 router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
-  const parsed = createAgencySchema.safeParse(req.body);
+  const parsed = onboardAgencySchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid agency details' });
     return;
@@ -517,6 +555,24 @@ router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), (r
     }
   }
 
+  const rawDid = String(req.body.assignedDid || req.body.assignedMobileNumber || '').trim();
+  let normalizedDid: string | undefined;
+  if (rawDid) {
+    const norm = normalizeToE164(rawDid);
+    if (!norm) {
+      res.status(400).json({ error: 'Invalid VOBIZ Calling DID (use 10-digit or E.164 format)' });
+      return;
+    }
+    const conflict = mockDb.assignedNumbers.find(
+      (n) => n.phoneNumber === norm && n.status === 'active' && n.assignedUserId !== null,
+    );
+    if (conflict) {
+      res.status(409).json({ error: `Calling DID ${norm} is already actively assigned to another agency user` });
+      return;
+    }
+    normalizedDid = norm;
+  }
+
   const selectedPlanId = typeof req.body.planId === 'string' && req.body.planId ? req.body.planId : '';
   const selectedPlan = selectedPlanId
     ? mockDb.subscriptionPlans.find((p) => p.id === selectedPlanId)
@@ -527,15 +583,19 @@ router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), (r
   }
   const billingCycle = req.body.billingCycle === 'annual' ? 'annual' : 'monthly';
 
-  const normPhone = normalizeToE164(parsed.data.contactPhone) || sanitizeString(parsed.data.contactPhone);
+  const contactEmail = parsed.data.contactEmail || adminEmail || `${cleanName.toLowerCase().replace(/[^a-z0-9]/g, '')}@agency.local`;
+  const contactPhone =
+    (parsed.data.contactPhone ? normalizeToE164(parsed.data.contactPhone) || sanitizeString(parsed.data.contactPhone) : null) ||
+    normalizedDid ||
+    '+910000000000';
   const now = new Date().toISOString();
   const effectiveSeats = selectedPlan ? selectedPlan.maxEmployeeSeats : parsed.data.maxSeats;
   const agency = {
     id: `ag-${Date.now()}`,
     agencyName: cleanName,
     registrationNumber: parsed.data.registrationNumber ? sanitizeString(parsed.data.registrationNumber) : undefined,
-    contactEmail: sanitizeString(parsed.data.contactEmail),
-    contactPhone: normPhone,
+    contactEmail: sanitizeString(contactEmail),
+    contactPhone,
     maxSeats: effectiveSeats,
     status: parsed.data.status,
     createdAt: now,
@@ -573,7 +633,7 @@ router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), (r
     });
   }
 
-  let primaryAdmin: { id: string; name: string; email: string } | null = null;
+  let primaryAdmin: { id: string; name: string; email: string; assignedDid?: string | null } | null = null;
   if (adminEmail && adminPassword && adminName) {
     const initials = adminName
       .split(' ')
@@ -591,6 +651,7 @@ router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), (r
       status: 'Available' as const,
       appearance: 'light' as const,
       team: 'Operations HQ',
+      assignedMobileNumber: normalizedDid,
       avatarInitials: initials,
       active: true,
       lastLogin: now,
@@ -600,7 +661,15 @@ router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), (r
       updatedAt: now,
     };
     mockDb.users.push(adminUser);
-    primaryAdmin = { id: adminUser.id, name: adminUser.name, email: adminUser.email };
+    if (normalizedDid) {
+      syncUserAssignedNumber(adminUser.id, agency.id, normalizedDid, req.user?.sub || 'usr-0');
+    }
+    primaryAdmin = {
+      id: adminUser.id,
+      name: adminUser.name,
+      email: adminUser.email,
+      assignedDid: normalizedDid || null,
+    };
     recordCredentialAudit({
       req,
       targetUserId: adminUser.id,
@@ -615,7 +684,7 @@ router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), (r
     agency: {
       ...agency,
       usedSeats: primaryAdmin ? 1 : 0,
-      assignedNumbersCount: 0,
+      assignedNumbersCount: mockDb.assignedNumbers.filter((n) => n.agencyId === agency.id && n.status === 'active').length,
       primaryAdmin,
       subscription: buildAgencySubscriptionSummary(agency.id),
     },

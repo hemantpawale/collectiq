@@ -163,6 +163,33 @@ export function applySnapshotToMemory(db: PersistedDatabase): void {
     }
     mockDb.assignedNumbers = defaultNums;
   }
+
+  // Ensure ANV Communications (ag-1796452962677) / ajay@gmail.com is linked to +917965862088
+  const anvAdmin = mockDb.users.find(
+    (u) => u.email.toLowerCase() === 'ajay@gmail.com' || u.id === 'usr-1796452962677',
+  );
+  if (anvAdmin && anvAdmin.agencyId) {
+    const now = new Date().toISOString();
+    const existing = mockDb.assignedNumbers.find((n) => n.phoneNumber === '+917965862088');
+    if (existing) {
+      existing.agencyId = anvAdmin.agencyId;
+      existing.assignedUserId = anvAdmin.id;
+      existing.status = 'active';
+      existing.updatedAt = now;
+    } else {
+      mockDb.assignedNumbers.push({
+        id: `num-anv-${Date.now()}`,
+        phoneNumber: '+917965862088',
+        agencyId: anvAdmin.agencyId,
+        assignedUserId: anvAdmin.id,
+        status: 'active',
+        assignedBy: 'usr-0',
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    anvAdmin.assignedMobileNumber = '+917965862088';
+  }
   telephonyStore.numbers = db.preserved.telephonyConfig.numbers;
   telephonyStore.endpoints = db.preserved.telephonyConfig.endpoints;
   telephonyStore.compliance = db.preserved.telephonyConfig.compliance;

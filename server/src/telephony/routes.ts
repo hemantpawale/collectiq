@@ -69,7 +69,10 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
 
     const isSuperAdmin = user?.role === 'Super Admin';
     const assignedRecord = mockDb.assignedNumbers.find(
-      (n) => n.assignedUserId === user?.id && n.status === 'active',
+      (n) =>
+        n.assignedUserId === user?.id &&
+        n.agencyId === user?.agencyId &&
+        n.status === 'active',
     );
     const assignedNumber = assignedRecord?.phoneNumber
       ? normalizeToE164(assignedRecord.phoneNumber)
@@ -111,6 +114,42 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
         lowWalletWarningInr: isSuperAdmin ? telephonyStore.compliance.lowWalletWarningInr : 0,
       },
     });
+  });
+
+  // Strict 1-to-1 Caller ID endpoint for Softphone
+  router.get('/softphone/caller-id', authenticate, (req: AuthedRequest, res) => {
+    const user = mockDb.users.find((u) => u.id === req.user?.sub);
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    const activeDid = mockDb.assignedNumbers.find(
+      (n) =>
+        n.assignedUserId === user.id &&
+        n.agencyId === user.agencyId &&
+        n.status === 'active',
+    );
+    res.json({
+      callerId: activeDid?.phoneNumber ? normalizeToE164(activeDid.phoneNumber) : null,
+      agencyId: user.agencyId,
+      userId: user.id,
+    });
+  });
+
+  // Live VOBIZ purchased numbers list (Super Admin only)
+  router.get('/vobiz-numbers', authenticate, requireRole('Super Admin'), async (_req, res) => {
+    const purchased = await provider.getPurchasedNumbers();
+    const enriched = purchased.map((p) => {
+      const assigned = mockDb.assignedNumbers.find(
+        (n) => n.phoneNumber === p.number && n.status === 'active',
+      );
+      return {
+        ...p,
+        assignedAgencyId: assigned?.agencyId || null,
+        assignedUserId: assigned?.assignedUserId || null,
+      };
+    });
+    res.json({ numbers: enriched });
   });
 
   // Wallet balance & prepaid safeguards (Super Admin exclusive)
@@ -404,7 +443,10 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       : mockDb.accounts.find((a) => normalizeToE164(a.phone) === check.e164);
 
     const assignedRecord = mockDb.assignedNumbers.find(
-      (n) => n.assignedUserId === user?.id && n.status === 'active',
+      (n) =>
+        n.assignedUserId === user?.id &&
+        n.agencyId === user?.agencyId &&
+        n.status === 'active',
     );
     const userAssignedNumber = assignedRecord?.phoneNumber || null;
 

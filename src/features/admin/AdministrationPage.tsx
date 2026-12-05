@@ -56,6 +56,9 @@ export function AdministrationPage() {
 
   const [agencies, setAgencies] = useState<Agency[]>([]);
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
+  const [vobizNumbers, setVobizNumbers] = useState<
+    Array<{ number: string; assignedAgencyId: string | null; assignedUserId: string | null }>
+  >([]);
   const [selectedAgencyId, setSelectedAgencyId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<'subscription' | 'employees' | 'audit'>('employees');
 
@@ -87,16 +90,13 @@ export function AdministrationPage() {
   // Forms
   const [onboardForm, setOnboardForm] = useState({
     agencyName: '',
-    registrationNumber: '',
-    contactEmail: '',
-    contactPhone: '',
-    maxSeats: 10,
-    planId: '',
-    billingCycle: 'monthly' as BillingCycle,
-    customPrice: '',
     adminName: '',
     adminEmail: '',
     adminPassword: '',
+    assignedDid: '',
+    planId: 'plan-starter',
+    billingCycle: 'monthly' as BillingCycle,
+    customPrice: '',
   });
 
   const [editAgencyForm, setEditAgencyForm] = useState({
@@ -106,6 +106,7 @@ export function AdministrationPage() {
     contactPhone: '',
     maxSeats: 1,
     status: 'active' as 'active' | 'suspended',
+    assignedDid: '',
   });
 
   const [credForm, setCredForm] = useState({ email: '', password: '' });
@@ -130,14 +131,28 @@ export function AdministrationPage() {
 
   const loadAgencies = useCallback(async () => {
     try {
-      const [agRes, plRes] = await Promise.all([
+      const [agRes, plRes, vobRes] = await Promise.all([
         apiFetch<{ agencies: Agency[] }>('/admin/agencies'),
         apiFetch<{ plans: SubscriptionPlan[] }>('/superadmin/subscription-plans').catch(() => ({
           plans: [] as SubscriptionPlan[],
         })),
+        apiFetch<{
+          numbers: Array<{
+            number: string;
+            assignedAgencyId: string | null;
+            assignedUserId: string | null;
+          }>;
+        }>('/telephony/vobiz-numbers').catch(() => ({
+          numbers: [] as Array<{
+            number: string;
+            assignedAgencyId: string | null;
+            assignedUserId: string | null;
+          }>,
+        })),
       ]);
       setAgencies(agRes.agencies);
       setPlans(plRes.plans);
+      setVobizNumbers(vobRes.numbers);
     } catch (err) {
       addToast({
         title: 'Failed to load agencies',
@@ -236,8 +251,11 @@ export function AdministrationPage() {
       await apiFetch('/superadmin/agencies', {
         method: 'POST',
         body: JSON.stringify({
-          ...onboardForm,
-          maxSeats: Number(onboardForm.maxSeats) || 1,
+          agencyName: onboardForm.agencyName,
+          adminName: onboardForm.adminName,
+          adminEmail: onboardForm.adminEmail,
+          adminPassword: onboardForm.adminPassword,
+          assignedDid: onboardForm.assignedDid || undefined,
           planId: onboardForm.planId || undefined,
           billingCycle: onboardForm.billingCycle,
           customPrice: onboardForm.customPrice ? Number(onboardForm.customPrice) : undefined,
@@ -246,16 +264,13 @@ export function AdministrationPage() {
       setShowOnboardModal(false);
       setOnboardForm({
         agencyName: '',
-        registrationNumber: '',
-        contactEmail: '',
-        contactPhone: '',
-        maxSeats: 10,
-        planId: '',
-        billingCycle: 'monthly',
-        customPrice: '',
         adminName: '',
         adminEmail: '',
         adminPassword: '',
+        assignedDid: '',
+        planId: 'plan-starter',
+        billingCycle: 'monthly',
+        customPrice: '',
       });
       addToast({ title: 'Recovery Agency onboarded', variant: 'success' });
       await loadAgencies();
@@ -606,6 +621,7 @@ export function AdministrationPage() {
                               contactPhone: ag.contactPhone,
                               maxSeats: ag.maxSeats,
                               status: ag.status,
+                              assignedDid: ag.primaryAdmin?.assignedDid || '',
                             });
                           }}
                         >
@@ -658,6 +674,7 @@ export function AdministrationPage() {
                         contactPhone: selectedAgency.contactPhone,
                         maxSeats: selectedAgency.maxSeats,
                         status: selectedAgency.status,
+                        assignedDid: selectedAgency.primaryAdmin?.assignedDid || '',
                       });
                     }}
                   >
@@ -1058,53 +1075,88 @@ export function AdministrationPage() {
               </button>
             </div>
             <form onSubmit={handleOnboardAgency} className="space-y-3 text-xs">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block font-medium text-text-muted">Agency Name *</label>
                 <input
                   required
-                  placeholder="Agency Name"
+                  placeholder="e.g., ANV Communications"
                   value={onboardForm.agencyName}
                   onChange={(e) => setOnboardForm((f) => ({ ...f, agencyName: e.target.value }))}
-                  className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
-                />
-                <input
-                  placeholder="Registration No. (Optional)"
-                  value={onboardForm.registrationNumber}
-                  onChange={(e) =>
-                    setOnboardForm((f) => ({ ...f, registrationNumber: e.target.value }))
-                  }
-                  className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
-                />
-                <input
-                  required
-                  type="email"
-                  placeholder="Contact Email"
-                  value={onboardForm.contactEmail}
-                  onChange={(e) => setOnboardForm((f) => ({ ...f, contactEmail: e.target.value }))}
-                  className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
-                />
-                <input
-                  required
-                  placeholder="Contact Phone (+91...)"
-                  value={onboardForm.contactPhone}
-                  onChange={(e) => setOnboardForm((f) => ({ ...f, contactPhone: e.target.value }))}
-                  className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
-                />
-                <input
-                  required
-                  type="number"
-                  min={1}
-                  placeholder="Max Seats"
-                  value={onboardForm.maxSeats}
-                  onChange={(e) =>
-                    setOnboardForm((f) => ({ ...f, maxSeats: Number(e.target.value) }))
-                  }
-                  className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                  className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
                 />
               </div>
-              <div className="border-t border-border pt-3">
-                <p className="mb-2 font-semibold text-text">Subscription Plan (Optional)</p>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block font-medium text-text-muted">
+                    Primary Agency Admin Name *
+                  </label>
+                  <input
+                    required
+                    placeholder="Full Name"
+                    value={onboardForm.adminName}
+                    onChange={(e) => setOnboardForm((f) => ({ ...f, adminName: e.target.value }))}
+                    className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-text-muted">
+                    Admin Login Email *
+                  </label>
+                  <input
+                    required
+                    type="email"
+                    placeholder="admin@agency.com"
+                    value={onboardForm.adminEmail}
+                    onChange={(e) => setOnboardForm((f) => ({ ...f, adminEmail: e.target.value }))}
+                    className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-medium text-text-muted">Admin Password *</label>
+                <input
+                  required
+                  type="password"
+                  placeholder="Strong password"
+                  value={onboardForm.adminPassword}
+                  onChange={(e) => setOnboardForm((f) => ({ ...f, adminPassword: e.target.value }))}
+                  className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+                />
+                <p className="mt-1 text-[11px] text-text-muted">{PASSWORD_POLICY_HINT}</p>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-medium text-text-muted">
+                  Assigned VOBIZ Calling DID
+                </label>
+                <select
+                  value={onboardForm.assignedDid}
+                  onChange={(e) => setOnboardForm((f) => ({ ...f, assignedDid: e.target.value }))}
+                  className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3 font-mono"
+                >
+                  <option value="">Select purchased VOBIZ DID (or leave unassigned)</option>
+                  {vobizNumbers.map((n) => (
+                    <option
+                      key={n.number}
+                      value={n.number}
+                      disabled={Boolean(n.assignedUserId)}
+                    >
+                      {n.number}
+                      {n.assignedUserId ? ' (Already Assigned)' : ' (Available)'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block font-medium text-text-muted">
+                    Subscription Plan *
+                  </label>
                   <select
+                    required
                     value={onboardForm.planId}
                     onChange={(e) => {
                       const pid = e.target.value;
@@ -1112,7 +1164,6 @@ export function AdministrationPage() {
                       setOnboardForm((f) => ({
                         ...f,
                         planId: pid,
-                        maxSeats: chosen ? chosen.maxEmployeeSeats : f.maxSeats,
                         customPrice: chosen
                           ? String(
                               f.billingCycle === 'annual'
@@ -1122,9 +1173,8 @@ export function AdministrationPage() {
                           : '',
                       }));
                     }}
-                    className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                    className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
                   >
-                    <option value="">No Plan Selected</option>
                     {plans
                       .filter((p) => p.status === 'active')
                       .map((p) => (
@@ -1133,6 +1183,9 @@ export function AdministrationPage() {
                         </option>
                       ))}
                   </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-text-muted">Billing Cycle</label>
                   <select
                     value={onboardForm.billingCycle}
                     onChange={(e) => {
@@ -1150,47 +1203,27 @@ export function AdministrationPage() {
                           : f.customPrice,
                       }));
                     }}
-                    className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                    className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
                   >
                     <option value="monthly">Monthly</option>
                     <option value="annual">Annual</option>
                   </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-text-muted">
+                    Custom Price (₹)
+                  </label>
                   <input
                     type="number"
                     min={0}
-                    placeholder="Custom Price (₹)"
+                    placeholder="Auto from plan"
                     value={onboardForm.customPrice}
                     onChange={(e) => setOnboardForm((f) => ({ ...f, customPrice: e.target.value }))}
-                    className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                    className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
                   />
                 </div>
               </div>
-              <div className="border-t border-border pt-3">
-                <p className="mb-2 font-semibold text-text">Primary Agency Admin Account (Optional)</p>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <input
-                    placeholder="Admin Full Name"
-                    value={onboardForm.adminName}
-                    onChange={(e) => setOnboardForm((f) => ({ ...f, adminName: e.target.value }))}
-                    className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
-                  />
-                  <input
-                    type="email"
-                    placeholder="Admin Login Email"
-                    value={onboardForm.adminEmail}
-                    onChange={(e) => setOnboardForm((f) => ({ ...f, adminEmail: e.target.value }))}
-                    className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
-                  />
-                </div>
-                <input
-                  type="password"
-                  placeholder="Admin Password"
-                  value={onboardForm.adminPassword}
-                  onChange={(e) => setOnboardForm((f) => ({ ...f, adminPassword: e.target.value }))}
-                  className="mt-3 min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
-                />
-                <p className="mt-1 text-[11px] text-text-muted">{PASSWORD_POLICY_HINT}</p>
-              </div>
+
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="outline" onClick={() => setShowOnboardModal(false)}>
                   Cancel
@@ -1266,6 +1299,33 @@ export function AdministrationPage() {
                 >
                   <option value="active">active</option>
                   <option value="suspended">suspended</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block font-medium text-text-muted">
+                  Primary Admin VOBIZ Calling DID
+                </label>
+                <select
+                  value={editAgencyForm.assignedDid}
+                  onChange={(e) => setEditAgencyForm((f) => ({ ...f, assignedDid: e.target.value }))}
+                  className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3 font-mono"
+                >
+                  <option value="">Unassigned</option>
+                  {vobizNumbers.map((n) => (
+                    <option
+                      key={n.number}
+                      value={n.number}
+                      disabled={
+                        Boolean(n.assignedUserId) &&
+                        n.assignedAgencyId !== editAgencyTarget.id
+                      }
+                    >
+                      {n.number}
+                      {n.assignedUserId && n.assignedAgencyId !== editAgencyTarget.id
+                        ? ' (Assigned to another agency)'
+                        : ''}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div className="flex justify-end gap-2 pt-2">
