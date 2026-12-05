@@ -44,7 +44,6 @@ export function SoftphoneWidget() {
   const addToast = useUIStore((s) => s.addToast);
 
   const {
-    providerMode,
     sipStatus,
     sipError,
     softphoneOpen,
@@ -488,12 +487,7 @@ export function SoftphoneWidget() {
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-navy-800 text-brand">
                 <Phone className="h-4 w-4" />
               </span>
-              <div>
-                <p className="text-xs font-bold leading-tight text-white">Solvance Softphone</p>
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  {providerMode.toUpperCase()} SIP GATEWAY
-                </p>
-              </div>
+              <p className="text-xs font-bold leading-none text-white">Solvance Softphone</p>
             </div>
             <div className="flex items-center gap-2">
               <span
@@ -523,12 +517,17 @@ export function SoftphoneWidget() {
               /* Active Call Controls */
               <div className="space-y-3">
                 <div className="flex items-center justify-between rounded-xl border border-border bg-bg p-3">
-                  <div>
-                    <p className="text-sm font-bold text-text">
-                      {activeCall.customerName || activeCall.maskedTo}
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold text-text">
+                      {activeCall.customerName && !activeCall.customerName.includes('TEST')
+                        ? activeCall.customerName
+                        : activeCall.maskedTo}
                     </p>
-                    <p className="text-[11px] text-text-muted">
-                      {activeCall.accountNumber || activeCall.maskedTo} • {activeCall.status}
+                    <p className="truncate text-[11px] text-text-muted">
+                      {activeCall.accountNumber && !activeCall.accountNumber.includes('TEST')
+                        ? activeCall.accountNumber
+                        : activeCall.callUuid.slice(0, 12)}{' '}
+                      • {activeCall.status}
                     </p>
                   </div>
                   <div className="text-right">
@@ -682,7 +681,7 @@ export function SoftphoneWidget() {
                     >
                       {numbers.map((n) => (
                         <option key={n.id} value={n.number}>
-                          {n.number} — {n.label}
+                          {n.number}
                         </option>
                       ))}
                     </select>

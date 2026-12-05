@@ -85,16 +85,28 @@ export function createVobizWebhookRouter(io: SocketIOServer): Router {
       const normalizedTo = normalizeToE164(to) || to;
       const agentBridgePhone = process.env.TEST_PHONE_1 ? normalizeToE164(process.env.TEST_PHONE_1) || '' : '';
       const callerDid = normalizeToE164(from) || process.env.VOBIZ_CALLER_ID || '+918064272029';
+      const activeOutbound = telephonyStore.calls.find(
+        (c) =>
+          c.direction === 'outbound' &&
+          (c.callUuid === callUuid || c.vobizCallUuid === callUuid || normalizeToE164(c.to) === normalizedTo),
+      );
+      const realSipEp = telephonyStore.endpoints.find(
+        (ep) =>
+          ep.registered &&
+          ep.endpointId &&
+          !ep.endpointId.startsWith('vobiz-ep-') &&
+          ep.agentId === activeOutbound?.agentId,
+      );
 
-      if (agentBridgePhone && agentBridgePhone !== normalizedTo) {
-        // Bridge customer to agent's live phone for real 2-way voice discussion
-        responseXml = `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Speak>Connecting your call with Solvance Recovery Desk.</Speak>\n  <Dial timeout="30" callerId="${callerDid}">\n    <Number>${agentBridgePhone}</Number>\n  </Dial>\n</Response>`;
+      if (realSipEp) {
+        // Direct two-way human audio bridge to agent's registered WebRTC/SIP softphone
+        responseXml = `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Dial timeout="30" callerId="${callerDid}">\n    <User>${realSipEp.sipUri}</User>\n  </Dial>\n</Response>`;
+      } else if (agentBridgePhone && agentBridgePhone !== normalizedTo) {
+        // Direct two-way human audio bridge without AI/TTS greeting
+        responseXml = `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Dial timeout="30" callerId="${callerDid}">\n    <Number>${agentBridgePhone}</Number>\n  </Dial>\n</Response>`;
       } else {
-        const safeCustomer = mockDb.accounts.find((a) => normalizeToE164(a.phone) === normalizedTo)?.customerName;
-        const greeting = safeCustomer
-          ? `Hello ${safeCustomer}, this is a live call from Solvance Recovery Desk. Audio is working properly.`
-          : 'Hello, this is a live call from Solvance Recovery Desk. Audio is working properly.';
-        responseXml = `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Speak>${greeting}</Speak>\n  <Wait length="15"/>\n  <Speak>Thank you for testing Solvance. Goodbye.</Speak>\n</Response>`;
+        // Direct open channel without AI/TTS announcement
+        responseXml = `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Wait length="30"/>\n</Response>`;
       }
     }
 

@@ -11,32 +11,18 @@ import {
   WebhookLogEntry,
 } from './types.ts';
 
-const envTestPhone = normalizeToE164(process.env.TEST_PHONE_1 || '+919096878708') || '+919096878708';
-const envVobizCaller = process.env.VOBIZ_CALLER_ID ? normalizeToE164(process.env.VOBIZ_CALLER_ID) || '' : '';
+const envVobizCaller = normalizeToE164(process.env.VOBIZ_CALLER_ID || '+918064272029') || '+918064272029';
 
 const seededNumbers: VobizNumber[] = [
   {
     id: 'num-1',
-    number: envTestPhone,
-    label: 'Primary Mobile / Caller ID',
-    campaignDefault: 'Q4-Prime-Recovery',
-    groupDefault: 'North-A',
+    number: envVobizCaller,
+    label: envVobizCaller,
+    campaignDefault: 'Default',
+    groupDefault: 'HQ',
     applicationId: 'app-solvance-main',
     active: true,
   },
-  ...(envVobizCaller && envVobizCaller !== envTestPhone
-    ? [
-        {
-          id: 'num-2',
-          number: envVobizCaller,
-          label: 'Vobiz Purchased DID (Karnataka)',
-          campaignDefault: 'Auto-Loan-90+',
-          groupDefault: 'West-B',
-          applicationId: 'app-solvance-main',
-          active: true,
-        },
-      ]
-    : []),
 ];
 
 const seededEndpoints: SipEndpoint[] = [

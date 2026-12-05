@@ -48,47 +48,23 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       telephonyStore.endpoints[0];
 
     const configuredNumbers: typeof telephonyStore.numbers = [];
-    const testPhone = process.env.TEST_PHONE_1 ? normalizeToE164(process.env.TEST_PHONE_1) || '' : '';
     const vobizCaller = process.env.VOBIZ_CALLER_ID ? normalizeToE164(process.env.VOBIZ_CALLER_ID) || '' : '';
-    const pushVobiz = () => {
-      if (vobizCaller) {
-        configuredNumbers.push({
-          id: 'env-vobiz-1',
-          number: vobizCaller,
-          label: 'Vobiz Purchased DID',
-          campaignDefault: 'Auto-Loan-90+',
-          groupDefault: 'West-B',
-          applicationId: telephonyStore.applicationId,
-          active: true,
-        });
-      }
-    };
-    const pushTest = () => {
-      if (testPhone && testPhone !== vobizCaller) {
-        configuredNumbers.push({
-          id: 'env-test-1',
-          number: testPhone,
-          label: 'Primary Mobile / Test Number',
-          campaignDefault: 'Q4-Prime-Recovery',
-          groupDefault: 'North-A',
-          applicationId: telephonyStore.applicationId,
-          active: true,
-        });
-      }
-    };
-    if (provider.mode === 'vobiz') {
-      pushVobiz();
-      pushTest();
-    } else {
-      pushTest();
-      pushVobiz();
+    if (vobizCaller) {
+      configuredNumbers.push({
+        id: 'env-vobiz-1',
+        number: vobizCaller,
+        label: vobizCaller,
+        campaignDefault: 'Default',
+        groupDefault: 'HQ',
+        applicationId: telephonyStore.applicationId,
+        active: true,
+      });
     }
     const activeStored = telephonyStore.numbers.filter(
       (n) =>
         n.active &&
-        n.number !== testPhone &&
         n.number !== vobizCaller &&
-        !['+918045681001', '+918045681002', '+912248902200'].includes(n.number),
+        !['+918045681001', '+918045681002', '+912248902200', '+919096878708'].includes(n.number),
     );
 
     const isSuperAdmin = user?.role === 'Super Admin';
@@ -101,7 +77,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
             {
               id: 'assigned-did',
               number: assignedNumber,
-              label: 'Assigned Mobile Number (Read-Only)',
+              label: assignedNumber,
               campaignDefault: 'Assigned',
               groupDefault: user?.team || 'HQ',
               applicationId: telephonyStore.applicationId,
