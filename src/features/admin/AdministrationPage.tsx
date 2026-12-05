@@ -7,7 +7,6 @@ import {
   KeyRound,
   Lock,
   Pencil,
-  Phone,
   Plus,
   Search,
   Trash2,
@@ -19,7 +18,7 @@ import { Badge, Button, Card, ConfirmDialog } from '@/components/ui/Primitives';
 import { apiFetch } from '@/services/api';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useUIStore } from '@/store/useUIStore';
-import { Agency, AssignedNumber, CredentialAuditLog, Role, SafeUser } from '@/types';
+import { Agency, CredentialAuditLog, Role, SafeUser } from '@/types';
 
 const PASSWORD_POLICY_HINT =
   'Min 8 chars, including uppercase, lowercase, number, and special character.';
@@ -47,10 +46,9 @@ export function AdministrationPage() {
 
   const [agencies, setAgencies] = useState<Agency[]>([]);
   const [selectedAgencyId, setSelectedAgencyId] = useState<string | null>(null);
-  const [detailTab, setDetailTab] = useState<'employees' | 'dids' | 'audit'>('employees');
+  const [detailTab, setDetailTab] = useState<'employees' | 'audit'>('employees');
 
   const [agencyUsers, setAgencyUsers] = useState<SafeUser[]>([]);
-  const [agencyDids, setAgencyDids] = useState<AssignedNumber[]>([]);
   const [auditLogs, setAuditLogs] = useState<CredentialAuditLog[]>([]);
   const [employeeSearch, setEmployeeSearch] = useState('');
 
@@ -105,9 +103,6 @@ export function AdministrationPage() {
     newPassword: '',
   });
 
-  const [newDidPhone, setNewDidPhone] = useState('');
-  const [newDidUserId, setNewDidUserId] = useState('');
-
   const loadAgencies = useCallback(async () => {
     try {
       const res = await apiFetch<{ agencies: Agency[] }>('/admin/agencies');
@@ -124,17 +119,13 @@ export function AdministrationPage() {
   const loadAgencyDetail = useCallback(
     async (agencyId: string) => {
       try {
-        const [uRes, dRes, aRes] = await Promise.all([
+        const [uRes, aRes] = await Promise.all([
           apiFetch<{ users: SafeUser[] }>(`/admin/users?agencyId=${encodeURIComponent(agencyId)}`),
-          apiFetch<{ assignedNumbers: AssignedNumber[] }>(
-            `/admin/assigned-numbers?agencyId=${encodeURIComponent(agencyId)}`,
-          ),
           apiFetch<{ logs: CredentialAuditLog[] }>(
             `/superadmin/agencies/${encodeURIComponent(agencyId)}/credential-audit-logs`,
           ),
         ]);
         setAgencyUsers(uRes.users);
-        setAgencyDids(dRes.assignedNumbers);
         setAuditLogs(aRes.logs);
       } catch (err) {
         addToast({
@@ -170,15 +161,24 @@ export function AdministrationPage() {
     );
   }, [agencyUsers]);
 
+  const agencyStaff = useMemo(() => {
+    return agencyUsers.filter(
+      (u) =>
+        u.agencyId === selectedAgency?.id &&
+        u.role !== 'Super Admin' &&
+        u.id !== primaryAdminUser?.id,
+    );
+  }, [agencyUsers, selectedAgency?.id, primaryAdminUser?.id]);
+
   const filteredEmployees = useMemo(() => {
     const q = employeeSearch.trim().toLowerCase();
-    if (!q) return agencyUsers;
-    return agencyUsers.filter((u) =>
-      `${u.id} ${u.name} ${u.email} ${u.role} ${u.team} ${u.assignedMobileNumber || ''}`
+    if (!q) return agencyStaff;
+    return agencyStaff.filter((u) =>
+      `${u.id} ${u.name} ${u.email} ${u.role} ${u.assignedMobileNumber || ''}`
         .toLowerCase()
         .includes(q),
     );
-  }, [agencyUsers, employeeSearch]);
+  }, [agencyStaff, employeeSearch]);
 
   if (!isSuperAdmin) {
     return (
@@ -397,64 +397,6 @@ export function AdministrationPage() {
     }
   };
 
-  const handleAddDid = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedAgencyId) return;
-    try {
-      await apiFetch('/admin/assigned-numbers', {
-        method: 'POST',
-        body: JSON.stringify({
-          phoneNumber: newDidPhone,
-          agencyId: selectedAgencyId,
-          assignedUserId: newDidUserId || null,
-        }),
-      });
-      setNewDidPhone('');
-      setNewDidUserId('');
-      addToast({ title: 'DID added to agency pool', variant: 'success' });
-      await Promise.all([loadAgencies(), loadAgencyDetail(selectedAgencyId)]);
-    } catch (err) {
-      addToast({
-        title: 'Could not add DID',
-        description: err instanceof Error ? err.message : 'Error',
-        variant: 'error',
-      });
-    }
-  };
-
-  const handleReassignDid = async (didId: string, nextUserId: string) => {
-    if (!selectedAgencyId) return;
-    try {
-      await apiFetch(`/admin/assigned-numbers/${didId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ assignedUserId: nextUserId || null }),
-      });
-      addToast({ title: nextUserId ? 'DID assigned' : 'DID released to pool', variant: 'success' });
-      await Promise.all([loadAgencies(), loadAgencyDetail(selectedAgencyId)]);
-    } catch (err) {
-      addToast({
-        title: 'Reassignment failed',
-        description: err instanceof Error ? err.message : 'Error',
-        variant: 'error',
-      });
-    }
-  };
-
-  const handleDeleteDid = async (didId: string) => {
-    if (!selectedAgencyId) return;
-    try {
-      await apiFetch(`/admin/assigned-numbers/${didId}`, { method: 'DELETE' });
-      addToast({ title: 'DID removed', variant: 'success' });
-      await Promise.all([loadAgencies(), loadAgencyDetail(selectedAgencyId)]);
-    } catch (err) {
-      addToast({
-        title: 'Delete failed',
-        description: err instanceof Error ? err.message : 'Error',
-        variant: 'error',
-      });
-    }
-  };
-
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -606,14 +548,44 @@ export function AdministrationPage() {
           {/* Section A: Agency & Primary Admin Login Credentials Card */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <Card className="p-5">
-              <div className="mb-3 flex items-center justify-between">
+              <div className="mb-3 flex items-center justify-between gap-2">
                 <h2 className="flex items-center gap-2 text-sm font-semibold text-text">
                   <Building2 className="h-4 w-4 text-primary" />
                   Agency Profile
                 </h2>
-                <Badge variant={selectedAgency.status === 'active' ? 'success' : 'danger'}>
-                  {selectedAgency.status}
-                </Badge>
+                <div className="flex items-center gap-1.5">
+                  <Badge variant={selectedAgency.status === 'active' ? 'success' : 'danger'}>
+                    {selectedAgency.status}
+                  </Badge>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Edit ${selectedAgency.agencyName}`}
+                    title="Edit Agency"
+                    onClick={() => {
+                      setEditAgencyTarget(selectedAgency);
+                      setEditAgencyForm({
+                        agencyName: selectedAgency.agencyName,
+                        registrationNumber: selectedAgency.registrationNumber || '',
+                        contactEmail: selectedAgency.contactEmail,
+                        contactPhone: selectedAgency.contactPhone,
+                        maxSeats: selectedAgency.maxSeats,
+                        status: selectedAgency.status,
+                      });
+                    }}
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Delete ${selectedAgency.agencyName}`}
+                    title="Delete Agency"
+                    onClick={() => setDeleteAgencyTarget(selectedAgency)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5 text-danger" />
+                  </Button>
+                </div>
               </div>
               <dl className="grid grid-cols-2 gap-3 text-xs">
                 <div>
@@ -702,14 +674,7 @@ export function AdministrationPage() {
               variant={detailTab === 'employees' ? 'primary' : 'outline'}
               onClick={() => setDetailTab('employees')}
             >
-              <Users className="h-3.5 w-3.5" /> Employees &amp; Calling DIDs ({agencyUsers.length})
-            </Button>
-            <Button
-              size="sm"
-              variant={detailTab === 'dids' ? 'primary' : 'outline'}
-              onClick={() => setDetailTab('dids')}
-            >
-              <Phone className="h-3.5 w-3.5" /> Agency DID Pool ({agencyDids.length})
+              <Users className="h-3.5 w-3.5" /> Employees &amp; Calling DIDs ({agencyStaff.length})
             </Button>
             <Button
               size="sm"
@@ -743,13 +708,12 @@ export function AdministrationPage() {
                   <thead>
                     <tr className="border-b border-border text-text-muted">
                       <th className="py-2 pr-3 font-medium">User ID</th>
-                      <th className="py-2 pr-3 font-medium">Employee Name</th>
+                      <th className="py-2 pr-3 font-medium">Emp. Name</th>
                       <th className="py-2 pr-3 font-medium">Login Email</th>
                       <th className="py-2 pr-3 font-medium">Role</th>
-                      <th className="py-2 pr-3 font-medium">Team</th>
-                      <th className="py-2 pr-3 font-medium">Assigned Calling DID (1-to-1)</th>
+                      <th className="py-2 pr-3 font-medium">Assigned Calling DID&apos;s</th>
                       <th className="py-2 pr-3 font-medium">Status</th>
-                      <th className="py-2 text-right font-medium">Actions</th>
+                      <th className="py-2 text-right font-medium">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
@@ -761,7 +725,6 @@ export function AdministrationPage() {
                         <td className="py-3 pr-3">
                           <Badge variant="primary">{emp.role}</Badge>
                         </td>
-                        <td className="py-3 pr-3">{emp.team}</td>
                         <td className="py-3 pr-3 font-mono text-[11px]">
                           {emp.assignedMobileNumber || 'Unassigned'}
                         </td>
@@ -798,93 +761,6 @@ export function AdministrationPage() {
                               <Trash2 className="h-3.5 w-3.5 text-danger" />
                             </Button>
                           </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </Card>
-          )}
-
-          {/* Section C: Agency DID Pool Management */}
-          {detailTab === 'dids' && (
-            <Card className="p-5">
-              <form
-                onSubmit={handleAddDid}
-                className="mb-4 grid grid-cols-1 gap-3 rounded-xl border border-border bg-bg p-3 md:grid-cols-3"
-              >
-                <input
-                  type="tel"
-                  required
-                  value={newDidPhone}
-                  onChange={(e) => setNewDidPhone(e.target.value)}
-                  placeholder="New VOBIZ DID (+91...)"
-                  className="min-h-[38px] rounded-control border border-border bg-bg-surface px-3 text-xs"
-                />
-                <select
-                  value={newDidUserId}
-                  onChange={(e) => setNewDidUserId(e.target.value)}
-                  className="min-h-[38px] rounded-control border border-border bg-bg-surface px-3 text-xs"
-                >
-                  <option value="">Leave Unassigned (Agency Pool)</option>
-                  {agencyUsers.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name} ({u.role})
-                    </option>
-                  ))}
-                </select>
-                <Button type="submit" size="sm">
-                  <Plus className="h-4 w-4" /> Add VOBIZ DID
-                </Button>
-              </form>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-border text-text-muted">
-                      <th className="py-2 pr-3 font-medium">DID Number</th>
-                      <th className="py-2 pr-3 font-medium">Assigned Employee (1-to-1)</th>
-                      <th className="py-2 pr-3 font-medium">Status</th>
-                      <th className="py-2 text-right font-medium">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {agencyDids.map((did) => (
-                      <tr key={did.id}>
-                        <td className="py-3 pr-3 font-mono font-semibold text-text">
-                          {did.phoneNumber}
-                        </td>
-                        <td className="py-3 pr-3">
-                          <select
-                            value={did.assignedUserId || ''}
-                            onChange={(e) => void handleReassignDid(did.id, e.target.value)}
-                            className="min-h-[32px] rounded-lg border border-border bg-bg-surface px-2 text-xs"
-                          >
-                            <option value="">Unassigned (Pool)</option>
-                            {agencyUsers.map((u) => (
-                              <option key={u.id} value={u.id}>
-                                {u.name} ({u.role})
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="py-3 pr-3">
-                          <Badge variant={did.status === 'active' ? 'success' : 'warning'}>
-                            {did.status}
-                          </Badge>
-                        </td>
-                        <td className="py-3 text-right">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={Boolean(did.assignedUserId)}
-                            title={
-                              did.assignedUserId ? 'Unassign before deleting' : 'Delete unused DID'
-                            }
-                            onClick={() => void handleDeleteDid(did.id)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5 text-danger" />
-                          </Button>
                         </td>
                       </tr>
                     ))}
