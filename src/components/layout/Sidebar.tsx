@@ -17,12 +17,15 @@ export function Sidebar() {
     } catch {
       // ignore storage errors
     }
-    return { Dashboard: true, 'Portfolio Settings': false };
+    return {
+      Dashboard: true,
+      'Portfolio Settings': location.pathname.startsWith('/portfolio-settings'),
+    };
   });
 
-  const toggleGroup = (label: string) => {
+  const toggleGroup = (label: string, currentExpanded: boolean) => {
     setExpandedGroups((prev) => {
-      const next = { ...prev, [label]: !prev[label] };
+      const next = { ...prev, [label]: !currentExpanded };
       try {
         localStorage.setItem('solvance_sidebar_groups', JSON.stringify(next));
       } catch {
@@ -90,14 +93,14 @@ export function Sidebar() {
                 const hasChildren = Boolean(item.children?.length);
                 const anyChildActive =
                   item.children?.some((c) => isPathActive(c.path)) ?? isPathActive(item.path);
-                const isExpanded = Boolean(expandedGroups[item.label]);
+                const isExpanded = expandedGroups[item.label] ?? anyChildActive;
 
                 if (hasChildren && (!sidebarCollapsed || isMobile)) {
                   return (
                     <li key={item.label}>
                       <button
                         type="button"
-                        onClick={() => toggleGroup(item.label)}
+                        onClick={() => toggleGroup(item.label, isExpanded)}
                         aria-expanded={isExpanded}
                         className={cn(
                           'relative flex min-h-[44px] w-full items-center justify-between rounded-[12px] px-[12px] py-[10px] text-sm font-medium transition-colors duration-150',
@@ -175,12 +178,18 @@ export function Sidebar() {
                         sidebarCollapsed && !isMobile && 'justify-center px-0',
                       )}
                     >
-                      <Icon
-                        className={cn(
-                          'h-4 w-4 shrink-0',
-                          anyChildActive ? 'text-sidebar-activeIcon' : 'text-sidebar-fg',
-                        )}
-                      />
+                      {item.accentBadge ? (
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-orange-500 text-white">
+                          <Icon className="h-3.5 w-3.5" />
+                        </span>
+                      ) : (
+                        <Icon
+                          className={cn(
+                            'h-4 w-4 shrink-0',
+                            anyChildActive ? 'text-sidebar-activeIcon' : 'text-sidebar-fg',
+                          )}
+                        />
+                      )}
                       {(!sidebarCollapsed || isMobile) && <span>{item.label}</span>}
                     </Link>
                   </li>
