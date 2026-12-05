@@ -19,6 +19,11 @@ export interface TelephonyCallRecord {
   id: string;
   callUuid: string;
   vobizCallUuid?: string;
+  agencyId?: string | null;
+  userId?: string;
+  assignedNumberId?: string;
+  callerId?: string;
+  recipientNumber?: string;
   direction: CallDirection;
   from: string;
   to: string;
@@ -39,8 +44,10 @@ export interface TelephonyCallRecord {
   answeredAt?: string;
   endedAt?: string;
   durationSec: number;
+  durationSeconds?: number;
   billsec: number;
   costInr: number;
+  callCost?: number;
   recordingUrl?: string;
   recordingReady: boolean;
   hangupCause?: string;

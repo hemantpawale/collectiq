@@ -274,7 +274,11 @@ export function CallLogPage() {
                           >
                             <Play className="h-3 w-3" /> Play
                           </Button>
-                          {(user?.role === 'Super Admin' || user?.role === 'Admin') && (
+                          {(user?.role === 'Super Admin' ||
+                            user?.role === 'Agency Admin' ||
+                            user?.role === 'Employee' ||
+                            user?.role === 'Admin' ||
+                            user?.role === 'Agent') && (
                             <Button
                               variant="outline"
                               size="sm"

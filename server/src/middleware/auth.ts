@@ -10,6 +10,15 @@ export interface AuthPayload {
   email: string;
   role: Role;
   name: string;
+  agencyId?: string | null;
+}
+
+export function isSuperAdminRole(role?: Role): boolean {
+  return role === 'Super Admin';
+}
+
+export function isAgencyAdminRole(role?: Role): boolean {
+  return role === 'Agency Admin' || role === 'Admin';
 }
 
 export interface AuthedRequest extends Request {
@@ -48,7 +57,10 @@ export function requireRole(...roles: Role[]) {
       res.status(401).json({ error: 'Authentication required' });
       return;
     }
-    if (req.user.role !== 'Super Admin' && !roles.includes(req.user.role)) {
+    const effectiveMatch =
+      roles.includes(req.user.role) ||
+      (req.user.role === 'Agency Admin' && roles.includes('Admin'));
+    if (req.user.role !== 'Super Admin' && !effectiveMatch) {
       res.status(403).json({ error: `Requires role: ${roles.join(' or ')}` });
       return;
     }

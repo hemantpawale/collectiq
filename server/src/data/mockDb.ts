@@ -5,8 +5,10 @@ import {
   AccountNote,
   ActiveCallItem,
   ActivityFeedItem,
+  Agency,
   AgentPerformance,
   AllocationHistoryEntry,
+  AssignedNumber,
   CallLogEntry,
   DeviceItem,
   DispositionCode,
@@ -57,9 +59,37 @@ const LAST_NAMES = [
 
 const passwordHash = bcrypt.hashSync('Demo@12345', 8);
 
+const nowIso = new Date().toISOString();
+
+const seededAgencies: Agency[] = [
+  {
+    id: 'ag-1',
+    agencyName: 'Apex Recovery Solutions Pvt Ltd',
+    registrationNumber: 'CIN-U74999MH2021PTC1001',
+    contactEmail: 'ops@apexrecovery.in',
+    contactPhone: '+918064272029',
+    maxSeats: 10,
+    status: 'active',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  },
+  {
+    id: 'ag-2',
+    agencyName: 'Zenith Debt Management LLP',
+    registrationNumber: 'LLPIN-AAZ-4492',
+    contactEmail: 'contact@zenithdebt.in',
+    contactPhone: '+918064272031',
+    maxSeats: 5,
+    status: 'active',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  },
+];
+
 const seededUsers: User[] = [
   {
     id: 'usr-0',
+    agencyId: null,
     name: 'Super Admin',
     email: 'superadmin@demo.com',
     passwordHash,
@@ -73,10 +103,11 @@ const seededUsers: User[] = [
   },
   {
     id: 'usr-1',
+    agencyId: 'ag-1',
     name: 'Aarav Mehta',
     email: 'admin@demo.com',
     passwordHash,
-    role: 'Admin',
+    role: 'Agency Admin',
     status: 'Available',
     team: 'Operations HQ',
     assignedMobileNumber: '+918064272029',
@@ -86,6 +117,7 @@ const seededUsers: User[] = [
   },
   {
     id: 'usr-2',
+    agencyId: 'ag-1',
     name: 'Priya Sharma',
     email: 'manager@demo.com',
     passwordHash,
@@ -98,18 +130,21 @@ const seededUsers: User[] = [
   },
   {
     id: 'usr-3',
+    agencyId: 'ag-1',
     name: 'Rohan Verma',
     email: 'agent@demo.com',
     passwordHash,
-    role: 'Agent',
+    role: 'Employee',
     status: 'Available',
     team: 'North-A',
+    assignedMobileNumber: '+918064272030',
     avatarInitials: 'RV',
     active: true,
     lastLogin: new Date(Date.now() - 1000 * 60 * 8).toISOString(),
   },
   {
     id: 'usr-4',
+    agencyId: 'ag-1',
     name: 'Vikram Singh',
     email: 'fos@demo.com',
     passwordHash,
@@ -122,27 +157,84 @@ const seededUsers: User[] = [
   },
   {
     id: 'usr-5',
+    agencyId: 'ag-2',
     name: 'Neha Kulkarni',
-    email: 'neha.k@collectiq.io',
+    email: 'zenith.admin@demo.com',
     passwordHash,
-    role: 'Manager',
-    status: 'Break',
+    role: 'Agency Admin',
+    status: 'Available',
     team: 'South-C',
+    assignedMobileNumber: '+918064272031',
     avatarInitials: 'NK',
     active: true,
     lastLogin: new Date(Date.now() - 1000 * 60 * 120).toISOString(),
   },
   {
     id: 'usr-6',
+    agencyId: 'ag-2',
     name: 'Siddharth Rao',
-    email: 'siddharth.r@collectiq.io',
+    email: 'siddharth.r@zenithdebt.in',
     passwordHash,
-    role: 'Agent',
-    status: 'Offline',
+    role: 'Employee',
+    status: 'Available',
     team: 'East-D',
+    assignedMobileNumber: '+918064272032',
     avatarInitials: 'SR',
-    active: false,
+    active: true,
     lastLogin: new Date(Date.now() - 1000 * 60 * 60 * 18).toISOString(),
+  },
+];
+
+const seededAssignedNumbers: AssignedNumber[] = [
+  {
+    id: 'num-1',
+    phoneNumber: '+918064272029',
+    agencyId: 'ag-1',
+    assignedUserId: 'usr-1',
+    status: 'active',
+    assignedBy: 'usr-0',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  },
+  {
+    id: 'num-2',
+    phoneNumber: '+918064272030',
+    agencyId: 'ag-1',
+    assignedUserId: 'usr-3',
+    status: 'active',
+    assignedBy: 'usr-0',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  },
+  {
+    id: 'num-3',
+    phoneNumber: '+918064272031',
+    agencyId: 'ag-2',
+    assignedUserId: 'usr-5',
+    status: 'active',
+    assignedBy: 'usr-0',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  },
+  {
+    id: 'num-4',
+    phoneNumber: '+918064272032',
+    agencyId: 'ag-2',
+    assignedUserId: 'usr-6',
+    status: 'active',
+    assignedBy: 'usr-0',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  },
+  {
+    id: 'num-5',
+    phoneNumber: '+918064272033',
+    agencyId: 'ag-1',
+    assignedUserId: null,
+    status: 'unassigned',
+    assignedBy: 'usr-0',
+    createdAt: nowIso,
+    updatedAt: nowIso,
   },
 ];
 
@@ -520,6 +612,8 @@ export function createDefaultPortfolios(): PortfolioConfig[] {
 }
 
 export const mockDb = {
+  agencies: seededAgencies,
+  assignedNumbers: seededAssignedNumbers,
   users: seededUsers,
   agents: seededAgents,
   fos: seededFos,

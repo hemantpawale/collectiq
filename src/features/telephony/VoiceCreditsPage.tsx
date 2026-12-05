@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Building2,
+  ChevronDown,
+  ChevronRight,
   Download,
   FileSpreadsheet,
   Lock,
@@ -19,14 +22,30 @@ type RangePreset = 'today' | 'week' | 'month' | 'custom';
 
 interface PerAdminUsage {
   userId: string;
+  agencyId: string | null;
   name: string;
   email: string;
   role: string;
   assignedMobileNumber: string;
+  assignedNumberId: string | null;
   totalCalls: number;
   totalDurationSec: number;
   totalCreditsUsedInr: number;
   avgCostPerCallInr: number;
+}
+
+interface PerAgencyUsage {
+  agencyId: string;
+  agencyName: string;
+  status: string;
+  maxSeats: number;
+  usedSeats: number;
+  assignedNumbersCount: number;
+  totalCalls: number;
+  totalDurationSec: number;
+  totalCreditsUsedInr: number;
+  avgCostPerCallInr: number;
+  employees: PerAdminUsage[];
 }
 
 interface VobizTx {
@@ -52,6 +71,7 @@ interface CreditsUsageResponse {
   };
   totalCreditsUsed: number;
   lowCreditAlert: boolean;
+  perAgency: PerAgencyUsage[];
   perAdmin: PerAdminUsage[];
   transactions: VobizTx[];
   vobizError: string | null;
@@ -79,6 +99,11 @@ export function VoiceCreditsPage() {
   const [loading, setLoading] = useState(true);
   const [thresholdInput, setThresholdInput] = useState('100');
   const [savingThreshold, setSavingThreshold] = useState(false);
+  const [expandedAgencyIds, setExpandedAgencyIds] = useState<Record<string, boolean>>({ 'ag-1': true });
+
+  const toggleAgencyExpand = (agencyId: string) => {
+    setExpandedAgencyIds((prev) => ({ ...prev, [agencyId]: !prev[agencyId] }));
+  };
 
   const load = useCallback(async () => {
     if (!isSuperAdmin) {
@@ -332,18 +357,26 @@ export function VoiceCreditsPage() {
         </div>
       </Card>
 
-      {/* Per-Admin Voice Call Credit Breakdown */}
+      {/* Per-Agency & Per-Employee Voice Call Credit Breakdown */}
       <Card className="p-5">
-        <h2 className="mb-4 text-base font-semibold text-text">
-          Per-Admin Voice Call Credit Breakdown ({data?.perAdmin.length ?? 0})
-        </h2>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-semibold text-text">
+              <Building2 className="h-4 w-4 text-primary" />
+              Per-Agency &amp; Employee Credit Breakdown ({data?.perAgency?.length ?? 0} Agencies)
+            </h2>
+            <p className="text-xs text-text-muted">
+              Click an agency row to drill down into individual employees and their assigned DID numbers.
+            </p>
+          </div>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-border text-text-muted">
-                <th className="py-2.5 pr-3 font-medium">Admin</th>
-                <th className="py-2.5 pr-3 font-medium">Role</th>
-                <th className="py-2.5 pr-3 font-medium">Assigned Mobile</th>
+                <th className="py-2.5 pr-3 font-medium">Agency / Employee</th>
+                <th className="py-2.5 pr-3 font-medium">Role / Seats</th>
+                <th className="py-2.5 pr-3 font-medium">Assigned DID</th>
                 <th className="py-2.5 pr-3 text-right font-medium">Total Calls</th>
                 <th className="py-2.5 pr-3 text-right font-medium">Total Duration</th>
                 <th className="py-2.5 pr-3 text-right font-medium">Credits Used</th>
@@ -351,24 +384,72 @@ export function VoiceCreditsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {data?.perAdmin.map((row) => (
-                <tr key={row.userId} className="hover:bg-bg-muted/50">
-                  <td className="py-3 pr-3">
-                    <p className="font-semibold text-text">{row.name}</p>
-                    <p className="text-[11px] text-text-muted">{row.email}</p>
-                  </td>
-                  <td className="py-3 pr-3">
-                    <Badge variant={row.role === 'Super Admin' ? 'info' : 'primary'}>{row.role}</Badge>
-                  </td>
-                  <td className="py-3 pr-3 font-mono text-[11px]">{row.assignedMobileNumber}</td>
-                  <td className="py-3 pr-3 text-right tabular-nums font-medium">{row.totalCalls}</td>
-                  <td className="py-3 pr-3 text-right tabular-nums">{formatDuration(row.totalDurationSec)}</td>
-                  <td className="py-3 pr-3 text-right tabular-nums font-bold text-primary">
-                    ₹{row.totalCreditsUsedInr.toFixed(2)}
-                  </td>
-                  <td className="py-3 text-right tabular-nums">₹{row.avgCostPerCallInr.toFixed(2)}</td>
-                </tr>
-              ))}
+              {(data?.perAgency ?? []).map((ag) => {
+                const isExpanded = Boolean(expandedAgencyIds[ag.agencyId]);
+                return (
+                  <Fragment key={ag.agencyId}>
+                    <tr
+                      onClick={() => toggleAgencyExpand(ag.agencyId)}
+                      className="cursor-pointer bg-bg-muted/30 font-medium hover:bg-bg-muted/70"
+                    >
+                      <td className="py-3 pr-3">
+                        <div className="flex items-center gap-2">
+                          {isExpanded ? (
+                            <ChevronDown className="h-4 w-4 text-primary" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4 text-text-muted" />
+                          )}
+                          <div>
+                            <p className="font-semibold text-text">{ag.agencyName}</p>
+                            <p className="text-[11px] text-text-muted">
+                              {ag.employees.length} users • {ag.assignedNumbersCount} DIDs
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3 pr-3">
+                        <Badge variant={ag.status === 'active' ? 'success' : 'danger'}>
+                          {ag.usedSeats}/{ag.maxSeats} seats
+                        </Badge>
+                      </td>
+                      <td className="py-3 pr-3 text-[11px] text-text-muted">Agency Aggregate</td>
+                      <td className="py-3 pr-3 text-right tabular-nums">{ag.totalCalls}</td>
+                      <td className="py-3 pr-3 text-right tabular-nums">
+                        {formatDuration(ag.totalDurationSec)}
+                      </td>
+                      <td className="py-3 pr-3 text-right tabular-nums font-bold text-primary">
+                        ₹{ag.totalCreditsUsedInr.toFixed(2)}
+                      </td>
+                      <td className="py-3 text-right tabular-nums">₹{ag.avgCostPerCallInr.toFixed(2)}</td>
+                    </tr>
+                    {isExpanded &&
+                      ag.employees.map((emp) => (
+                        <tr key={emp.userId} className="bg-bg-surface hover:bg-bg-muted/40">
+                          <td className="py-2.5 pl-9 pr-3">
+                            <p className="font-medium text-text">{emp.name}</p>
+                            <p className="text-[11px] text-text-muted">{emp.email}</p>
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <Badge variant="primary">{emp.role}</Badge>
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono text-[11px]">
+                            {emp.assignedMobileNumber}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right tabular-nums">{emp.totalCalls}</td>
+                          <td className="py-2.5 pr-3 text-right tabular-nums">
+                            {formatDuration(emp.totalDurationSec)}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right tabular-nums font-semibold text-text">
+                            ₹{emp.totalCreditsUsedInr.toFixed(2)}
+                          </td>
+                          <td className="py-2.5 text-right tabular-nums">
+                            ₹{emp.avgCostPerCallInr.toFixed(2)}
+                          </td>
+                        </tr>
+                      ))}
+                  </Fragment>
+                );
+              })}
             </tbody>
           </table>
         </div>

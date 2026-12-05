@@ -39,7 +39,13 @@ router.post('/login', (req, res) => {
 
   user.lastLogin = new Date().toISOString();
   const token = jwt.sign(
-    { sub: user.id, email: user.email, role: user.role, name: user.name },
+    {
+      sub: user.id,
+      email: user.email,
+      role: user.role,
+      name: user.name,
+      agencyId: user.agencyId ?? null,
+    },
     JWT_SECRET,
     { expiresIn: JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] },
   );

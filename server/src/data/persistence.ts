@@ -3,7 +3,12 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createDefaultPortfolios, mockDb } from './mockDb.ts';
 import { telephonyStore } from '../telephony/store.ts';
-import { generateDefaultUsers, generateFreshBusinessData } from './seedGenerator.ts';
+import {
+  generateDefaultAgencies,
+  generateDefaultAssignedNumbers,
+  generateDefaultUsers,
+  generateFreshBusinessData,
+} from './seedGenerator.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -14,6 +19,8 @@ export interface PersistedDatabase {
   version: number;
   updatedAt: string;
   preserved: {
+    agencies?: typeof mockDb.agencies;
+    assignedNumbers?: typeof mockDb.assignedNumbers;
     users: typeof mockDb.users;
     telephonyConfig: {
       numbers: typeof telephonyStore.numbers;
@@ -50,6 +57,8 @@ export function snapshotDatabase(): PersistedDatabase {
     version: 1,
     updatedAt: new Date().toISOString(),
     preserved: {
+      agencies: mockDb.agencies,
+      assignedNumbers: mockDb.assignedNumbers,
       users: mockDb.users,
       telephonyConfig: {
         numbers: telephonyStore.numbers,
@@ -92,7 +101,45 @@ export function saveDatabase(snap?: PersistedDatabase): void {
 }
 
 export function applySnapshotToMemory(db: PersistedDatabase): void {
-  mockDb.users = db.preserved.users;
+  const defaultAgencies = generateDefaultAgencies();
+  mockDb.agencies =
+    Array.isArray(db.preserved.agencies) && db.preserved.agencies.length > 0
+      ? db.preserved.agencies
+      : defaultAgencies;
+
+  mockDb.users = db.preserved.users.map((u) => {
+    if (u.role === 'Super Admin') {
+      return { ...u, agencyId: null };
+    }
+    if (u.agencyId === undefined) {
+      return { ...u, agencyId: mockDb.agencies[0]?.id || 'ag-1' };
+    }
+    return u;
+  });
+
+  if (Array.isArray(db.preserved.assignedNumbers) && db.preserved.assignedNumbers.length > 0) {
+    mockDb.assignedNumbers = db.preserved.assignedNumbers;
+  } else {
+    const defaultNums = generateDefaultAssignedNumbers();
+    const seen = new Set(defaultNums.map((n) => n.phoneNumber));
+    const now = new Date().toISOString();
+    for (const u of mockDb.users) {
+      if (u.role !== 'Super Admin' && u.assignedMobileNumber && u.agencyId && !seen.has(u.assignedMobileNumber)) {
+        seen.add(u.assignedMobileNumber);
+        defaultNums.push({
+          id: `num-mig-${u.id}`,
+          phoneNumber: u.assignedMobileNumber,
+          agencyId: u.agencyId,
+          assignedUserId: u.id,
+          status: 'active',
+          assignedBy: 'usr-0',
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    }
+    mockDb.assignedNumbers = defaultNums;
+  }
   telephonyStore.numbers = db.preserved.telephonyConfig.numbers;
   telephonyStore.endpoints = db.preserved.telephonyConfig.endpoints;
   telephonyStore.compliance = db.preserved.telephonyConfig.compliance;
@@ -134,6 +181,8 @@ export function initPersistence(): void {
     }
   }
   const fresh = generateFreshBusinessData({ count: 300, seed: 20261204 });
+  mockDb.agencies = generateDefaultAgencies();
+  mockDb.assignedNumbers = generateDefaultAssignedNumbers();
   mockDb.users = generateDefaultUsers();
   mockDb.agents = fresh.agents;
   mockDb.fos = fresh.fos;

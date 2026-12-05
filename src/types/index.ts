@@ -1,9 +1,37 @@
-export type Role = 'Super Admin' | 'Admin' | 'Manager' | 'Agent' | 'FOS';
+export type Role = 'Super Admin' | 'Agency Admin' | 'Employee' | 'Admin' | 'Manager' | 'Agent' | 'FOS';
+export type AgencyStatus = 'active' | 'suspended';
+export type AssignedNumberStatus = 'active' | 'unassigned' | 'released';
 export type AgentStatus = 'Available' | 'Break' | 'Offline';
 export type DispositionCode = 'PTP' | 'CBK' | 'BPTP' | 'LPTP' | 'PAID' | 'NC' | 'RNR' | 'DISP';
 
+export interface Agency {
+  id: string;
+  agencyName: string;
+  registrationNumber?: string;
+  contactEmail: string;
+  contactPhone: string;
+  maxSeats: number;
+  status: AgencyStatus;
+  createdAt: string;
+  updatedAt: string;
+  usedSeats?: number;
+  assignedNumbersCount?: number;
+}
+
+export interface AssignedNumber {
+  id: string;
+  phoneNumber: string;
+  agencyId: string;
+  assignedUserId: string | null;
+  status: AssignedNumberStatus;
+  assignedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface SafeUser {
   id: string;
+  agencyId: string | null;
   name: string;
   email: string;
   role: Role;
@@ -14,6 +42,8 @@ export interface SafeUser {
   avatarInitials: string;
   active: boolean;
   lastLogin: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Account {

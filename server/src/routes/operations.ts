@@ -5,7 +5,13 @@ import { saveDatabase } from '../data/persistence.ts';
 import { telephonyStore } from '../telephony/store.ts';
 import { canAccessCallRecord } from '../telephony/access.ts';
 import { normalizeToE164 } from '../telephony/phone.ts';
-import { authenticate, AuthedRequest, requireRole, sanitizeString } from '../middleware/auth.ts';
+import {
+  authenticate,
+  AuthedRequest,
+  isSuperAdminRole,
+  requireRole,
+  sanitizeString,
+} from '../middleware/auth.ts';
 import { isSimulatorEnabled, setSimulatorEnabled } from '../socket/realtime.ts';
 
 const router = Router();
@@ -211,22 +217,208 @@ router.post('/admin/simulator/toggle', authenticate, requireRole('Super Admin'),
   res.json({ enabled: isSimulatorEnabled() });
 });
 
-// Admin users CRUD (Super Admin exclusive for create/edit/delete & mobile number assignment)
-router.get('/admin/users', authenticate, requireRole('Super Admin', 'Admin', 'Manager'), (_req, res) => {
+// ── Agencies CRUD (Super Admin exclusive for create/edit; Agency Admin sees own agency) ──
+const createAgencySchema = z.object({
+  agencyName: z.string().min(2),
+  registrationNumber: z.string().optional(),
+  contactEmail: z.string().email(),
+  contactPhone: z.string().min(6),
+  maxSeats: z.number().int().min(1).default(1),
+  status: z.enum(['active', 'suspended']).default('active'),
+});
+
+router.get('/admin/agencies', authenticate, requireRole('Super Admin', 'Agency Admin', 'Admin', 'Manager'), (req: AuthedRequest, res) => {
+  const isSuper = isSuperAdminRole(req.user?.role);
+  const currentUser = mockDb.users.find((u) => u.id === req.user?.sub);
+  const scopedAgencyId = currentUser?.agencyId ?? req.user?.agencyId ?? null;
+
+  const visibleAgencies = isSuper
+    ? mockDb.agencies
+    : mockDb.agencies.filter((a) => a.id === scopedAgencyId);
+
+  const enriched = visibleAgencies.map((a) => ({
+    ...a,
+    usedSeats: mockDb.users.filter((u) => u.agencyId === a.id && u.active).length,
+    assignedNumbersCount: mockDb.assignedNumbers.filter((n) => n.agencyId === a.id && n.status !== 'released').length,
+  }));
+
+  res.json({ agencies: enriched });
+});
+
+router.post('/admin/agencies', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
+  const parsed = createAgencySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid agency details' });
+    return;
+  }
+  const cleanName = sanitizeString(parsed.data.agencyName);
+  if (mockDb.agencies.some((a) => a.agencyName.toLowerCase() === cleanName.toLowerCase())) {
+    res.status(409).json({ error: 'Agency name already exists' });
+    return;
+  }
+  const normPhone = normalizeToE164(parsed.data.contactPhone) || sanitizeString(parsed.data.contactPhone);
+  const now = new Date().toISOString();
+  const agency = {
+    id: `ag-${Date.now()}`,
+    agencyName: cleanName,
+    registrationNumber: parsed.data.registrationNumber ? sanitizeString(parsed.data.registrationNumber) : undefined,
+    contactEmail: sanitizeString(parsed.data.contactEmail),
+    contactPhone: normPhone,
+    maxSeats: parsed.data.maxSeats,
+    status: parsed.data.status,
+    createdAt: now,
+    updatedAt: now,
+  };
+  mockDb.agencies.push(agency);
+  saveDatabase();
+  res.status(201).json({ agency: { ...agency, usedSeats: 0, assignedNumbersCount: 0 } });
+});
+
+router.patch('/admin/agencies/:id', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
+  const agency = mockDb.agencies.find((a) => a.id === req.params.id);
+  if (!agency) {
+    res.status(404).json({ error: 'Agency not found' });
+    return;
+  }
+  if (typeof req.body.agencyName === 'string' && req.body.agencyName.trim().length >= 2) {
+    const cleanName = sanitizeString(req.body.agencyName);
+    if (
+      mockDb.agencies.some(
+        (a) => a.id !== agency.id && a.agencyName.toLowerCase() === cleanName.toLowerCase(),
+      )
+    ) {
+      res.status(409).json({ error: 'Agency name already exists' });
+      return;
+    }
+    agency.agencyName = cleanName;
+  }
+  if (req.body.registrationNumber !== undefined) {
+    agency.registrationNumber = sanitizeString(req.body.registrationNumber) || undefined;
+  }
+  if (typeof req.body.contactEmail === 'string' && req.body.contactEmail.includes('@')) {
+    agency.contactEmail = sanitizeString(req.body.contactEmail);
+  }
+  if (typeof req.body.contactPhone === 'string' && req.body.contactPhone.trim()) {
+    agency.contactPhone = normalizeToE164(req.body.contactPhone) || sanitizeString(req.body.contactPhone);
+  }
+  if (typeof req.body.maxSeats === 'number' && Number.isInteger(req.body.maxSeats) && req.body.maxSeats >= 1) {
+    agency.maxSeats = req.body.maxSeats;
+  }
+  if (req.body.status === 'active' || req.body.status === 'suspended') {
+    agency.status = req.body.status;
+  }
+  agency.updatedAt = new Date().toISOString();
+  saveDatabase();
   res.json({
-    users: mockDb.users.map(({ passwordHash: _, ...safe }) => safe),
+    agency: {
+      ...agency,
+      usedSeats: mockDb.users.filter((u) => u.agencyId === agency.id && u.active).length,
+      assignedNumbersCount: mockDb.assignedNumbers.filter((n) => n.agencyId === agency.id && n.status !== 'released').length,
+    },
+  });
+});
+
+// ── Admin users CRUD (Super Admin exclusive for create/edit/delete; Agency Admin scoped to own agencyId) ──
+router.get('/admin/users', authenticate, requireRole('Super Admin', 'Agency Admin', 'Admin', 'Manager'), (req: AuthedRequest, res) => {
+  const isSuper = isSuperAdminRole(req.user?.role);
+  const currentUser = mockDb.users.find((u) => u.id === req.user?.sub);
+  const scopedAgencyId = currentUser?.agencyId ?? req.user?.agencyId ?? null;
+  const filterAgencyId = sanitizeString(req.query.agencyId);
+
+  let users = mockDb.users;
+  if (!isSuper) {
+    users = users.filter((u) => u.agencyId === scopedAgencyId);
+  } else if (filterAgencyId && filterAgencyId !== 'all') {
+    users = filterAgencyId === 'platform'
+      ? users.filter((u) => u.agencyId === null)
+      : users.filter((u) => u.agencyId === filterAgencyId);
+  }
+
+  res.json({
+    users: users.map(({ passwordHash: _, ...safe }) => safe),
   });
 });
 
 const createUserSchema = z.object({
   name: z.string().min(2),
   email: z.string().email(),
-  role: z.enum(['Super Admin', 'Admin', 'Manager', 'Agent', 'FOS']),
+  role: z.enum(['Super Admin', 'Agency Admin', 'Employee', 'Admin', 'Manager', 'Agent', 'FOS']),
+  agencyId: z.string().nullable().optional(),
   team: z.string().min(2),
   assignedMobileNumber: z.string().optional(),
 });
 
-router.post('/admin/users', authenticate, requireRole('Super Admin'), (req, res) => {
+function syncUserAssignedNumber(
+  userId: string,
+  agencyId: string | null,
+  nextPhone: string | undefined,
+  actorId: string,
+): { ok: true } | { ok: false; error: string; status: number } {
+  const user = mockDb.users.find((u) => u.id === userId);
+  if (!user) return { ok: false, error: 'User not found', status: 404 };
+  const now = new Date().toISOString();
+
+  // Clear existing assignment for this user if changing or removing
+  const currentAssigned = mockDb.assignedNumbers.find((n) => n.assignedUserId === userId);
+  if (!nextPhone) {
+    if (currentAssigned) {
+      currentAssigned.assignedUserId = null;
+      currentAssigned.status = 'unassigned';
+      currentAssigned.assignedBy = actorId;
+      currentAssigned.updatedAt = now;
+    }
+    user.assignedMobileNumber = undefined;
+    return { ok: true };
+  }
+
+  const norm = normalizeToE164(nextPhone);
+  if (!norm) {
+    return { ok: false, error: 'Invalid assigned mobile number (use 10-digit or E.164 format)', status: 400 };
+  }
+  if (!agencyId) {
+    user.assignedMobileNumber = norm;
+    return { ok: true };
+  }
+
+  const existingRecord = mockDb.assignedNumbers.find((n) => n.phoneNumber === norm);
+  if (existingRecord) {
+    if (existingRecord.agencyId !== agencyId) {
+      return { ok: false, error: `Number ${norm} belongs to a different agency`, status: 409 };
+    }
+    if (existingRecord.assignedUserId && existingRecord.assignedUserId !== userId) {
+      return { ok: false, error: `Number ${norm} is already assigned to another user`, status: 409 };
+    }
+    if (currentAssigned && currentAssigned.id !== existingRecord.id) {
+      currentAssigned.assignedUserId = null;
+      currentAssigned.status = 'unassigned';
+      currentAssigned.updatedAt = now;
+    }
+    existingRecord.assignedUserId = userId;
+    existingRecord.status = 'active';
+    existingRecord.assignedBy = actorId;
+    existingRecord.updatedAt = now;
+  } else {
+    if (currentAssigned) {
+      currentAssigned.assignedUserId = null;
+      currentAssigned.status = 'unassigned';
+      currentAssigned.updatedAt = now;
+    }
+    mockDb.assignedNumbers.push({
+      id: `num-${Date.now()}`,
+      phoneNumber: norm,
+      agencyId,
+      assignedUserId: userId,
+      status: 'active',
+      assignedBy: actorId,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+  user.assignedMobileNumber = norm;
+  return { ok: true };
+}
+
+router.post('/admin/users', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
   const parsed = createUserSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid user details' });
@@ -237,11 +429,41 @@ router.post('/admin/users', authenticate, requireRole('Super Admin'), (req, res)
     res.status(409).json({ error: 'Email already exists' });
     return;
   }
+
+  const isSuper = parsed.data.role === 'Super Admin';
+  const targetAgencyId = isSuper ? null : (parsed.data.agencyId || null);
+
+  if (!isSuper) {
+    if (!targetAgencyId) {
+      res.status(400).json({ error: 'agency_id is required for Agency Admin and Employee accounts' });
+      return;
+    }
+    const agency = mockDb.agencies.find((a) => a.id === targetAgencyId);
+    if (!agency) {
+      res.status(404).json({ error: 'Target agency not found' });
+      return;
+    }
+    const currentSeats = mockDb.users.filter((u) => u.agencyId === agency.id && u.active).length;
+    if (currentSeats >= agency.maxSeats) {
+      res.status(409).json({
+        error: `Agency seat limit (${agency.maxSeats}) reached for ${agency.agencyName}. Increase max_seats first.`,
+      });
+      return;
+    }
+  }
+
   let assignedMobileNumber: string | undefined;
   if (parsed.data.assignedMobileNumber && parsed.data.assignedMobileNumber.trim()) {
     const norm = normalizeToE164(parsed.data.assignedMobileNumber);
     if (!norm) {
       res.status(400).json({ error: 'Invalid assigned mobile number (use 10-digit or E.164 format)' });
+      return;
+    }
+    const conflict = mockDb.assignedNumbers.find(
+      (n) => n.phoneNumber === norm && (n.agencyId !== targetAgencyId || n.assignedUserId !== null),
+    );
+    if (conflict) {
+      res.status(409).json({ error: `Number ${norm} is already assigned or belongs to another agency` });
       return;
     }
     assignedMobileNumber = norm;
@@ -253,8 +475,10 @@ router.post('/admin/users', authenticate, requireRole('Super Admin'), (req, res)
     .join('')
     .toUpperCase()
     .slice(0, 2);
+  const now = new Date().toISOString();
   const newUser = {
     id: `usr-${Date.now()}`,
+    agencyId: targetAgencyId,
     name: sanitizeString(parsed.data.name),
     email: sanitizeString(parsed.data.email),
     passwordHash: mockDb.users[0].passwordHash,
@@ -265,15 +489,20 @@ router.post('/admin/users', authenticate, requireRole('Super Admin'), (req, res)
     assignedMobileNumber,
     avatarInitials: initials,
     active: true,
-    lastLogin: new Date().toISOString(),
+    lastLogin: now,
+    createdAt: now,
+    updatedAt: now,
   };
   mockDb.users.push(newUser);
+  if (assignedMobileNumber && targetAgencyId) {
+    syncUserAssignedNumber(newUser.id, targetAgencyId, assignedMobileNumber, req.user?.sub || 'usr-0');
+  }
   saveDatabase();
   const { passwordHash: _, ...safe } = newUser;
   res.status(201).json({ user: safe });
 });
 
-router.patch('/admin/users/:id', authenticate, requireRole('Super Admin'), (req, res) => {
+router.patch('/admin/users/:id', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
   const user = mockDb.users.find((u) => u.id === req.params.id);
   if (!user) {
     res.status(404).json({ error: 'User not found' });
@@ -283,23 +512,33 @@ router.patch('/admin/users/:id', authenticate, requireRole('Super Admin'), (req,
     user.name = sanitizeString(req.body.name);
   }
   if (typeof req.body.active === 'boolean') user.active = req.body.active;
-  if (req.body.role && ['Super Admin', 'Admin', 'Manager', 'Agent', 'FOS'].includes(req.body.role)) {
+  if (
+    req.body.role &&
+    ['Super Admin', 'Agency Admin', 'Employee', 'Admin', 'Manager', 'Agent', 'FOS'].includes(req.body.role)
+  ) {
     user.role = req.body.role;
+    if (user.role === 'Super Admin') {
+      user.agencyId = null;
+    }
+  }
+  if (req.body.agencyId !== undefined && user.role !== 'Super Admin') {
+    const nextAgency = mockDb.agencies.find((a) => a.id === req.body.agencyId);
+    if (!nextAgency) {
+      res.status(404).json({ error: 'Target agency not found' });
+      return;
+    }
+    user.agencyId = nextAgency.id;
   }
   if (typeof req.body.team === 'string') user.team = sanitizeString(req.body.team);
   if (req.body.assignedMobileNumber !== undefined) {
     const raw = String(req.body.assignedMobileNumber || '').trim();
-    if (!raw) {
-      user.assignedMobileNumber = undefined;
-    } else {
-      const norm = normalizeToE164(raw);
-      if (!norm) {
-        res.status(400).json({ error: 'Invalid assigned mobile number (use 10-digit or E.164 format)' });
-        return;
-      }
-      user.assignedMobileNumber = norm;
+    const syncRes = syncUserAssignedNumber(user.id, user.agencyId, raw || undefined, req.user?.sub || 'usr-0');
+    if (!syncRes.ok) {
+      res.status(syncRes.status).json({ error: syncRes.error });
+      return;
     }
   }
+  user.updatedAt = new Date().toISOString();
   saveDatabase();
   const { passwordHash: _, ...safe } = user;
   res.json({ user: safe });
@@ -315,7 +554,170 @@ router.delete('/admin/users/:id', authenticate, requireRole('Super Admin'), (req
     res.status(400).json({ error: 'Cannot delete primary Super Admin account' });
     return;
   }
+  const removedId = mockDb.users[idx].id;
+  for (const num of mockDb.assignedNumbers) {
+    if (num.assignedUserId === removedId) {
+      num.assignedUserId = null;
+      num.status = 'unassigned';
+      num.updatedAt = new Date().toISOString();
+    }
+  }
   mockDb.users.splice(idx, 1);
+  saveDatabase();
+  res.json({ deleted: true });
+});
+
+// ── Assigned Numbers Pool CRUD (Super Admin exclusive for mutations; Agency Admin & Employee read-only scoped) ──
+router.get('/admin/assigned-numbers', authenticate, (req: AuthedRequest, res) => {
+  const isSuper = isSuperAdminRole(req.user?.role);
+  const currentUser = mockDb.users.find((u) => u.id === req.user?.sub);
+  const scopedAgencyId = currentUser?.agencyId ?? req.user?.agencyId ?? null;
+  const filterAgencyId = sanitizeString(req.query.agencyId);
+
+  let items = mockDb.assignedNumbers;
+  if (isSuper) {
+    if (filterAgencyId && filterAgencyId !== 'all') {
+      items = items.filter((n) => n.agencyId === filterAgencyId);
+    }
+  } else if (req.user?.role === 'Agency Admin' || req.user?.role === 'Admin' || req.user?.role === 'Manager') {
+    items = items.filter((n) => n.agencyId === scopedAgencyId);
+  } else {
+    items = items.filter((n) => n.assignedUserId === req.user?.sub);
+  }
+
+  res.json({ assignedNumbers: items });
+});
+
+const createAssignedNumberSchema = z.object({
+  phoneNumber: z.string().min(8),
+  agencyId: z.string().min(1),
+  assignedUserId: z.string().nullable().optional(),
+});
+
+router.post('/admin/assigned-numbers', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
+  const parsed = createAssignedNumberSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid assigned number details' });
+    return;
+  }
+  const norm = normalizeToE164(parsed.data.phoneNumber);
+  if (!norm) {
+    res.status(400).json({ error: 'Invalid phone number (use 10-digit or E.164 format)' });
+    return;
+  }
+  if (mockDb.assignedNumbers.some((n) => n.phoneNumber === norm)) {
+    res.status(409).json({ error: `Phone number ${norm} already exists in assigned_numbers` });
+    return;
+  }
+  const agency = mockDb.agencies.find((a) => a.id === parsed.data.agencyId);
+  if (!agency) {
+    res.status(404).json({ error: 'Agency not found' });
+    return;
+  }
+
+  let assignedUserId: string | null = parsed.data.assignedUserId || null;
+  if (assignedUserId) {
+    const targetUser = mockDb.users.find((u) => u.id === assignedUserId);
+    if (!targetUser || targetUser.agencyId !== agency.id) {
+      res.status(400).json({ error: 'Assigned user must belong to the same agency' });
+      return;
+    }
+    if (mockDb.assignedNumbers.some((n) => n.assignedUserId === assignedUserId && n.status === 'active')) {
+      res.status(409).json({ error: 'User already has an active assigned number (1-to-1 enforced)' });
+      return;
+    }
+    targetUser.assignedMobileNumber = norm;
+    targetUser.updatedAt = new Date().toISOString();
+  }
+
+  const now = new Date().toISOString();
+  const record = {
+    id: `num-${Date.now()}`,
+    phoneNumber: norm,
+    agencyId: agency.id,
+    assignedUserId,
+    status: (assignedUserId ? 'active' : 'unassigned') as 'active' | 'unassigned' | 'released',
+    assignedBy: req.user?.sub || 'usr-0',
+    createdAt: now,
+    updatedAt: now,
+  };
+  mockDb.assignedNumbers.push(record);
+  saveDatabase();
+  res.status(201).json({ assignedNumber: record });
+});
+
+router.patch('/admin/assigned-numbers/:id', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
+  const record = mockDb.assignedNumbers.find((n) => n.id === req.params.id);
+  if (!record) {
+    res.status(404).json({ error: 'Assigned number not found' });
+    return;
+  }
+  const now = new Date().toISOString();
+
+  if (req.body.assignedUserId !== undefined) {
+    const nextUserId = req.body.assignedUserId ? String(req.body.assignedUserId) : null;
+    if (record.assignedUserId && record.assignedUserId !== nextUserId) {
+      const prevUser = mockDb.users.find((u) => u.id === record.assignedUserId);
+      if (prevUser) {
+        prevUser.assignedMobileNumber = undefined;
+        prevUser.updatedAt = now;
+      }
+    }
+    if (nextUserId) {
+      const nextUser = mockDb.users.find((u) => u.id === nextUserId);
+      if (!nextUser || nextUser.agencyId !== record.agencyId) {
+        res.status(400).json({ error: 'Assigned user must belong to the same agency' });
+        return;
+      }
+      if (
+        mockDb.assignedNumbers.some(
+          (n) => n.id !== record.id && n.assignedUserId === nextUserId && n.status === 'active',
+        )
+      ) {
+        res.status(409).json({ error: 'Target user already has an active assigned number (1-to-1 enforced)' });
+        return;
+      }
+      record.assignedUserId = nextUserId;
+      record.status = 'active';
+      nextUser.assignedMobileNumber = record.phoneNumber;
+      nextUser.updatedAt = now;
+    } else {
+      record.assignedUserId = null;
+      record.status = req.body.status === 'released' ? 'released' : 'unassigned';
+    }
+  } else if (req.body.status === 'active' || req.body.status === 'unassigned' || req.body.status === 'released') {
+    record.status = req.body.status;
+    if (record.status !== 'active' && record.assignedUserId) {
+      const prevUser = mockDb.users.find((u) => u.id === record.assignedUserId);
+      if (prevUser) {
+        prevUser.assignedMobileNumber = undefined;
+        prevUser.updatedAt = now;
+      }
+      record.assignedUserId = null;
+    }
+  }
+
+  record.assignedBy = req.user?.sub || record.assignedBy;
+  record.updatedAt = now;
+  saveDatabase();
+  res.json({ assignedNumber: record });
+});
+
+router.delete('/admin/assigned-numbers/:id', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
+  const idx = mockDb.assignedNumbers.findIndex((n) => n.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Assigned number not found' });
+    return;
+  }
+  const removed = mockDb.assignedNumbers[idx];
+  if (removed.assignedUserId) {
+    const prevUser = mockDb.users.find((u) => u.id === removed.assignedUserId);
+    if (prevUser) {
+      prevUser.assignedMobileNumber = undefined;
+      prevUser.updatedAt = new Date().toISOString();
+    }
+  }
+  mockDb.assignedNumbers.splice(idx, 1);
   saveDatabase();
   res.json({ deleted: true });
 });

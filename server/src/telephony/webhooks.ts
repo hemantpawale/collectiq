@@ -215,6 +215,7 @@ export function createVobizWebhookRouter(io: SocketIOServer): Router {
       );
       call.status = isMissed ? 'missed' : 'completed';
       call.durationSec = duration;
+      call.durationSeconds = duration;
       call.billsec = duration;
       call.endedAt = new Date().toISOString();
       call.hangupCause = cause;
@@ -222,6 +223,7 @@ export function createVobizWebhookRouter(io: SocketIOServer): Router {
         Number.isFinite(billedCostRaw) && billedCostRaw >= 0
           ? Number(billedCostRaw.toFixed(2))
           : Number(((duration / 60) * 0.45).toFixed(2));
+      call.callCost = call.costInr;
 
       if (isMissed) {
         // Auto-create callback task & notification

@@ -68,7 +68,14 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     );
 
     const isSuperAdmin = user?.role === 'Super Admin';
-    const assignedNumber = user?.assignedMobileNumber ? normalizeToE164(user.assignedMobileNumber) : null;
+    const assignedRecord = mockDb.assignedNumbers.find(
+      (n) => n.assignedUserId === user?.id && n.status === 'active',
+    );
+    const assignedNumber = assignedRecord?.phoneNumber
+      ? normalizeToE164(assignedRecord.phoneNumber)
+      : user?.assignedMobileNumber
+        ? normalizeToE164(user.assignedMobileNumber)
+        : null;
 
     const finalNumbers = isSuperAdmin
       ? [...configuredNumbers, ...activeStored]
@@ -192,11 +199,19 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     const callCostSum = rangedCalls.reduce((s, c) => s + (c.costInr || 0), 0);
     const totalCreditsUsed = Number((txDebitSum > 0 ? txDebitSum : callCostSum).toFixed(2));
 
-    const adminUsers = mockDb.users.filter((u) => u.role === 'Admin' || u.role === 'Super Admin');
+    const adminUsers = mockDb.users.filter((u) => u.role !== 'Super Admin');
     const perAdmin = adminUsers.map((u) => {
-      const assignedNorm = u.assignedMobileNumber ? normalizeToE164(u.assignedMobileNumber) : null;
+      const assignedRec = mockDb.assignedNumbers.find(
+        (n) => n.assignedUserId === u.id && n.status === 'active',
+      );
+      const assignedNorm = assignedRec?.phoneNumber
+        ? normalizeToE164(assignedRec.phoneNumber)
+        : u.assignedMobileNumber
+          ? normalizeToE164(u.assignedMobileNumber)
+          : null;
       const userCalls = rangedCalls.filter((c) => {
-        if (c.agentId && c.agentId === u.id) return true;
+        if (c.userId === u.id || c.agentId === u.id) return true;
+        if (assignedRec && c.assignedNumberId === assignedRec.id) return true;
         if (assignedNorm) {
           return normalizeToE164(c.from) === assignedNorm || normalizeToE164(c.to) === assignedNorm;
         }
@@ -205,19 +220,52 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       const totalCalls = userCalls.length;
       const totalDurationSec = userCalls.reduce((s, c) => s + (c.durationSec || 0), 0);
       const totalCreditsUsedInr = Number(
-        userCalls.reduce((s, c) => s + (c.costInr || 0), 0).toFixed(2),
+        userCalls.reduce((s, c) => s + (c.callCost ?? c.costInr ?? 0), 0).toFixed(2),
       );
       const avgCostPerCallInr = totalCalls ? Number((totalCreditsUsedInr / totalCalls).toFixed(2)) : 0;
       return {
         userId: u.id,
+        agencyId: u.agencyId,
         name: u.name,
         email: u.email,
         role: u.role,
-        assignedMobileNumber: u.assignedMobileNumber || 'Unassigned',
+        assignedMobileNumber: assignedNorm || 'Unassigned',
+        assignedNumberId: assignedRec?.id || null,
         totalCalls,
         totalDurationSec,
         totalCreditsUsedInr,
         avgCostPerCallInr,
+      };
+    });
+
+    const perAgency = mockDb.agencies.map((agency) => {
+      const agencyEmployees = perAdmin.filter((u) => u.agencyId === agency.id);
+      const agencyUserIds = new Set(agencyEmployees.map((u) => u.userId));
+      const agencyCalls = rangedCalls.filter(
+        (c) => c.agencyId === agency.id || (c.userId && agencyUserIds.has(c.userId)) || (c.agentId && agencyUserIds.has(c.agentId)),
+      );
+      const totalCalls = agencyCalls.length;
+      const totalDurationSec = agencyCalls.reduce((s, c) => s + (c.durationSec || 0), 0);
+      const totalCreditsUsedInr = Number(
+        agencyCalls.reduce((s, c) => s + (c.callCost ?? c.costInr ?? 0), 0).toFixed(2),
+      );
+      const avgCostPerCallInr = totalCalls ? Number((totalCreditsUsedInr / totalCalls).toFixed(2)) : 0;
+      const usedSeats = mockDb.users.filter((u) => u.agencyId === agency.id && u.active).length;
+      const assignedNumbersCount = mockDb.assignedNumbers.filter(
+        (n) => n.agencyId === agency.id && n.status !== 'released',
+      ).length;
+      return {
+        agencyId: agency.id,
+        agencyName: agency.agencyName,
+        status: agency.status,
+        maxSeats: agency.maxSeats,
+        usedSeats,
+        assignedNumbersCount,
+        totalCalls,
+        totalDurationSec,
+        totalCreditsUsedInr,
+        avgCostPerCallInr,
+        employees: agencyEmployees,
       };
     });
 
@@ -252,6 +300,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       },
       totalCreditsUsed,
       lowCreditAlert,
+      perAgency,
       perAdmin,
       transactions: transactions.slice(0, 30),
       vobizError,
@@ -356,7 +405,15 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       ? mockDb.accounts.find((a) => a.id === parsed.data.accountId || a.accountNumber === parsed.data.accountId)
       : mockDb.accounts.find((a) => normalizeToE164(a.phone) === check.e164);
 
-    if (user?.role === 'Admin' && !user.assignedMobileNumber) {
+    const assignedRecord = mockDb.assignedNumbers.find(
+      (n) => n.assignedUserId === user?.id && n.status === 'active',
+    );
+    const userAssignedNumber = assignedRecord?.phoneNumber || user?.assignedMobileNumber;
+
+    if (
+      (user?.role === 'Admin' || user?.role === 'Agency Admin' || user?.role === 'Employee') &&
+      !userAssignedNumber
+    ) {
       res.status(403).json({
         error: 'No mobile number assigned to your account. To update or change your assigned mobile number, please contact your Super Admin.',
       });
@@ -364,8 +421,8 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     }
 
     const callerId =
-      user?.role === 'Admin' && user.assignedMobileNumber
-        ? user.assignedMobileNumber
+      user?.role !== 'Super Admin' && userAssignedNumber
+        ? userAssignedNumber
         : parsed.data.from ||
           telephonyStore.numbers.find((n) => n.campaignDefault === account?.campaign)?.number ||
           process.env.VOBIZ_CALLER_ID ||
@@ -389,6 +446,13 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
         agentName: user?.name,
         campaign: account?.campaign,
       });
+      record.agencyId = user?.agencyId ?? null;
+      record.userId = user?.id;
+      record.assignedNumberId = assignedRecord?.id;
+      record.callerId = record.from;
+      record.recipientNumber = record.to;
+      record.durationSeconds = record.durationSec;
+      record.callCost = record.costInr;
       telephonyStore.recordAudit(user?.name || 'Agent', 'OUTBOUND_CALL', record.callUuid);
       res.status(201).json({ call: record });
     } catch (err) {

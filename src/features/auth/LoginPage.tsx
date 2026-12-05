@@ -129,9 +129,10 @@ export function LoginPage() {
             <div className="grid grid-cols-2 gap-2">
               {[
                 { label: 'Super Admin', email: 'superadmin@demo.com' },
-                { label: 'Admin', email: 'admin@demo.com' },
+                { label: 'Agency Admin', email: 'admin@demo.com' },
+                { label: 'Employee', email: 'agent@demo.com' },
+                { label: 'Zenith Admin', email: 'zenith.admin@demo.com' },
                 { label: 'Manager', email: 'manager@demo.com' },
-                { label: 'Agent', email: 'agent@demo.com' },
                 { label: 'FOS', email: 'fos@demo.com' },
               ].map((acc) => (
                 <button

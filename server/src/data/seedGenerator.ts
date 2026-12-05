@@ -4,8 +4,10 @@ import {
   AccountDocument,
   AccountNote,
   ActivityFeedItem,
+  Agency,
   AgentPerformance,
   AllocationHistoryEntry,
+  AssignedNumber,
   CallLogEntry,
   DispositionCode,
   FosOfficer,
@@ -56,12 +58,97 @@ const LAST_NAMES = [
   'Malhotra', 'Kapoor', 'Bhatia', 'Desai', 'Chauhan', 'Rao', 'Menon', 'Sinha', 'Das', 'Pillai',
 ];
 
+export function generateDefaultAgencies(): Agency[] {
+  const now = new Date().toISOString();
+  return [
+    {
+      id: 'ag-1',
+      agencyName: 'Apex Recovery Solutions Pvt Ltd',
+      registrationNumber: 'CIN-U74999MH2021PTC1001',
+      contactEmail: 'ops@apexrecovery.in',
+      contactPhone: '+918064272029',
+      maxSeats: 10,
+      status: 'active',
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'ag-2',
+      agencyName: 'Zenith Debt Management LLP',
+      registrationNumber: 'LLPIN-AAZ-4492',
+      contactEmail: 'contact@zenithdebt.in',
+      contactPhone: '+918064272031',
+      maxSeats: 5,
+      status: 'active',
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+}
+
+export function generateDefaultAssignedNumbers(): AssignedNumber[] {
+  const now = new Date().toISOString();
+  return [
+    {
+      id: 'num-1',
+      phoneNumber: '+918064272029',
+      agencyId: 'ag-1',
+      assignedUserId: 'usr-1',
+      status: 'active',
+      assignedBy: 'usr-0',
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'num-2',
+      phoneNumber: '+918064272030',
+      agencyId: 'ag-1',
+      assignedUserId: 'usr-3',
+      status: 'active',
+      assignedBy: 'usr-0',
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'num-3',
+      phoneNumber: '+918064272031',
+      agencyId: 'ag-2',
+      assignedUserId: 'usr-5',
+      status: 'active',
+      assignedBy: 'usr-0',
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'num-4',
+      phoneNumber: '+918064272032',
+      agencyId: 'ag-2',
+      assignedUserId: 'usr-6',
+      status: 'active',
+      assignedBy: 'usr-0',
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'num-5',
+      phoneNumber: '+918064272033',
+      agencyId: 'ag-1',
+      assignedUserId: null,
+      status: 'unassigned',
+      assignedBy: 'usr-0',
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+}
+
 export function generateDefaultUsers(): User[] {
   const passwordHash = bcrypt.hashSync('Demo@12345', 8);
   const now = new Date().toISOString();
   return [
     {
       id: 'usr-0',
+      agencyId: null,
       name: 'Super Admin',
       email: 'superadmin@demo.com',
       passwordHash,
@@ -76,10 +163,11 @@ export function generateDefaultUsers(): User[] {
     },
     {
       id: 'usr-1',
+      agencyId: 'ag-1',
       name: 'Aarav Mehta',
       email: 'admin@demo.com',
       passwordHash,
-      role: 'Admin',
+      role: 'Agency Admin',
       status: 'Available',
       appearance: 'light',
       team: 'Operations HQ',
@@ -90,6 +178,7 @@ export function generateDefaultUsers(): User[] {
     },
     {
       id: 'usr-2',
+      agencyId: 'ag-1',
       name: 'Priya Sharma',
       email: 'manager@demo.com',
       passwordHash,
@@ -103,45 +192,52 @@ export function generateDefaultUsers(): User[] {
     },
     {
       id: 'usr-5',
+      agencyId: 'ag-2',
       name: 'Neha Kulkarni',
-      email: 'manager2@demo.com',
+      email: 'zenith.admin@demo.com',
       passwordHash,
-      role: 'Manager',
+      role: 'Agency Admin',
       status: 'Available',
       appearance: 'light',
       team: 'South-C',
+      assignedMobileNumber: '+918064272031',
       avatarInitials: 'NK',
       active: true,
       lastLogin: now,
     },
     {
-      id: 'usr-7',
-      name: 'Karan Malhotra',
-      email: 'manager3@demo.com',
+      id: 'usr-6',
+      agencyId: 'ag-2',
+      name: 'Siddharth Rao',
+      email: 'siddharth.r@zenithdebt.in',
       passwordHash,
-      role: 'Manager',
-      status: 'Break',
+      role: 'Employee',
+      status: 'Available',
       appearance: 'light',
-      team: 'North-A',
-      avatarInitials: 'KM',
+      team: 'East-D',
+      assignedMobileNumber: '+918064272032',
+      avatarInitials: 'SR',
       active: true,
       lastLogin: now,
     },
     {
       id: 'usr-3',
+      agencyId: 'ag-1',
       name: 'Rohan Verma',
       email: 'agent@demo.com',
       passwordHash,
-      role: 'Agent',
+      role: 'Employee',
       status: 'Available',
       appearance: 'light',
       team: 'North-A',
+      assignedMobileNumber: '+918064272030',
       avatarInitials: 'RV',
       active: true,
       lastLogin: now,
     },
     {
       id: 'usr-4',
+      agencyId: 'ag-1',
       name: 'Vikram Singh',
       email: 'fos@demo.com',
       passwordHash,
@@ -449,25 +545,39 @@ export function generateFreshBusinessData(options: { count?: number; seed?: numb
     timestamp: h.timestamp,
   }));
 
+  const seededAssignees = [
+    { userId: 'usr-1', agentName: 'Aarav Mehta', agencyId: 'ag-1', assignedNumberId: 'num-1', callerId: '+918064272029' },
+    { userId: 'usr-3', agentName: 'Rohan Verma', agencyId: 'ag-1', assignedNumberId: 'num-2', callerId: '+918064272030' },
+    { userId: 'usr-5', agentName: 'Neha Kulkarni', agencyId: 'ag-2', assignedNumberId: 'num-3', callerId: '+918064272031' },
+    { userId: 'usr-6', agentName: 'Siddharth Rao', agencyId: 'ag-2', assignedNumberId: 'num-4', callerId: '+918064272032' },
+  ];
+
   const calls: TelephonyCallRecord[] = accounts.slice(2, 28).map((acc, i) => {
+    const assignee = seededAssignees[i % seededAssignees.length];
     const isMissed = i % 7 === 0;
     const isInbound = i % 4 === 0;
     const durationSec = isMissed ? 0 : 60 + ((i * 17) % 210);
+    const costInr = Number(((durationSec / 60) * 0.45).toFixed(2));
     const startedAt = new Date(Date.now() - (i + 1) * 1000 * 60 * 20).toISOString();
     return {
       id: `tcall-${i + 1}`,
       callUuid: `vbz-seed-${20000 + i + 1}`,
+      agencyId: assignee.agencyId,
+      userId: assignee.userId,
+      assignedNumberId: assignee.assignedNumberId,
+      callerId: assignee.callerId,
+      recipientNumber: acc.phone,
       direction: isInbound ? 'inbound' : 'outbound',
-      from: isInbound ? acc.phone : '+918045681001',
-      to: isInbound ? '+918045681001' : acc.phone,
-      maskedFrom: isInbound ? maskPhoneNumber(acc.phone) : '+918045681001',
-      maskedTo: isInbound ? '+918045681001' : maskPhoneNumber(acc.phone),
+      from: isInbound ? acc.phone : assignee.callerId,
+      to: isInbound ? assignee.callerId : acc.phone,
+      maskedFrom: isInbound ? maskPhoneNumber(acc.phone) : assignee.callerId,
+      maskedTo: isInbound ? assignee.callerId : maskPhoneNumber(acc.phone),
       accountId: acc.id,
       accountNumber: acc.accountNumber,
       customerName: acc.customerName,
       overdueAmount: acc.overdueAmount,
-      agentId: acc.agentId,
-      agentName: acc.agentName,
+      agentId: assignee.userId,
+      agentName: assignee.agentName,
       campaign: acc.campaign,
       status: isMissed ? 'missed' : 'completed',
       disposition: isMissed ? 'NO_ANSWER' : acc.disposition,
@@ -476,8 +586,10 @@ export function generateFreshBusinessData(options: { count?: number; seed?: numb
       answeredAt: isMissed ? undefined : startedAt,
       endedAt: startedAt,
       durationSec,
+      durationSeconds: durationSec,
       billsec: durationSec,
-      costInr: Number(((durationSec / 60) * 0.45).toFixed(2)),
+      costInr,
+      callCost: costInr,
       recordingReady: !isMissed,
       recordingUrl: !isMissed ? `/api/telephony/recordings/vbz-seed-${20000 + i + 1}/stream` : undefined,
       hangupCause: isMissed ? 'NO_ANSWER' : 'NORMAL_CLEARING',
