@@ -358,32 +358,62 @@ export class VobizProvider implements TelephonyProvider {
   }
 
   async getPurchasedNumbers(): Promise<Array<{ number: string; alias?: string; region?: string; active: boolean }>> {
+    const byNumber = new Map<string, { number: string; alias?: string; region?: string; active: boolean }>();
     try {
-      const data = await this.request<{
-        objects?: Array<{ number?: string; alias?: string; region?: string; active?: boolean }>;
-        numbers?: Array<{ number?: string; alias?: string; region?: string; active?: boolean }>;
-      }>(`/api/v1/Account/${this.authId}/Number/`);
-      const list = data.objects || data.numbers || [];
-      const mapped = list
-        .map((n) => {
-          const norm = normalizeToE164(n.number || '');
-          return norm
-            ? { number: norm, alias: n.alias, region: n.region, active: n.active !== false }
-            : null;
-        })
-        .filter((x): x is NonNullable<typeof x> => Boolean(x));
-      if (mapped.length > 0) return mapped;
+      let offset = 0;
+      const limit = 100;
+      for (let page = 0; page < 10; page += 1) {
+        const data = await this.request<{
+          meta?: { next?: string | null };
+          objects?: Array<{
+            number?: string;
+            e164?: string;
+            phone_number?: string;
+            did?: string;
+            alias?: string;
+            region?: string;
+            active?: boolean;
+          }>;
+          numbers?: Array<{
+            number?: string;
+            e164?: string;
+            phone_number?: string;
+            did?: string;
+            alias?: string;
+            region?: string;
+            active?: boolean;
+          }>;
+        }>(`/api/v1/Account/${this.authId}/Number/?limit=${limit}&offset=${offset}`);
+        const list = data.objects || data.numbers || [];
+        for (const n of list) {
+          const raw = n.number || n.e164 || n.phone_number || n.did || '';
+          const norm = normalizeToE164(raw);
+          if (norm && !byNumber.has(norm)) {
+            byNumber.set(norm, {
+              number: norm,
+              alias: n.alias,
+              region: n.region,
+              active: n.active !== false,
+            });
+          }
+        }
+        if (!data.meta?.next || list.length < limit) break;
+        offset += limit;
+      }
     } catch {
       // Fallback to env & stored numbers if VOBIZ Number API is unreachable
     }
-    const fallback = new Set<string>();
     const envNum = process.env.VOBIZ_CALLER_ID ? normalizeToE164(process.env.VOBIZ_CALLER_ID) : null;
-    if (envNum) fallback.add(envNum);
+    if (envNum && !byNumber.has(envNum)) {
+      byNumber.set(envNum, { number: envNum, active: true });
+    }
     telephonyStore.numbers.forEach((n) => {
       const norm = normalizeToE164(n.number);
-      if (norm) fallback.add(norm);
+      if (norm && !byNumber.has(norm)) {
+        byNumber.set(norm, { number: norm, active: true });
+      }
     });
-    return Array.from(fallback).map((number) => ({ number, active: true }));
+    return Array.from(byNumber.values());
   }
 
   async setupApplication(answerUrl: string, hangupUrl: string): Promise<{ applicationId: string; message: string }> {

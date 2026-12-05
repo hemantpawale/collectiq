@@ -11,6 +11,7 @@ import {
   Lock,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
   Users,
@@ -61,8 +62,35 @@ export function AdministrationPage() {
   const [agencies, setAgencies] = useState<Agency[]>([]);
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [vobizNumbers, setVobizNumbers] = useState<
-    Array<{ number: string; assignedAgencyId: string | null; assignedUserId: string | null }>
+    Array<{
+      number: string;
+      alias?: string;
+      region?: string;
+      assignedAgencyId: string | null;
+      assignedUserId: string | null;
+    }>
   >([]);
+  const [refreshingVobiz, setRefreshingVobiz] = useState(false);
+
+  const refreshVobizNumbers = useCallback(async () => {
+    setRefreshingVobiz(true);
+    try {
+      const vobRes = await apiFetch<{
+        numbers: Array<{
+          number: string;
+          alias?: string;
+          region?: string;
+          assignedAgencyId: string | null;
+          assignedUserId: string | null;
+        }>;
+      }>('/telephony/vobiz-numbers');
+      setVobizNumbers(vobRes.numbers);
+    } catch {
+      // keep existing list
+    } finally {
+      setRefreshingVobiz(false);
+    }
+  }, []);
   const [selectedAgencyId, setSelectedAgencyId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<'subscription' | 'employees' | 'audit'>('employees');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended'>('all');
@@ -172,6 +200,12 @@ export function AdministrationPage() {
       });
     }
   }, [addToast]);
+
+  useEffect(() => {
+    if (showOnboardModal || editAgencyTarget) {
+      void refreshVobizNumbers();
+    }
+  }, [showOnboardModal, editAgencyTarget, refreshVobizNumbers]);
 
   const loadAgencyDetail = useCallback(
     async (agencyId: string) => {
@@ -1354,9 +1388,20 @@ export function AdministrationPage() {
               </div>
 
               <div>
-                <label className="mb-1 block font-medium text-text-muted">
-                  Assigned VOBIZ Calling DID
-                </label>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="font-medium text-text-muted">
+                    Assigned VOBIZ Calling DID ({vobizNumbers.length} available)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => void refreshVobizNumbers()}
+                    disabled={refreshingVobiz}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${refreshingVobiz ? 'animate-spin' : ''}`} />
+                    {refreshingVobiz ? 'Syncing VOBIZ...' : 'Sync VOBIZ Numbers'}
+                  </button>
+                </div>
                 <select
                   value={onboardForm.assignedDid}
                   onChange={(e) => setOnboardForm((f) => ({ ...f, assignedDid: e.target.value }))}
@@ -1366,6 +1411,7 @@ export function AdministrationPage() {
                   {vobizNumbers.map((n) => (
                     <option key={n.number} value={n.number}>
                       {n.number}
+                      {n.region ? ` — ${n.region}` : ''}
                       {n.assignedUserId ? ' (Shared / In Use)' : ' (Available)'}
                     </option>
                   ))}
@@ -1540,9 +1586,20 @@ export function AdministrationPage() {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block font-medium text-text-muted">
-                  Primary Admin VOBIZ Calling DID
-                </label>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="font-medium text-text-muted">
+                    Primary Admin VOBIZ Calling DID
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => void refreshVobizNumbers()}
+                    disabled={refreshingVobiz}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${refreshingVobiz ? 'animate-spin' : ''}`} />
+                    {refreshingVobiz ? 'Syncing...' : 'Sync VOBIZ Numbers'}
+                  </button>
+                </div>
                 <select
                   value={editAgencyForm.assignedDid}
                   onChange={(e) => setEditAgencyForm((f) => ({ ...f, assignedDid: e.target.value }))}
@@ -1552,6 +1609,7 @@ export function AdministrationPage() {
                   {vobizNumbers.map((n) => (
                     <option key={n.number} value={n.number}>
                       {n.number}
+                      {n.region ? ` — ${n.region}` : ''}
                       {n.assignedUserId ? ' (Shared / In Use)' : ' (Available)'}
                     </option>
                   ))}
