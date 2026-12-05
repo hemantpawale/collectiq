@@ -45,6 +45,11 @@ const AdministrationPage = lazy(() =>
     default: m.AdministrationPage,
   })),
 );
+const MyEmployeesPage = lazy(() =>
+  import('@/features/admin/MyEmployeesPage').then((m) => ({
+    default: m.MyEmployeesPage,
+  })),
+);
 const ModulePage = lazy(() =>
   import('@/features/modules/ModulePage').then((m) => ({ default: m.ModulePage })),
 );
@@ -93,6 +98,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 }
 
 export function App() {
+  const user = useAuthStore((s) => s.user);
   useEffect(() => {
     applyAppearanceToDom('light');
   }, []);
@@ -129,10 +135,16 @@ export function App() {
             <Route path="reports" element={<ReportsPage />} />
             <Route path="history" element={<HistoryPage />} />
             <Route path="voice-credits" element={<VoiceCreditsPage />} />
+            <Route path="my-employees" element={<MyEmployeesPage />} />
             <Route path="telephony-settings" element={<TelephonySettingsPage />} />
             <Route path="portfolio-settings" element={<PortfolioSettingsPage />} />
             <Route path="auto-allocation" element={<ModulePage moduleKey="auto-allocation" title="Auto Allocation" group="System" />} />
-            <Route path="administration" element={<AdministrationPage />} />
+            <Route
+              path="administration"
+              element={
+                user?.role === 'Super Admin' ? <AdministrationPage /> : <Navigate to="/" replace />
+              }
+            />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

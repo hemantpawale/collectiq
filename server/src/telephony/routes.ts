@@ -73,9 +73,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     );
     const assignedNumber = assignedRecord?.phoneNumber
       ? normalizeToE164(assignedRecord.phoneNumber)
-      : user?.assignedMobileNumber
-        ? normalizeToE164(user.assignedMobileNumber)
-        : null;
+      : null;
 
     const finalNumbers = isSuperAdmin
       ? [...configuredNumbers, ...activeStored]
@@ -408,7 +406,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     const assignedRecord = mockDb.assignedNumbers.find(
       (n) => n.assignedUserId === user?.id && n.status === 'active',
     );
-    const userAssignedNumber = assignedRecord?.phoneNumber || user?.assignedMobileNumber;
+    const userAssignedNumber = assignedRecord?.phoneNumber || null;
 
     if (
       (user?.role === 'Admin' || user?.role === 'Agency Admin' || user?.role === 'Employee') &&

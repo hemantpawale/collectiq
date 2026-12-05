@@ -26,6 +26,7 @@ export interface NavItem {
   path: string;
   icon: LucideIcon;
   superAdminOnly?: boolean;
+  agencyAdminOnly?: boolean;
   children?: { label: string; path: string }[];
 }
 
@@ -78,10 +79,11 @@ export const NAV_GROUPS: NavGroup[] = [
     title: 'System',
     items: [
       { label: 'Voice Credits', path: '/voice-credits', icon: Wallet, superAdminOnly: true },
+      { label: 'My Employees', path: '/my-employees', icon: Users, agencyAdminOnly: true },
       { label: 'Telephony Settings', path: '/telephony-settings', icon: Settings },
       { label: 'Portfolio Settings', path: '/portfolio-settings', icon: Sliders },
       { label: 'Auto Allocation', path: '/auto-allocation', icon: GitBranch },
-      { label: 'Administration', path: '/administration', icon: ShieldCheck },
+      { label: 'Administration', path: '/administration', icon: ShieldCheck, superAdminOnly: true },
     ],
   },
 ];

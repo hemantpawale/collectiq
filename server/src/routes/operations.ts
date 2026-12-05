@@ -318,17 +318,12 @@ router.patch('/admin/agencies/:id', authenticate, requireRole('Super Admin'), (r
   });
 });
 
-// ── Admin users CRUD (Super Admin exclusive for create/edit/delete; Agency Admin scoped to own agencyId) ──
-router.get('/admin/users', authenticate, requireRole('Super Admin', 'Agency Admin', 'Admin', 'Manager'), (req: AuthedRequest, res) => {
-  const isSuper = isSuperAdminRole(req.user?.role);
-  const currentUser = mockDb.users.find((u) => u.id === req.user?.sub);
-  const scopedAgencyId = currentUser?.agencyId ?? req.user?.agencyId ?? null;
+// ── Admin users CRUD (Super Admin exclusive — never exposes Super Admin or other tenants to child roles) ──
+router.get('/admin/users', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
   const filterAgencyId = sanitizeString(req.query.agencyId);
 
   let users = mockDb.users;
-  if (!isSuper) {
-    users = users.filter((u) => u.agencyId === scopedAgencyId);
-  } else if (filterAgencyId && filterAgencyId !== 'all') {
+  if (filterAgencyId && filterAgencyId !== 'all') {
     users = filterAgencyId === 'platform'
       ? users.filter((u) => u.agencyId === null)
       : users.filter((u) => u.agencyId === filterAgencyId);
@@ -339,12 +334,93 @@ router.get('/admin/users', authenticate, requireRole('Super Admin', 'Agency Admi
   });
 });
 
+// ── Agency Admin "My Employees" (HR & personal details only — calling DID is strictly locked) ──
+router.get('/agency/employees', authenticate, requireRole('Agency Admin', 'Admin'), (req: AuthedRequest, res) => {
+  const currentUser = mockDb.users.find((u) => u.id === req.user?.sub);
+  const scopedAgencyId = currentUser?.agencyId ?? req.user?.agencyId ?? null;
+  if (!scopedAgencyId) {
+    res.status(403).json({ error: 'Agency context required' });
+    return;
+  }
+  const agency = mockDb.agencies.find((a) => a.id === scopedAgencyId) || null;
+  const employees = mockDb.users
+    .filter((u) => u.agencyId === scopedAgencyId && u.role !== 'Super Admin')
+    .map(({ passwordHash: _, ...safe }) => {
+      const activeDid = mockDb.assignedNumbers.find(
+        (n) => n.assignedUserId === safe.id && n.status === 'active',
+      );
+      return {
+        ...safe,
+        assignedCallingNumber: activeDid?.phoneNumber || null,
+      };
+    });
+
+  res.json({ agency, employees });
+});
+
+router.patch('/agency/employees/:id', authenticate, requireRole('Agency Admin', 'Admin'), (req: AuthedRequest, res) => {
+  if (
+    req.body.assignedMobileNumber !== undefined ||
+    req.body.assignedCallingNumber !== undefined ||
+    req.body.assigned_calling_number !== undefined ||
+    req.body.role !== undefined ||
+    req.body.agencyId !== undefined
+  ) {
+    res.status(403).json({
+      error: 'Forbidden: Only Platform Super Admin can modify roles, agency assignment, or Softphone calling numbers.',
+    });
+    return;
+  }
+
+  const currentUser = mockDb.users.find((u) => u.id === req.user?.sub);
+  const scopedAgencyId = currentUser?.agencyId ?? req.user?.agencyId ?? null;
+  const target = mockDb.users.find((u) => u.id === req.params.id);
+
+  if (!target || target.role === 'Super Admin' || !scopedAgencyId || target.agencyId !== scopedAgencyId) {
+    res.status(403).json({ error: 'Forbidden: Employee not found within your agency.' });
+    return;
+  }
+
+  if (typeof req.body.name === 'string' && req.body.name.trim().length >= 2) {
+    target.name = sanitizeString(req.body.name);
+  }
+  if (req.body.personalMobile !== undefined) {
+    const raw = String(req.body.personalMobile || '').trim();
+    target.personalMobile = raw ? sanitizeString(raw) : undefined;
+  }
+  if (req.body.address !== undefined) {
+    const raw = String(req.body.address || '').trim();
+    target.address = raw ? sanitizeString(raw) : undefined;
+  }
+  if (typeof req.body.team === 'string' && req.body.team.trim().length >= 1) {
+    target.team = sanitizeString(req.body.team);
+  }
+  if (typeof req.body.active === 'boolean') {
+    target.active = req.body.active;
+  }
+  target.updatedAt = new Date().toISOString();
+  saveDatabase();
+
+  const { passwordHash: _, ...safe } = target;
+  const activeDid = mockDb.assignedNumbers.find(
+    (n) => n.assignedUserId === target.id && n.status === 'active',
+  );
+  res.json({
+    employee: {
+      ...safe,
+      assignedCallingNumber: activeDid?.phoneNumber || null,
+    },
+  });
+});
+
 const createUserSchema = z.object({
   name: z.string().min(2),
   email: z.string().email(),
   role: z.enum(['Super Admin', 'Agency Admin', 'Employee', 'Admin', 'Manager', 'Agent', 'FOS']),
   agencyId: z.string().nullable().optional(),
   team: z.string().min(2),
+  personalMobile: z.string().optional(),
+  address: z.string().optional(),
   assignedMobileNumber: z.string().optional(),
 });
 
@@ -486,6 +562,8 @@ router.post('/admin/users', authenticate, requireRole('Super Admin'), (req: Auth
     status: 'Available' as const,
     appearance: 'light' as const,
     team: sanitizeString(parsed.data.team),
+    personalMobile: parsed.data.personalMobile ? sanitizeString(parsed.data.personalMobile) : undefined,
+    address: parsed.data.address ? sanitizeString(parsed.data.address) : undefined,
     assignedMobileNumber,
     avatarInitials: initials,
     active: true,
@@ -530,6 +608,12 @@ router.patch('/admin/users/:id', authenticate, requireRole('Super Admin'), (req:
     user.agencyId = nextAgency.id;
   }
   if (typeof req.body.team === 'string') user.team = sanitizeString(req.body.team);
+  if (req.body.personalMobile !== undefined) {
+    user.personalMobile = sanitizeString(req.body.personalMobile) || undefined;
+  }
+  if (req.body.address !== undefined) {
+    user.address = sanitizeString(req.body.address) || undefined;
+  }
   if (req.body.assignedMobileNumber !== undefined) {
     const raw = String(req.body.assignedMobileNumber || '').trim();
     const syncRes = syncUserAssignedNumber(user.id, user.agencyId, raw || undefined, req.user?.sub || 'usr-0');

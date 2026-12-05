@@ -55,7 +55,11 @@ export function Sidebar() {
             )}
             <ul className="space-y-1">
               {group.items
-                .filter((item) => !item.superAdminOnly || userRole === 'Super Admin')
+                .filter(
+                  (item) =>
+                    (!item.superAdminOnly || userRole === 'Super Admin') &&
+                    (!item.agencyAdminOnly || userRole === 'Agency Admin' || userRole === 'Admin'),
+                )
                 .map((item) => {
                 const Icon = item.icon;
                 const hasChildren = Boolean(item.children?.length);

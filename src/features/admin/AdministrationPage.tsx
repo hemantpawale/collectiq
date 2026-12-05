@@ -158,8 +158,24 @@ export function AdministrationPage() {
   }, [selectedAgencyId, newDidAgencyId, setValue, addToast]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (isSuperAdmin) {
+      void load();
+    }
+  }, [isSuperAdmin, load]);
+
+  if (!isSuperAdmin) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Access Restricted" breadcrumbs={['System']} />
+        <Card className="flex items-center gap-3 border-danger/30 bg-danger-soft p-5 text-sm text-danger-fg">
+          <Lock className="h-5 w-5 shrink-0" />
+          <span>
+            403 Forbidden: Platform Administration is restricted to the Platform Super Admin.
+          </span>
+        </Card>
+      </div>
+    );
+  }
 
   const onCreateAgency = async (values: CreateAgencyForm) => {
     if (!isSuperAdmin) return;

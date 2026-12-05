@@ -41,6 +41,8 @@ export interface User {
   status: AgentStatus;
   appearance?: 'light' | 'dark' | 'system';
   team: string;
+  personalMobile?: string;
+  address?: string;
   assignedMobileNumber?: string;
   avatarInitials: string;
   active: boolean;
@@ -58,6 +60,8 @@ export interface SafeUser {
   status: AgentStatus;
   appearance?: 'light' | 'dark' | 'system';
   team: string;
+  personalMobile?: string;
+  address?: string;
   assignedMobileNumber?: string;
   avatarInitials: string;
   active: boolean;
