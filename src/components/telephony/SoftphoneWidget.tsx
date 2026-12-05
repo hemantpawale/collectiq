@@ -87,6 +87,7 @@ export function SoftphoneWidget() {
   const [dialInput, setDialInput] = useState('');
   const [dialError, setDialError] = useState<string | null>(null);
   const [dtmfOpen, setDtmfOpen] = useState(false);
+  const [micLevelPct, setMicLevelPct] = useState(0);
   const [transferOpen, setTransferOpen] = useState(false);
   const [transferTarget, setTransferTarget] = useState('');
   const [transferMode, setTransferMode] = useState<'blind' | 'attended'>('blind');
@@ -362,9 +363,64 @@ export function SoftphoneWidget() {
     return `${m}:${s}`;
   };
 
+  // Live mic level meter while active call stream is running
+  useEffect(() => {
+    if (!activeCall || muted) {
+      setMicLevelPct(0);
+      return;
+    }
+    let cancelled = false;
+    let rafId = 0;
+    let ctx: AudioContext | null = null;
+    let stream: MediaStream | null = null;
+    const startMeter = async () => {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: selectedMic ? { deviceId: { exact: selectedMic } } : true });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        ctx = new AudioCtx();
+        const src = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 128;
+        src.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        const loop = () => {
+          if (cancelled) return;
+          analyser.getByteTimeDomainData(data);
+          let peak = 0;
+          for (let i = 0; i < data.length; i++) {
+            const amp = Math.abs(data[i] - 128) / 128;
+            if (amp > peak) peak = amp;
+          }
+          setMicLevelPct(Math.min(100, Math.round(peak * 190)));
+          rafId = requestAnimationFrame(loop);
+        };
+        rafId = requestAnimationFrame(loop);
+      } catch {
+        // Ignore meter error when mic unavailable
+      }
+    };
+    void startMeter();
+    return () => {
+      cancelled = true;
+      if (rafId) cancelAnimationFrame(rafId);
+      stream?.getTracks().forEach((t) => t.stop());
+      void ctx?.close();
+    };
+  }, [activeCall, muted, selectedMic]);
+
   const handleDial = async () => {
     setDialError(null);
     try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        await ctx.resume().catch(() => undefined);
+        await ctx.close().catch(() => undefined);
+      }
       await acquireSelectedMicStream(selectedMic || undefined);
       await dialOutbound({ to: dialInput });
     } catch (err) {
@@ -622,7 +678,13 @@ export function SoftphoneWidget() {
           <span className="hidden sm:inline">Softphone</span>
           <span
             className={`h-2.5 w-2.5 rounded-full ${
-              sipStatus === 'registered' ? 'bg-emerald-400' : 'bg-amber-400'
+              sipStatus === 'registered'
+                ? 'bg-emerald-400'
+                : sipStatus === 'error'
+                  ? 'bg-red-500'
+                  : sipStatus === 'unregistered'
+                    ? 'bg-slate-400'
+                    : 'bg-amber-400'
             }`}
           />
         </button>
@@ -639,11 +701,25 @@ export function SoftphoneWidget() {
             <div className="flex items-center gap-2">
               <span
                 title={sipError || sipStatus}
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-navy-800 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400"
+                className={`inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-navy-800 px-2.5 py-0.5 text-[11px] font-medium ${
+                  sipStatus === 'registered'
+                    ? 'text-emerald-400'
+                    : sipStatus === 'error'
+                      ? 'text-red-400'
+                      : sipStatus === 'unregistered'
+                        ? 'text-slate-300'
+                        : 'text-amber-300'
+                }`}
               >
                 <span
                   className={`h-2 w-2 rounded-full ${
-                    sipStatus === 'registered' ? 'bg-emerald-400' : 'bg-amber-400'
+                    sipStatus === 'registered'
+                      ? 'bg-emerald-400'
+                      : sipStatus === 'error'
+                        ? 'bg-red-500'
+                        : sipStatus === 'unregistered'
+                          ? 'bg-slate-400'
+                          : 'bg-amber-400'
                   }`}
                 />
                 {activeCall
@@ -651,8 +727,12 @@ export function SoftphoneWidget() {
                     ? 'Ringing'
                     : 'Connected'
                   : sipStatus === 'registered'
-                    ? 'Standby'
-                    : 'Connecting'}
+                    ? 'Registered'
+                    : sipStatus === 'error'
+                      ? 'Failed'
+                      : sipStatus === 'unregistered'
+                        ? 'Offline'
+                        : 'Registering'}
               </span>
               <button
                 type="button"
@@ -690,6 +770,12 @@ export function SoftphoneWidget() {
                     <span className="inline-flex items-center gap-1 text-[10px] text-text-muted">
                       <Signal className="h-3 w-3 text-success" /> HD Audio
                     </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 px-1">
+                  <Mic className="h-3 w-3 text-text-muted" />
+                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-bg-muted">
+                    <div className="h-full bg-emerald-500 transition-all duration-75" style={{ width: `${micLevelPct}%` }} />
                   </div>
                 </div>
 
@@ -825,11 +911,48 @@ export function SoftphoneWidget() {
                       </span>
                     )}
                   </label>
+                  {sipStatus === 'error' && sipError && (
+                    <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border border-danger/30 bg-danger-soft px-2.5 py-2 text-[11px] text-danger-fg">
+                      <span className="flex-1 break-words">{sipError}</span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const cfg = await apiFetch<{
+                              endpoint: { username: string; password: string } | null;
+                            }>('/telephony/softphone-config');
+                            if (cfg.endpoint) {
+                              startSipRegistration({
+                                username: cfg.endpoint.username,
+                                password: cfg.endpoint.password,
+                                onState: (st, err) => setSipStatus(st, err || null),
+                              });
+                            }
+                          } catch {
+                            setSipStatus('error', 'Retry failed — check server connectivity');
+                          }
+                        }}
+                        className="shrink-0 rounded border border-danger/40 bg-white px-2 py-0.5 text-[10px] font-semibold text-danger-fg hover:bg-danger-soft"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+
                   {canEditCallerId ? (
                     <select
                       aria-label="Caller ID"
                       value={callerId}
-                      onChange={(e) => setCallerId(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCallerId(val);
+                        try {
+                          const uid = useAuthStore.getState().user?.id || 'default';
+                          localStorage.setItem(`solvance_last_caller_id_${uid}`, val);
+                        } catch {
+                          // ignore storage error
+                        }
+                      }}
                       className="min-h-[36px] w-full rounded-lg border border-border bg-bg-muted px-2.5 text-xs text-text"
                     >
                       <option value="">Select Caller ID...</option>
@@ -955,7 +1078,11 @@ export function SoftphoneWidget() {
                 <Button
                   className="w-full"
                   onClick={() => void handleDial()}
-                  disabled={!dialInput.trim() || (!canEditCallerId && !assignedMobileNumber && !callerId)}
+                  disabled={
+                    sipStatus !== 'registered' ||
+                    dialInput.replace(/\D/g, '').length < 10 ||
+                    !(canEditCallerId ? callerId : assignedMobileNumber || callerId)
+                  }
                 >
                   <Phone className="h-4 w-4" />
                   Call (+91)

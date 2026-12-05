@@ -42,6 +42,12 @@ interface CallDoctorResponse {
   publicBaseUrl: string;
   applicationId: string;
   turnConfigured: boolean;
+  webhookUrls?: {
+    answer: string;
+    ring: string;
+    hangup: string;
+    recording: string;
+  };
   checks: DiagnosticCheck[];
   last10Calls: DoctorCallRow[];
 }
@@ -129,17 +135,22 @@ export function CallDoctorPanel() {
     const AudioCtx =
       window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.value = 660;
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.65);
-    setTimeout(() => void ctx.close(), 800);
+    // Play a short clean two-note PCM audio buffer (zero oscillator nodes)
+    const sampleRate = ctx.sampleRate || 44100;
+    const frameCount = Math.floor(sampleRate * 0.45);
+    const audioBuffer = ctx.createBuffer(1, frameCount, sampleRate);
+    const channelData = audioBuffer.getChannelData(0);
+    for (let i = 0; i < frameCount; i++) {
+      const t = i / sampleRate;
+      const env = Math.max(0, 1 - t / 0.45);
+      const chord = Math.cos(2 * Math.PI * 523.25 * t) * 0.5 + Math.cos(2 * Math.PI * 659.25 * t) * 0.5;
+      channelData[i] = chord * 0.12 * env;
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = audioBuffer;
+    source.connect(ctx.destination);
+    source.start();
+    setTimeout(() => void ctx.close(), 600);
   };
 
   const testIceConnectivity = async () => {
@@ -266,6 +277,16 @@ export function CallDoctorPanel() {
             </div>
           ))}
         </div>
+
+        {doctor?.webhookUrls && (
+          <div className="rounded-xl border border-border bg-bg p-3 text-[11px] font-mono space-y-1">
+            <p className="font-sans text-xs font-semibold text-text">Webhook URLs to Configure in VOBIZ Portal:</p>
+            <p className="break-all">Answer URL: {doctor.webhookUrls.answer}</p>
+            <p className="break-all">Ring URL: {doctor.webhookUrls.ring}</p>
+            <p className="break-all">Hangup URL: {doctor.webhookUrls.hangup}</p>
+            <p className="break-all">Recording URL: {doctor.webhookUrls.recording}</p>
+          </div>
+        )}
       </Card>
 
       {/* Last 10 Calls & Recording Validation Audit */}

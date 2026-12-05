@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { mockDb } from '../data/mockDb.ts';
 import { authenticate, AuthedRequest, sanitizeString } from '../middleware/auth.ts';
+import { telephonyStore } from '../telephony/store.ts';
 import { Account } from '../types.ts';
 import { applyDataVisibilityToAccount, isPortfolioArchived } from '../utils/dataVisibility.ts';
 
@@ -144,33 +145,38 @@ router.get('/', authenticate, (req: AuthedRequest, res) => {
 router.get('/analysis', authenticate, (req: AuthedRequest, res) => {
   const userAgencyId = getScopedAgencyId(req);
   const scopedAccounts = mockDb.accounts.filter((a) => belongsToAgency(a, userAgencyId));
-  const bucketRecovery = ['B0 (1-30)', 'B1 (31-60)', 'B2 (61-90)', 'B3 (91-120)', 'B4 (120+)'].map(
-    (bucket) => {
-      const items = scopedAccounts.filter((a) => a.bucket === bucket);
-      const overdue = items.reduce((s, a) => s + a.overdueAmount, 0);
-      const ptp = items.reduce((s, a) => s + a.ptpAmount, 0);
-      return {
-        bucket: bucket.split(' ')[0],
-        accounts: items.length,
-        overdueLakhs: Number((overdue / 100000).toFixed(2)),
-        ptpLakhs: Number((ptp / 100000).toFixed(2)),
-      };
-    },
-  );
-
-  const hourlyTrend =
+  const bucketRecovery =
     scopedAccounts.length === 0
       ? []
-      : [
-          { hour: '09:00', calls: 124, ptp: 18 },
-          { hour: '10:00', calls: 198, ptp: 31 },
-          { hour: '11:00', calls: 245, ptp: 42 },
-          { hour: '12:00', calls: 210, ptp: 35 },
-          { hour: '14:00', calls: 268, ptp: 49 },
-          { hour: '15:00', calls: 290, ptp: 56 },
-          { hour: '16:00', calls: 232, ptp: 38 },
-          { hour: '17:00', calls: 175, ptp: 29 },
-        ];
+      : ['B0', 'B1', 'B2', 'B3', 'B4'].map((prefix) => {
+          const items = scopedAccounts.filter((a) => (a.bucket || '').startsWith(prefix));
+          const overdue = items.reduce((s, a) => s + a.overdueAmount, 0);
+          const ptp = items.reduce((s, a) => s + a.ptpAmount, 0);
+          return {
+            bucket: prefix,
+            accounts: items.length,
+            overdueLakhs: Number((overdue / 100000).toFixed(2)),
+            ptpLakhs: Number((ptp / 100000).toFixed(2)),
+          };
+        });
+
+  const scopedCalls = telephonyStore.calls.filter(
+    (c) => !userAgencyId || !c.agencyId || c.agencyId === userAgencyId,
+  );
+  let hourlyTrend: { hour: string; calls: number; ptp: number }[] = [];
+  if (scopedCalls.length > 0) {
+    const hoursMap = new Map<string, { calls: number; ptp: number }>();
+    for (const c of scopedCalls) {
+      const hr = `${new Date(c.startedAt).getHours().toString().padStart(2, '0')}:00`;
+      const cur = hoursMap.get(hr) || { calls: 0, ptp: 0 };
+      cur.calls += 1;
+      if (c.disposition === 'PTP') cur.ptp += 1;
+      hoursMap.set(hr, cur);
+    }
+    hourlyTrend = Array.from(hoursMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([hour, counts]) => ({ hour, ...counts }));
+  }
 
   res.json({ bucketRecovery, hourlyTrend });
 });

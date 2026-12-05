@@ -1,72 +1,40 @@
-# Solvance × Vobiz Telephony Architecture
+# Solvance — VOBIZ Cloud Telephony Architecture
 
-## 1. Selected Media Architecture: **Option A — Browser WebRTC/SIP over WSS (`vobiz-webrtc-sdk`)**
+## 1. Confirmed VOBIZ Official Specification
 
-### Why Option A (Verified Against Live Vobiz API & Official SDK)
-Probing Vobiz (`api.vobiz.ai`, `registrar.vobiz.ai`, and official `vobiz-webrtc-sdk@1.0.6`) confirmed:
-- **SIP Registrar & WebRTC Signaling Domain:** `registrar.vobiz.ai`
-- **Live Secure WebSocket (WSS) Port:** `wss://registrar.vobiz.ai:5063` (verified open via live TLS/TCP handshake; the previously configured `:8089/ws` was closed/unreachable, which caused browser registration to fail).
-- **Codecs:** `OPUS`, `PCMU` (plus `PCMA` negotiation).
-- **STUN/TURN:** `stun:stun.l.google.com:19302` plus configurable `TURN_URL` / `TURN_USER` / `TURN_PASS` for NAT traversal.
-- **SIP Endpoints:** Provisioned per agent via `POST /api/v1/Account/{auth_id}/Endpoint/` and attached to the Solvance Voice Application (`app_id`). Credentials are stored encrypted server-side and exposed only to the authenticated logged-in agent via `GET /api/telephony/softphone-config`.
+Verified against official VOBIZ documentation (`docs.vobiz.ai`), inspected `vobiz-webrtc-sdk@1.0.6`, and live API checks against `https://api.vobiz.ai/api/v1` with `X-Auth-ID` and `X-Auth-Token`:
 
-*(Note: Option B server-initiated click-to-call is NOT used as the silent fallback with hardcoded numbers like `+919096878708`. Calls originate from the browser softphone over WSS so audio flows directly between the agent's browser microphone/speaker and Vobiz's media gateway.)*
+- **Option A Selected — Direct Browser WebRTC Softphone (`vobiz-webrtc-sdk`):**
+  - Registrar / SIP Domain: `registrar.vobiz.ai`
+  - WebSocket Transport: `wss://registrar.vobiz.ai:5063`
+  - Audio Codecs: `OPUS`, `PCMU` with browser `echoCancellation`, `noiseSuppression`, `autoGainControl`
+  - DOM Requirement: `<audio id="remoteAudio" autoplay playsinline></audio>` bound via `setSinkId()`
+  - NAT Traversal: `stun:stun.l.google.com:19302` + optional env `TURN_URL`, `TURN_USER`, `TURN_PASS`
+  - Outbound Custom SIP Headers: `X-VH-CallerId`, `X-VH-CallRef`, `X-VH-AccountId` forwarded to `answer_url`
+  - **Why Option A:** VOBIZ officially supports browser WebRTC registration on `registrar.vobiz.ai:5063` using alphanumeric SIP Endpoints (`POST /api/v1/Account/{auth_id}/Endpoint/`) linked via `app_id` to our VOBIZ Voice Application (`Solvance-Voice-App`). Direct WebRTC connects agent browser audio straight to the PSTN customer without routing through an agent mobile callback bridge (`+919096878708`), ensuring the customer always sees the selected VOBIZ DID (`callerId`).
 
----
-
-## 2. Outbound Call Flow (Browser WebRTC A-Leg → VobizXML `<Dial>` B-Leg)
-1. **Browser Registration:** On login, the Solvance Softphone initializes `vobiz-webrtc-sdk` with the agent's SIP endpoint (`username@registrar.vobiz.ai`) over `wss://registrar.vobiz.ai:5063` and monitors real registration events (`login` / `registered`, `onLoginFailed`, `onLogout`).
-2. **Pre-Call Validation & Media Setup:**
-   - Agent selects a Vobiz DID in **Caller ID** (or inherits their assigned DID) and enters a destination number. Both `from` (Caller ID) and `to` are normalized to E.164 (`+91XXXXXXXXXX`) and validated against Vobiz's `Number/` / `assigned_numbers`.
-   - Browser calls `navigator.mediaDevices.getUserMedia` with `echoCancellation: true`, `noiseSuppression: true`, `autoGainControl: true` and binds the selected Microphone (`deviceId`) and Speaker (`setSinkId` on `<audio id="remoteAudio" autoplay playsinline>`).
-   - Server checks live Vobiz balance (`balance > minBalanceInr`) and compliance rules (calling hours, DND).
-3. **SIP INVITE + VobizXML Bridge:**
-   - Browser places a WebRTC SIP `INVITE` via `vobizClient.call(normalizedTo, { 'X-VH-CallerId': selectedDid, 'X-VH-CallSessionId': sessionId })`.
-   - Vobiz invokes Solvance's Application `answer_url` (`POST /webhooks/vobiz/:secret/answer`).
-   - Solvance validates `X-VH-CallerId` and returns VobizXML:
+- **Outbound Call Flow & VobizXML (`POST /webhooks/vobiz/:secret/answer`):**
+  1. Agent registers over WSS with a real VOBIZ alphanumeric SIP Endpoint (`solvancesa...`), 15s registration timeout with explicit Retry UI.
+  2. Browser validates `sipStatus === 'registered'`, mic permission, owned Caller ID DID, and destination E.164 -> posts `/api/telephony/calls/webrtc-session { action: 'start' }` (running DND, hours, wallet balance, and DID ownership checks).
+  3. SDK sends SIP `INVITE` with `X-VH-CallerId: +91...`.
+  4. VOBIZ invokes our `answer_url` (`<2s` XML response):
      ```xml
-     <?xml version="1.0" encoding="UTF-8"?>
      <Response>
-       <Record action=".../recording" callbackUrl=".../recording" callbackMethod="POST"
-               startOnDialAnswer="true" redirect="false" maxLength="3600"
-               fileFormat="mp3" recordChannelType="dual" />
-       <Dial callerId="+918064272029" callerName="+918064272029" timeout="45"
-             action=".../hangup" method="POST"
-             callbackUrl=".../status" callbackMethod="POST">
-         <Number>+919011943958</Number>
+       <Record action=".../recording" method="POST" recordSession="true" redirect="false" maxLength="3600" fileFormat="mp3" callbackUrl=".../recording" callbackMethod="POST" />
+       <Dial callerId="+918064272029" timeout="30" action=".../status" method="POST" callbackUrl=".../status" callbackMethod="POST">
+         <Number>+91XXXXXXXXXX</Number>
        </Dial>
      </Response>
      ```
-4. **Media & Real State Transitions:**
-   - Events flow from Vobiz webhooks (`answer`, `status`, `hangup`) + browser WebRTC session events (`onCalling`, `onCallRemoteRinging`, `onCallConnected`, `onCallTerminated`, `onCallFailed`) into persisted `call_sessions`.
-   - `talk_seconds` is computed **exclusively** from `answered_at → ended_at` (or Vobiz CDR `billsec`). If `answered_at` is null, `talk_seconds = 0` and status maps to `no_answer` / `busy` / `rejected` / `failed` (never `completed`).
+  5. On `DialAnswer` / `onCallConnected`, backend triggers `POST /api/v1/Account/{auth_id}/Call/{call_uuid}/Record/` with `record_channel_type: "stereo"`, `file_format: "mp3"`.
+  6. `answeredAt` -> `endedAt` yields true `talkSeconds`. Unanswered calls (`NO_ANSWER`, `BUSY`, `CALL_REJECTED`) are stamped `no_answer`/`busy`/`rejected` with `0s` and `recordingStatus: "none"`.
+  7. After hangup, backend reconciles with `GET /api/v1/Account/{auth_id}/cdr` and updates header VOBIZ balance via `GET /api/v1/Account/{auth_id}/balance/INR`.
 
----
+- **Recording Pipeline & Quality Validation (`server/src/telephony/recordingService.ts`):**
+  - Webhook `/recording` returns HTTP 200 immediately and queues background fetch (`0s, 3s, 6s` retry) authenticating with `X-Auth-ID`/`X-Auth-Token`.
+  - Validates downloaded MP3/WAV (duration > 2s, non-silent RMS, non-pure-tone ZCR frequency stability check — rejecting 440Hz stubs).
+  - Uploads valid audio to persistent Cloudinary (`CLOUDINARY_*`) when configured + caches locally in `STORAGE_DIR`, serving authenticated playback with HTTP `206 Partial Content` Byte-Range seeking.
 
-## 3. Inbound Call Flow
-1. Customer dials a Vobiz DID attached to the Solvance Application.
-2. Vobiz hits `POST /webhooks/vobiz/:secret/answer`.
-3. Solvance matches the caller to an Account/Lead (`mockDb.accounts`) and routes via `<Dial><User>{agentSipUri}</User></Dial>` (or available team ring group, or voicemail `<Record>` if no agent is online) while emitting `call:incoming` over Socket.IO.
-4. Agent answers/rejects directly via WebRTC in the Softphone.
-
----
-
-## 4. Recording Pipeline & Audio Quality Validation
-1. Vobiz records both legs server-side (`fileFormat="mp3"`, `recordChannelType="dual"`) and sends `RecordUrl` / `RecordingUrl` to `POST /webhooks/vobiz/:secret/recording`.
-2. Solvance downloads the recording binary server-side using `X-Auth-ID` and `X-Auth-Token` headers, detects actual container magic bytes (`ID3`/MP3 vs `RIFF`/WAV vs `OggS`/OGG), and persists the file to durable storage (`STORAGE_DIR` / `DB_FILE_PATH` disk + optional Cloudinary/S3 upload if configured).
-3. Every saved recording is **auto-validated** in Node.js:
-   - Minimum duration `> 2s` (or > `1s` for very short answered calls)
-   - Non-silent RMS check (`rms > 0.002`)
-   - Pure-tone / 440 Hz stub detection (checks spectral/zero-crossing purity so constant sine tones like `440 Hz` are flagged `recording_status = "invalid"` and an admin alert is recorded).
-4. Playback (`GET /api/telephony/recordings/:callUuid/stream`) supports HTTP `206 Partial Content` `Range` seeking, streams through the authenticated proxy without exposing Vobiz keys, and logs every play/download in the compliance audit trail.
-
----
-
-## 5. Vobiz REST Endpoints Used
-- **Base URL:** `https://api.vobiz.ai/api/v1` (Headers: `X-Auth-ID`, `X-Auth-Token`)
-- **Account & Balance:** `GET /Account/{auth_id}/`, `GET /Account/{auth_id}/balance/INR`, `GET /Account/{auth_id}/transactions`
-- **Numbers:** `GET /Account/{auth_id}/Number/?page={p}&per_page=100`
-- **Applications:** `GET / POST /Account/{auth_id}/Application/`
-- **SIP Endpoints:** `GET / POST / DELETE /Account/{auth_id}/Endpoint/`
-- **Call Detail Records (CDR):** `GET /Account/{auth_id}/cdr?limit=20` & `GET /Account/{auth_id}/Call/?limit=20`
-- **Recordings:** `GET /Account/{auth_id}/Recording/?call_uuid={uuid}` and authenticated fetch of `https://media.vobiz.ai/v1/Account/{auth_id}/Recording/{id}.mp3`
+- **DID & Webhook Endpoints:**
+  - Syncs owned numbers from `/Account/{auth_id}/Number/` & `/numbers` on startup + every 10 minutes + `POST /api/dids/sync`.
+  - Webhook security combines unguessable secret path (`WEBHOOK_SECRET`) + `X-Vobiz-Signature-V2`/`V3` HMAC-SHA256 verification and nonce replay protection.

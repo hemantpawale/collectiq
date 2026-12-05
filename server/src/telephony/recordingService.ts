@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { DB_FILE_PATH } from '../data/persistence.ts';
@@ -216,4 +217,72 @@ export function readStoredRecording(filePath?: string): Buffer | null {
     return fs.readFileSync(filePath);
   }
   return null;
+}
+
+export async function uploadRecordingPersistent(
+  callUuid: string,
+  buf: Buffer,
+  ext: string,
+): Promise<{ url: string; provider: 'cloudinary' } | null> {
+  const cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
+  const apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
+  const apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
+  if (!cloudName || !apiKey || !apiSecret) return null;
+
+  const timestamp = Math.floor(Date.now() / 1000);
+  const safeId = callUuid.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const publicId = `solvance/recordings/${safeId}`;
+  const toSign = `public_id=${publicId}&timestamp=${timestamp}${apiSecret}`;
+  const signature = crypto.createHash('sha1').update(toSign).digest('hex');
+
+  const form = new FormData();
+  form.append('file', new Blob([new Uint8Array(buf)]), `${safeId}.${ext}`);
+  form.append('api_key', apiKey);
+  form.append('timestamp', String(timestamp));
+  form.append('public_id', publicId);
+  form.append('signature', signature);
+
+  try {
+    const res = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/video/upload`, {
+      method: 'POST',
+      body: form,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { secure_url?: string; url?: string };
+    const url = data.secure_url || data.url;
+    return url ? { url, provider: 'cloudinary' } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function testRecordingStorageWritable(): {
+  ok: boolean;
+  provider: 'cloudinary' | 'local';
+  detail: string;
+} {
+  const hasCloudinary = Boolean(
+    process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET,
+  );
+  try {
+    if (!fs.existsSync(STORAGE_DIR)) {
+      fs.mkdirSync(STORAGE_DIR, { recursive: true });
+    }
+    const probe = path.join(STORAGE_DIR, `.probe-${Date.now()}.tmp`);
+    fs.writeFileSync(probe, 'ok');
+    fs.unlinkSync(probe);
+    return {
+      ok: true,
+      provider: hasCloudinary ? 'cloudinary' : 'local',
+      detail: hasCloudinary
+        ? `Cloudinary persistent storage configured + local cache writable (${STORAGE_DIR})`
+        : `Local STORAGE_DIR writable (${STORAGE_DIR}); set CLOUDINARY_* env vars for persistent storage across Render redeploys`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      provider: hasCloudinary ? 'cloudinary' : 'local',
+      detail: `Storage write test failed: ${err instanceof Error ? err.message : 'permission error'}`,
+    };
+  }
 }

@@ -19,7 +19,7 @@ import { mockDb } from './data/mockDb.ts';
 import { initPersistence } from './data/persistence.ts';
 import { createTelephonyProvider } from './telephony/provider.ts';
 import { createVobizWebhookRouter } from './telephony/webhooks.ts';
-import { createTelephonyRouter } from './telephony/routes.ts';
+import { createDidRouter, createTelephonyRouter } from './telephony/routes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -113,10 +113,21 @@ app.use('/api/portfolios', createPortfolioRouter(io));
 app.use('/api/portfolio-settings', createPortfolioSettingsRouter(io));
 startRevertPolicyScheduler(io);
 
-// Telephony (Vobiz / Mock)
+// Telephony (VOBIZ Real-Time WebRTC & Webhooks)
 const telephonyProvider = createTelephonyProvider(io);
-app.use('/webhooks/vobiz', createVobizWebhookRouter(io, telephonyProvider));
-app.use('/api/telephony', createTelephonyRouter(telephonyProvider, io));
+const vobizWebhookRouter = createVobizWebhookRouter(io, telephonyProvider);
+const telephonyRouter = createTelephonyRouter(telephonyProvider, io);
+app.use('/webhooks/vobiz', vobizWebhookRouter);
+app.use('/api/telephony/webhook', vobizWebhookRouter);
+app.use('/api/telephony', telephonyRouter);
+app.use('/api/dids', createDidRouter(telephonyProvider));
+
+const didSyncInterval =
+  NODE_ENV !== 'test'
+    ? setInterval(() => {
+        void telephonyProvider.syncDids?.().catch(() => undefined);
+      }, 10 * 60 * 1000)
+    : null;
 
 // Serve built client static files & SPA fallback
 const clientDistDir = path.resolve(__dirname, '../../dist');
@@ -137,6 +148,7 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
 
 process.on('SIGTERM', () => {
   clearInterval(ticker);
+  if (didSyncInterval) clearInterval(didSyncInterval);
   server.close();
 });
 

@@ -66,10 +66,18 @@ export interface TelephonyCallRecord {
   recordingUrl?: string;
   remoteRecordingUrl?: string;
   recordingPath?: string;
+  recordingId?: string;
+  recordingDuration?: number;
+  recordingChannels?: number;
+  recordingSizeBytes?: number;
   recordingStatus?: RecordingStatus;
   recordingValidationError?: string;
   recordingReady: boolean;
+  callerIdE164?: string;
+  parentCallUuid?: string;
   hangupCause?: string;
+  hangupCauseCode?: string;
+  hangupSource?: string;
   conferenceRoom?: string;
   supervisorMode?: 'none' | 'listen' | 'whisper' | 'barge';
   mosScore?: number;
@@ -89,11 +97,18 @@ export interface SipEndpoint {
 
 export interface VobizNumber {
   id: string;
+  e164?: string;
   number: string;
   label: string;
+  region?: string;
+  status?: 'active' | 'inactive';
   campaignDefault?: string;
   groupDefault?: string;
   applicationId: string;
+  attachedToApp?: boolean;
+  isActiveInApp?: boolean;
+  isDefault?: boolean;
+  lastSyncedAt?: string;
   active: boolean;
 }
 

@@ -3,6 +3,14 @@ import Vobiz, { Client } from 'vobiz-webrtc-sdk';
 let vobizInstance: Vobiz | null = null;
 let vobizClient: Client | null = null;
 let activeLocalStream: MediaStream | null = null;
+let regTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearRegTimeout(): void {
+  if (regTimeoutTimer) {
+    clearTimeout(regTimeoutTimer);
+    regTimeoutTimer = null;
+  }
+}
 
 export interface SipCallbacks {
   onState: (state: 'unregistered' | 'registering' | 'registered' | 'error', error?: string) => void;
@@ -110,20 +118,34 @@ export function startSipRegistration(params: {
     vobizClient.setRingTone(true);
     vobizClient.setRingToneBack(true);
 
+    // Enforce 15s SIP registration timeout so widget never gets stuck in yellow "Connecting"
+    regTimeoutTimer = setTimeout(() => {
+      if (!vobizClient?.isRegistered?.()) {
+        params.onState(
+          'error',
+          'SIP registration timed out after 15s (check WSS registrar.vobiz.ai:5063, endpoint credentials, or microphone access)',
+        );
+      }
+    }, 15000);
+
     vobizClient.on('onLogin', () => {
+      clearRegTimeout();
       params.onState('registered');
     });
 
     vobizClient.on('onLoginFailed', (reason: unknown) => {
+      clearRegTimeout();
       const msg = typeof reason === 'string' ? reason : 'SIP login rejected by VOBIZ registrar';
       params.onState('error', msg);
     });
 
     vobizClient.on('onLogout', () => {
+      clearRegTimeout();
       params.onState('unregistered');
     });
 
     vobizClient.on('onPermissionDenied', () => {
+      clearRegTimeout();
       params.onState('error', 'Microphone permission denied');
     });
 
@@ -162,6 +184,7 @@ export function startSipRegistration(params: {
 }
 
 export function stopSipRegistration(): void {
+  clearRegTimeout();
   try {
     vobizClient?.logout?.();
   } catch {

@@ -8,7 +8,11 @@ import { canAccessCallRecord } from './access.ts';
 import { decryptSecret } from './crypto.ts';
 import { maskPhoneNumber, normalizeToE164 } from './phone.ts';
 import { TelephonyProvider } from './provider.ts';
-import { detectAudioContainer, readStoredRecording } from './recordingService.ts';
+import {
+  detectAudioContainer,
+  readStoredRecording,
+  testRecordingStorageWritable,
+} from './recordingService.ts';
 import { runPreCallChecks } from './routing.ts';
 import { telephonyStore } from './store.ts';
 import { CallLifecycleStatus, TelephonyCallRecord } from './types.ts';
@@ -36,16 +40,29 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     const isSuperAdmin = user?.role === 'Super Admin';
     let liveSuperNumbers: typeof telephonyStore.numbers = [];
     if (isSuperAdmin) {
-      const purchased = await provider.getPurchasedNumbers().catch(() => []);
-      liveSuperNumbers = purchased.map((p, idx) => ({
-        id: `vobiz-live-${idx + 1}`,
-        number: p.number,
-        label: p.region ? `${p.number} (${p.region})` : p.number,
-        campaignDefault: 'Default',
-        groupDefault: 'HQ',
-        applicationId: telephonyStore.applicationId,
-        active: p.active,
-      }));
+      if (telephonyStore.numbers.length === 0 && provider.syncDids) {
+        await provider.syncDids().catch(() => []);
+      }
+      const activePool = telephonyStore.numbers.filter((n) => n.active && n.isActiveInApp !== false);
+      if (activePool.length > 0) {
+        liveSuperNumbers = [...activePool].sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0));
+      } else {
+        const purchased = await provider.getPurchasedNumbers().catch(() => []);
+        liveSuperNumbers = purchased.map((p, idx) => ({
+          id: `vobiz-live-${idx + 1}`,
+          e164: p.number,
+          number: p.number,
+          label: p.region ? `${p.number} (${p.region})` : p.number,
+          region: p.region || 'India',
+          status: 'active',
+          campaignDefault: 'Default',
+          groupDefault: 'HQ',
+          applicationId: telephonyStore.applicationId,
+          isActiveInApp: true,
+          isDefault: idx === 0,
+          active: p.active,
+        }));
+      }
     }
 
     const assignedRecord = mockDb.assignedNumbers.find(
@@ -77,11 +94,14 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     const iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }> = [
       { urls: process.env.STUN_URL || 'stun:stun.l.google.com:19302' },
     ];
-    if (process.env.TURN_URL) {
+    const turnUrl = (process.env.TURN_URL || '').trim();
+    const turnUser = (process.env.TURN_USER || process.env.TURN_USERNAME || '').trim();
+    const turnPass = (process.env.TURN_PASS || process.env.TURN_CREDENTIAL || '').trim();
+    if (turnUrl) {
       iceServers.push({
-        urls: process.env.TURN_URL,
-        ...(process.env.TURN_USERNAME ? { username: process.env.TURN_USERNAME } : {}),
-        ...(process.env.TURN_CREDENTIAL ? { credential: process.env.TURN_CREDENTIAL } : {}),
+        urls: turnUrl,
+        ...(turnUser ? { username: turnUser } : {}),
+        ...(turnPass ? { credential: turnPass } : {}),
       });
     }
 
@@ -171,6 +191,14 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
         return;
       }
 
+      const ownedActive =
+        telephonyStore.numbers.some((n) => n.number === enforcedCaller && n.active) ||
+        user?.role !== 'Super Admin';
+      if (!ownedActive && telephonyStore.numbers.length > 0) {
+        res.status(400).json({ error: `Caller ID ${enforcedCaller} is not an active owned VOBIZ DID.` });
+        return;
+      }
+
       const account = accountId
         ? mockDb.accounts.find((a) => a.id === accountId || a.accountNumber === accountId)
         : mockDb.accounts.find((a) => normalizeToE164(a.phone) === check.e164);
@@ -186,6 +214,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
         userId: user?.id,
         assignedNumberId: assignedRecord?.id,
         callerId: enforcedCaller,
+        callerIdE164: enforcedCaller,
         recipientNumber: check.e164,
         direction: 'outbound',
         from: enforcedCaller,
@@ -320,6 +349,19 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     });
     res.json({ numbers: enriched });
   });
+
+  // Clean legacy stub call records that have no real audio/UUIDs
+  router.post('/calls/purge-legacy-stubs', authenticate, requireRole('Super Admin'), (_req, res) => {
+    const before = telephonyStore.calls.length;
+    telephonyStore.calls = telephonyStore.calls.filter(
+      (c) => Boolean(c.recordingPath) || c.source === 'webrtc' || c.recordingStatus === 'ready',
+    );
+    const removed = before - telephonyStore.calls.length;
+    saveDatabase();
+    res.json({ removed, remaining: telephonyStore.calls.length });
+  });
+
+  router.use('/dids', createDidRouter(provider));
 
   // Wallet balance & prepaid safeguards (Super Admin exclusive)
   router.get('/balance', authenticate, requireRole('Super Admin'), async (_req, res) => {
@@ -1159,24 +1201,31 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     });
 
     const localEps = telephonyStore.endpoints.filter((e) => e.endpointId !== 'vobiz-ep-01');
-    const attachedEps = remoteEps.filter((e) => e.applicationId === solvanceApp?.appId);
+    const attachedEps = remoteEps.filter(
+      (e) =>
+        e.applicationId &&
+        solvanceApp?.appId &&
+        (e.applicationId === solvanceApp.appId || e.applicationId.includes(solvanceApp.appId)),
+    );
     checks.push({
       id: 'sip_wss_endpoint',
       label: 'WebRTC SIP WSS Endpoint & Registration',
       status: localEps.length > 0 && attachedEps.length > 0 ? (localEps.some((e) => e.registered) ? 'pass' : 'warn') : 'fail',
       detail: `Local credentials: ${localEps.length}, Registered in browser: ${localEps.filter((e) => e.registered).length}, Remote endpoints linked to app: ${attachedEps.length}/${remoteEps.length}`,
-      fixHint: localEps.length === 0 ? 'Create a real VOBIZ SIP endpoint in Telephony Settings (without mock passwords).' : attachedEps.length === 0 ? 'Run Auto-Configure Vobiz App so endpoints route through Solvance-Voice-App.' : undefined,
+      fixHint: localEps.length === 0 ? 'Create a real alphanumeric VOBIZ SIP endpoint in Telephony Settings.' : attachedEps.length === 0 ? 'Run Setup App so endpoints route through Solvance-Voice-App.' : undefined,
     });
 
-    const turnConfigured = Boolean(process.env.TURN_URL && process.env.TURN_USERNAME);
+    const turnUrl = (process.env.TURN_URL || '').trim();
+    const turnUser = (process.env.TURN_USER || process.env.TURN_USERNAME || '').trim();
+    const turnConfigured = Boolean(turnUrl && turnUser);
     checks.push({
       id: 'ice_stun_turn',
       label: 'STUN / TURN NAT Traversal',
       status: turnConfigured ? 'pass' : 'warn',
       detail: turnConfigured
-        ? `STUN (${process.env.STUN_URL || 'stun.l.google.com:19302'}) + TURN (${process.env.TURN_URL}) configured`
+        ? `STUN (${process.env.STUN_URL || 'stun.l.google.com:19302'}) + TURN (${turnUrl}) configured`
         : `STUN configured (${process.env.STUN_URL || 'stun.l.google.com:19302'}); TURN server optional for strict NAT`,
-      fixHint: !turnConfigured ? 'Configure TURN_URL, TURN_USERNAME, TURN_CREDENTIAL if users behind corporate NAT get one-way audio.' : undefined,
+      fixHint: !turnConfigured ? 'Configure TURN_URL, TURN_USER, TURN_PASS if users behind corporate NAT get one-way audio.' : undefined,
     });
 
     checks.push({
@@ -1187,12 +1236,53 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       fixHint: purchasedNums.length === 0 ? 'Purchase or sync a Voice DID in console.vobiz.ai.' : undefined,
     });
 
+    const sigConfigured = Boolean((process.env.WEBHOOK_SECRET || process.env.VOBIZ_WEBHOOK_SECRET) && process.env.VOBIZ_AUTH_TOKEN);
+    checks.push({
+      id: 'webhook_security',
+      label: 'Webhook Secret & VOBIZ HMAC Verification',
+      status: sigConfigured ? 'pass' : 'warn',
+      detail: sigConfigured
+        ? 'Unguessable secret path token & HMAC-SHA256 verification active'
+        : 'WEBHOOK_SECRET not configured (configure WEBHOOK_SECRET + VOBIZ_AUTH_TOKEN)',
+    });
+
+    const storageProbe = testRecordingStorageWritable();
+    checks.push({
+      id: 'recording_storage',
+      label: 'Recording Storage Write Test',
+      status: storageProbe.ok ? (storageProbe.provider === 'cloudinary' ? 'pass' : 'warn') : 'fail',
+      detail: storageProbe.detail,
+    });
+
+    const disabledRecCall = telephonyStore.calls.find((c) =>
+      c.recordingValidationError?.toLowerCase().includes('not enabled'),
+    );
+    checks.push({
+      id: 'recording_enabled',
+      label: 'Account Call Recording Status',
+      status: disabledRecCall ? 'fail' : telephonyStore.compliance.recordingEnabled ? 'pass' : 'warn',
+      detail: disabledRecCall
+        ? disabledRecCall.recordingValidationError!
+        : telephonyStore.compliance.recordingEnabled
+          ? 'Dual-leg Vobiz <Record recordSession="true"> + stereo Record API enabled'
+          : 'Call Recording Disabled in Compliance Settings',
+    });
+
+    const secretSlug = (process.env.WEBHOOK_SECRET || process.env.VOBIZ_WEBHOOK_SECRET || '').trim();
+    const whPrefix = `${publicBase || ''}/webhooks/vobiz${secretSlug ? `/${secretSlug}` : ''}`;
+
     res.json({
       providerMode: provider.mode,
       wssUrl: process.env.VOBIZ_WSS_URL || 'wss://registrar.vobiz.ai:5063',
       publicBaseUrl: publicBase,
       applicationId: solvanceApp?.appId || telephonyStore.applicationId,
       turnConfigured,
+      webhookUrls: {
+        answer: `${whPrefix}/answer`,
+        ring: `${whPrefix}/ring`,
+        hangup: `${whPrefix}/hangup`,
+        recording: `${whPrefix}/recording`,
+      },
       checks,
       last10Calls: telephonyStore.calls.slice(0, 10).map((c) => ({
         callUuid: c.callUuid,
@@ -1202,6 +1292,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
         customerName: c.customerName,
         status: c.status,
         hangupCause: c.hangupCause,
+        hangupSource: c.hangupSource,
         talkSeconds: c.talkSeconds ?? c.durationSec,
         costInr: c.costInr,
         recordingStatus: c.recordingStatus || (c.recordingReady ? 'ready' : 'none'),
@@ -1307,4 +1398,54 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
   });
 
   return router;
+}
+
+export function createDidRouter(provider: TelephonyProvider): Router {
+  const didRouter = Router();
+
+  didRouter.get('/', authenticate, async (req: AuthedRequest, res) => {
+    if (telephonyStore.numbers.length === 0 && provider.syncDids) {
+      await provider.syncDids().catch(() => []);
+    }
+    const isAdminOrSuper = ['Super Admin', 'Admin', 'Agency Admin', 'Manager'].includes(req.user?.role || '');
+    const list = isAdminOrSuper
+      ? telephonyStore.numbers
+      : telephonyStore.numbers.filter((n) => n.active && n.isActiveInApp !== false);
+    const sorted = [...list].sort((a, b) => (b.isDefault ? 1 : 0) - (a.isDefault ? 1 : 0));
+    res.json({ dids: sorted });
+  });
+
+  didRouter.post('/sync', authenticate, requireRole('Super Admin', 'Admin'), async (_req, res) => {
+    const dids = provider.syncDids ? await provider.syncDids() : telephonyStore.numbers;
+    res.json({ dids });
+  });
+
+  didRouter.patch('/:e164', authenticate, requireRole('Super Admin', 'Admin'), (req, res) => {
+    const e164 = normalizeToE164(decodeURIComponent(String(req.params.e164)));
+    const found = telephonyStore.numbers.find((n) => n.number === e164 || n.e164 === e164);
+    if (!found) {
+      res.status(404).json({ error: 'DID not found' });
+      return;
+    }
+    if (typeof req.body.isActiveInApp === 'boolean') found.isActiveInApp = req.body.isActiveInApp;
+    if (req.body.isDefault === true) {
+      telephonyStore.numbers.forEach((n) => {
+        n.isDefault = n.number === found.number;
+      });
+    }
+    saveDatabase();
+    res.json({ did: found });
+  });
+
+  didRouter.post('/:e164/attach', authenticate, requireRole('Super Admin', 'Admin'), async (req, res) => {
+    const e164 = decodeURIComponent(String(req.params.e164));
+    const attached = provider.attachDidToApp ? await provider.attachDidToApp(e164) : null;
+    if (!attached) {
+      res.status(404).json({ error: 'DID not found or invalid E.164' });
+      return;
+    }
+    res.json({ did: attached });
+  });
+
+  return didRouter;
 }

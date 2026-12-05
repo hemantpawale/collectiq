@@ -69,7 +69,18 @@ export function TelephonySettingsPage() {
     lastWebhook: { event: string; receivedAt: string } | null;
   } | null>(null);
   const [endpoints, setEndpoints] = useState<EndpointItem[]>([]);
-  const [numbers, setNumbers] = useState<{ id: string; number: string; label: string }[]>([]);
+  const [numbers, setNumbers] = useState<
+    {
+      id: string;
+      number: string;
+      label: string;
+      region?: string;
+      status?: string;
+      attachedToApp?: boolean;
+      isActiveInApp?: boolean;
+      isDefault?: boolean;
+    }[]
+  >([]);
   const [compliance, setCompliance] = useState<ComplianceConfig | null>(null);
   const [dndList, setDndList] = useState<string[]>([]);
   const [campaigns, setCampaigns] = useState<CampaignItem[]>([]);
@@ -81,17 +92,18 @@ export function TelephonySettingsPage() {
   const [campLeads, setCampLeads] = useState('+919820111222\n+919999990001\n+919820333444');
 
   const load = useCallback(async () => {
-    const [h, ep, comp, camp] = await Promise.all([
+    const [h, ep, didRes, comp, camp] = await Promise.all([
       apiFetch<typeof health>('/telephony/health'),
-      apiFetch<{ endpoints: EndpointItem[]; numbers: { id: string; number: string; label: string }[] }>(
+      apiFetch<{ endpoints: EndpointItem[]; numbers: typeof numbers }>(
         '/telephony/endpoints',
       ),
+      apiFetch<{ dids: typeof numbers }>('/dids').catch(() => ({ dids: [] })),
       apiFetch<{ compliance: ComplianceConfig; dndList: string[] }>('/telephony/compliance'),
       apiFetch<{ campaigns: CampaignItem[] }>('/telephony/campaigns'),
     ]);
     setHealth(h);
     setEndpoints(ep.endpoints);
-    setNumbers(ep.numbers);
+    setNumbers(didRes.dids.length > 0 ? didRes.dids : ep.numbers);
     setCompliance(comp.compliance);
     setDndList(comp.dndList);
     setCampaigns(camp.campaigns);
@@ -307,12 +319,74 @@ export function TelephonySettingsPage() {
             <p>Status URL: {webhookBase}/status</p>
             <p>Recording URL: {webhookBase}/recording</p>
           </div>
-          <h3 className="pt-2 font-semibold text-text">Owned Vobiz Caller IDs</h3>
+          <div className="flex items-center justify-between pt-2">
+            <h3 className="font-semibold text-text">Phone Numbers (VOBIZ DIDs)</h3>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={async () => {
+                const res = await apiFetch<{ dids: typeof numbers }>('/dids/sync', { method: 'POST' });
+                setNumbers(res.dids);
+                addToast({ title: 'VOBIZ DIDs synced', description: `${res.dids.length} number(s) up to date.`, variant: 'success' });
+              }}
+            >
+              <RefreshCw className="h-3 w-3" /> Sync DIDs
+            </Button>
+          </div>
           <div className="space-y-1.5">
             {numbers.map((n) => (
-              <div key={n.id} className="flex items-center justify-between rounded-lg border border-border p-2.5">
-                <span className="font-semibold text-primary">{n.number}</span>
-                <span className="text-text-muted">{n.label}</span>
+              <div key={n.id || n.number} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-2.5">
+                <div>
+                  <span className="font-mono font-semibold text-primary">{n.number}</span>
+                  <span className="ml-2 text-text-muted">{n.region || 'India'}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Badge variant={n.attachedToApp ? 'success' : 'warning'}>
+                    {n.attachedToApp ? 'Attached' : 'Unlinked'}
+                  </Badge>
+                  {!n.attachedToApp && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={async () => {
+                        await apiFetch(`/dids/${encodeURIComponent(n.number)}/attach`, { method: 'POST' });
+                        addToast({ title: `Attached ${n.number} to Vobiz App`, variant: 'success' });
+                        void load();
+                      }}
+                    >
+                      Attach
+                    </Button>
+                  )}
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={n.isActiveInApp !== false}
+                      onChange={async (e) => {
+                        await apiFetch(`/dids/${encodeURIComponent(n.number)}`, {
+                          method: 'PATCH',
+                          body: JSON.stringify({ isActiveInApp: e.target.checked }),
+                        });
+                        void load();
+                      }}
+                    />
+                    Visible
+                  </label>
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="defaultDid"
+                      checked={Boolean(n.isDefault)}
+                      onChange={async () => {
+                        await apiFetch(`/dids/${encodeURIComponent(n.number)}`, {
+                          method: 'PATCH',
+                          body: JSON.stringify({ isDefault: true }),
+                        });
+                        void load();
+                      }}
+                    />
+                    Default
+                  </label>
+                </div>
               </div>
             ))}
           </div>

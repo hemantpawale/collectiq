@@ -77,7 +77,7 @@ export function verifyVobizSignature(req: Request): boolean {
     }
   }
 
-  const expectedSecret = (process.env.VOBIZ_WEBHOOK_SECRET || '').trim();
+  const expectedSecret = (process.env.WEBHOOK_SECRET || process.env.VOBIZ_WEBHOOK_SECRET || '').trim();
   if (expectedSecret && req.params.secret) {
     return req.params.secret === expectedSecret;
   }
@@ -126,7 +126,8 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
       isFromSipEndpoint || directionRaw.startsWith('outbound') ? 'outbound' : 'inbound';
 
     const publicBase = (process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
-    const secret = process.env.VOBIZ_WEBHOOK_SECRET ? `/${process.env.VOBIZ_WEBHOOK_SECRET}` : '';
+    const secretVal = (process.env.WEBHOOK_SECRET || process.env.VOBIZ_WEBHOOK_SECRET || '').trim();
+    const secret = secretVal ? `/${secretVal}` : '';
     const recordingCallbackUrl = `${publicBase}/webhooks/vobiz${secret}/recording`;
     const statusCallbackUrl = `${publicBase}/webhooks/vobiz${secret}/status`;
 
@@ -157,9 +158,9 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
       if (!normalizedTo) {
         responseXml = '<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Hangup reason="rejected" />\n</Response>';
       } else if (isFromSipEndpoint || req.query.source === 'webrtc') {
-        // Option A: Browser WebRTC A-leg is connected -> Record dual legs & Dial B-leg customer directly with chosen DID
+        // Option A: Browser WebRTC A-leg is connected -> Record dual legs (recordSession="true") & Dial B-leg customer directly with chosen DID
         const recordXml = telephonyStore.compliance.recordingEnabled
-          ? `  <Record action="${escapeXml(recordingCallbackUrl)}" method="POST" startOnDialAnswer="true" redirect="false" maxLength="3600" fileFormat="mp3" callbackUrl="${escapeXml(recordingCallbackUrl)}" callbackMethod="POST" />\n`
+          ? `  <Record action="${escapeXml(recordingCallbackUrl)}" method="POST" recordSession="true" redirect="false" maxLength="3600" fileFormat="mp3" callbackUrl="${escapeXml(recordingCallbackUrl)}" callbackMethod="POST" />\n`
           : '';
         responseXml = `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n${recordXml}  <Dial callerId="${escapeXml(resolvedCallerId)}" timeout="30" action="${escapeXml(statusCallbackUrl)}" method="POST" callbackUrl="${escapeXml(statusCallbackUrl)}" callbackMethod="POST">\n    <Number>${escapeXml(normalizedTo)}</Number>\n  </Dial>\n</Response>`;
       } else {
@@ -170,7 +171,7 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
 
         if (realSipEp) {
           const recordXml = telephonyStore.compliance.recordingEnabled
-            ? `  <Record action="${escapeXml(recordingCallbackUrl)}" method="POST" startOnDialAnswer="true" redirect="false" maxLength="3600" fileFormat="mp3" callbackUrl="${escapeXml(recordingCallbackUrl)}" callbackMethod="POST" />\n`
+            ? `  <Record action="${escapeXml(recordingCallbackUrl)}" method="POST" recordSession="true" redirect="false" maxLength="3600" fileFormat="mp3" callbackUrl="${escapeXml(recordingCallbackUrl)}" callbackMethod="POST" />\n`
             : '';
           responseXml = `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n${recordXml}  <Dial timeout="30" callerId="${escapeXml(resolvedCallerId)}" action="${escapeXml(statusCallbackUrl)}" method="POST">\n    <User>${escapeXml(realSipEp.sipUri)}</User>\n  </Dial>\n</Response>`;
         } else {
@@ -353,10 +354,20 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
       call.status = finalStatus;
       call.endedAt = endedAtIso;
       call.hangupCause = cause;
+      if (req.body.HangupCauseCode !== undefined) call.hangupCauseCode = String(req.body.HangupCauseCode);
+      if (req.body.HangupSource) call.hangupSource = String(req.body.HangupSource);
+      if (req.body.ParentCallUUID) call.parentCallUuid = String(req.body.ParentCallUUID);
+      call.callerIdE164 = call.callerIdE164 || call.callerId || call.from;
       call.talkSeconds = finalStatus === 'completed' ? talkSeconds : 0;
       call.durationSec = call.talkSeconds;
       call.durationSeconds = call.talkSeconds;
       call.billsec = call.talkSeconds;
+
+      // Reconcile CDR cost/billsec & real wallet balance asynchronously ~3s after hangup
+      setTimeout(() => {
+        void provider?.syncCdrs?.().catch(() => undefined);
+        void provider?.getAccountBalance?.('INR').catch(() => undefined);
+      }, 3000);
 
       if (Number.isFinite(billedCostRaw) && billedCostRaw >= 0) {
         call.costInr = Number(billedCostRaw.toFixed(2));
@@ -432,6 +443,9 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
         call.status = 'in-progress';
         if (!call.answeredAt) {
           call.answeredAt = new Date().toISOString();
+          if (telephonyStore.compliance.recordingEnabled && call.vobizCallUuid) {
+            void provider?.startCallRecording?.(call.vobizCallUuid);
+          }
         }
       } else if (eventName.includes('ring')) {
         call.status = 'ringing';
@@ -472,26 +486,34 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
       call.recordingStatus = 'processing';
       io.emit('call:updated', call);
 
-      // Immediately fetch from Vobiz & validate WAV/MP3 quality on the server
+      // Retry fetching from Vobiz with backoff (0s, 3s, 6s) and validate quality on server
       if (provider?.fetchRecordingAudio) {
-        const audio = await provider.fetchRecordingAudio(call);
-        if (audio) {
-          call.recordingReady = true;
-          call.recordingStatus = 'ready';
-          call.recordingUrl = `/api/telephony/recordings/${call.callUuid}/stream`;
-          io.emit('call:recording_ready', { callUuid: call.callUuid, recordingUrl: call.recordingUrl });
-          io.emit('call:updated', call);
-          saveDatabase();
+        const delaysMs = [0, 3000, 6000];
+        for (const waitMs of delaysMs) {
+          if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+          const audio = await provider.fetchRecordingAudio(call);
+          if (audio) {
+            call.recordingReady = true;
+            call.recordingStatus = 'ready';
+            call.recordingUrl = `/api/telephony/recordings/${call.callUuid}/stream`;
+            io.emit('call:recording_ready', { callUuid: call.callUuid, recordingUrl: call.recordingUrl });
+            io.emit('call:updated', call);
+            saveDatabase();
+            return;
+          }
+          if (String(call.recordingStatus) === 'invalid') return;
         }
       }
     });
   };
 
   router.post('/answer', guard, handleAnswer);
+  router.post('/ring', guard, handleStatus);
   router.post('/hangup', guard, handleHangup);
   router.post('/status', guard, handleStatus);
   router.post('/recording', guard, handleRecording);
   router.post('/:secret/answer', guard, handleAnswer);
+  router.post('/:secret/ring', guard, handleStatus);
   router.post('/:secret/hangup', guard, handleHangup);
   router.post('/:secret/status', guard, handleStatus);
   router.post('/:secret/recording', guard, handleRecording);

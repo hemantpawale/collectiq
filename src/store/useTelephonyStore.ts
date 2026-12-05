@@ -132,13 +132,28 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
   setMicPermission: (micPermission) => set({ micPermission }),
   setConfig: ({ providerMode, numbers, assignedMobileNumber, canEditCallerId, walletBalanceInr, lowWalletWarningInr }) =>
     set((s) => {
+      let savedSelection = '';
+      try {
+        for (let i = 0; i < localStorage.length; i += 1) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith('solvance_last_caller_id_')) {
+            const val = localStorage.getItem(k) || '';
+            if (numbers.some((n) => n.number === val)) {
+              savedSelection = val;
+              break;
+            }
+          }
+        }
+      } catch {
+        // ignore storage read error
+      }
       const stillValid = s.callerId && numbers.some((n) => n.number === s.callerId);
       return {
         providerMode,
         numbers,
         assignedMobileNumber: assignedMobileNumber ?? null,
         canEditCallerId: canEditCallerId ?? true,
-        callerId: stillValid ? s.callerId : assignedMobileNumber || numbers[0]?.number || '',
+        callerId: stillValid ? s.callerId : assignedMobileNumber || savedSelection || numbers[0]?.number || '',
         walletBalanceInr: walletBalanceInr ?? s.walletBalanceInr,
         lowWalletWarningInr: lowWalletWarningInr ?? s.lowWalletWarningInr,
       };

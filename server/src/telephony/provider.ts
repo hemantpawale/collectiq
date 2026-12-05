@@ -7,16 +7,31 @@ import {
   detectAudioContainer,
   readStoredRecording,
   saveRecordingFile,
+  uploadRecordingPersistent,
   validateRecordingAudio,
 } from './recordingService.ts';
 import { telephonyStore } from './store.ts';
-import { SipEndpoint, TelephonyCallRecord, TelephonyProviderMode } from './types.ts';
+import { SipEndpoint, TelephonyCallRecord, TelephonyProviderMode, VobizNumber } from './types.ts';
+
+export function deriveRegionFromE164(e164: string): string {
+  const d = e164.replace(/\D/g, '');
+  if (d.startsWith('9180')) return 'Karnataka';
+  if (d.startsWith('9179')) return 'Gujarat';
+  if (d.startsWith('9122') || d.startsWith('9120')) return 'Maharashtra';
+  if (d.startsWith('9111')) return 'Delhi NCR';
+  if (d.startsWith('9144')) return 'Tamil Nadu';
+  if (d.startsWith('9140')) return 'Telangana';
+  if (d.startsWith('9133')) return 'West Bengal';
+  return 'India';
+}
 
 export interface PlaceCallInput {
   from: string;
   to: string;
   answerUrl: string;
   hangupUrl: string;
+  ringUrl?: string;
+  fallbackUrl?: string;
   accountId?: string;
   accountNumber?: string;
   customerName?: string;
@@ -87,6 +102,8 @@ export interface TelephonyProvider {
   getAccountBalance(currency?: string): Promise<AccountBalanceDetails>;
   getTransactions(): Promise<VobizTransaction[]>;
   getPurchasedNumbers(): Promise<Array<{ number: string; alias?: string; region?: string; active: boolean }>>;
+  syncDids?(): Promise<VobizNumber[]>;
+  attachDidToApp?(e164: string): Promise<VobizNumber | null>;
   setupApplication(answerUrl: string, hangupUrl: string): Promise<{ applicationId: string; message: string }>;
   ensureVobizProvisioned?(publicBaseUrl: string): Promise<void>;
   listRemoteEndpoints?(): Promise<RemoteVobizEndpoint[]>;
@@ -95,7 +112,7 @@ export interface TelephonyProvider {
 
 export class VobizProvider implements TelephonyProvider {
   readonly mode = 'vobiz' as const;
-  private baseUrl = 'https://api.vobiz.ai';
+  private baseUrl = (process.env.VOBIZ_BASE_URL || 'https://api.vobiz.ai').replace(/\/api\/v1\/?$/, '').replace(/\/$/, '');
   private authId = (process.env.VOBIZ_AUTH_ID || '').trim();
   private authToken = (process.env.VOBIZ_AUTH_TOKEN || '').trim();
   private io?: SocketIOServer;
@@ -138,6 +155,8 @@ export class VobizProvider implements TelephonyProvider {
           answer_method: 'POST',
           hangup_url: input.hangupUrl,
           hangup_method: 'POST',
+          ...(input.ringUrl ? { ring_url: input.ringUrl, ring_method: 'POST' } : {}),
+          ...(input.fallbackUrl ? { fallback_url: input.fallbackUrl, fallback_method: 'POST' } : {}),
         }),
       },
     );
@@ -267,13 +286,16 @@ export class VobizProvider implements TelephonyProvider {
   async startCallRecording(callUuid: string): Promise<void> {
     if (!callUuid || callUuid.startsWith('webrtc-')) return;
     const publicBase = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
-    const secret = process.env.VOBIZ_WEBHOOK_SECRET ? `/${process.env.VOBIZ_WEBHOOK_SECRET}` : '';
+    const secret = (process.env.WEBHOOK_SECRET || process.env.VOBIZ_WEBHOOK_SECRET)
+      ? `/${process.env.WEBHOOK_SECRET || process.env.VOBIZ_WEBHOOK_SECRET}`
+      : '';
     try {
       await this.request(`/api/v1/Account/${this.authId}/Call/${encodeURIComponent(callUuid)}/Record/`, {
         method: 'POST',
         body: JSON.stringify({
           time_limit: 3600,
           file_format: 'mp3',
+          record_channel_type: 'stereo',
           ...(publicBase
             ? {
                 callback_url: `${publicBase}/webhooks/vobiz${secret}/recording`,
@@ -282,8 +304,18 @@ export class VobizProvider implements TelephonyProvider {
             : {}),
         }),
       });
-    } catch {
-      // Recording may already have started via <Record> XML or call already ended
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (/not enabled|recording disabled|403/i.test(msg)) {
+        const call = telephonyStore.calls.find(
+          (c) => c.callUuid === callUuid || c.vobizCallUuid === callUuid,
+        );
+        if (call) {
+          call.recordingStatus = 'invalid';
+          call.recordingValidationError = 'Recording is not enabled on the Vobiz account; contact Vobiz support';
+          saveDatabase();
+        }
+      }
     }
   }
 
@@ -384,7 +416,14 @@ export class VobizProvider implements TelephonyProvider {
     }
 
     const storedPath = saveRecordingFile(call.callUuid, buffer, detected.ext);
+    const cloudUpload = await uploadRecordingPersistent(call.callUuid, buffer, detected.ext);
+    if (cloudUpload?.url) {
+      call.remoteRecordingUrl = cloudUpload.url;
+    }
     call.recordingPath = storedPath;
+    call.recordingDuration = validation.durationSec;
+    call.recordingChannels = validation.channels;
+    call.recordingSizeBytes = buffer.length;
     call.recordingStatus = 'ready';
     call.recordingReady = true;
     call.recordingValidationError = undefined;
@@ -441,10 +480,12 @@ export class VobizProvider implements TelephonyProvider {
     agentId: string,
     agentName: string,
   ): Promise<SipEndpoint> {
+    // VOBIZ enforces strictly alphanumeric SIP endpoint usernames (no underscores/hyphens)
+    const cleanUsername = username.replace(/[^a-zA-Z0-9]/g, '') || `solvance${Date.now().toString().slice(-6)}`;
     const payload: Record<string, unknown> = {
-      username,
+      username: cleanUsername,
       password,
-      alias: agentName || username,
+      alias: agentName || cleanUsername,
     };
     if (telephonyStore.applicationId && telephonyStore.applicationId !== 'app-solvance-main') {
       payload.app_id = telephonyStore.applicationId;
@@ -460,9 +501,9 @@ export class VobizProvider implements TelephonyProvider {
     const ep: SipEndpoint = {
       id: `ep-${Date.now()}`,
       endpointId: res.endpoint_id || `vbz-ep-${Date.now()}`,
-      username: res.username || username,
+      username: res.username || cleanUsername,
       password: encryptSecret(password),
-      sipUri: res.sip_uri || `sip:${res.username || username}@registrar.vobiz.ai`,
+      sipUri: res.sip_uri || `sip:${res.username || cleanUsername}@registrar.vobiz.ai`,
       agentId,
       agentName,
       registered: false,
@@ -485,7 +526,7 @@ export class VobizProvider implements TelephonyProvider {
   async testConnection(): Promise<{ ok: boolean; message: string; latencyMs: number }> {
     const start = Date.now();
     try {
-      await this.request(`/api/v1/Account/${this.authId}/`);
+      await this.request(`/api/v1/Account/${this.authId}/balance/INR`);
       return { ok: true, message: 'Connected to Vobiz REST API', latencyMs: Date.now() - start };
     } catch (err) {
       return {
@@ -502,6 +543,7 @@ export class VobizProvider implements TelephonyProvider {
         objects?: Array<{
           uuid?: string;
           call_uuid?: string;
+          parent_call_uuid?: string;
           billsec?: number;
           duration?: number;
           total_cost?: number | string;
@@ -510,27 +552,43 @@ export class VobizProvider implements TelephonyProvider {
           answer_time?: string;
           end_time?: string;
           hangup_cause?: string;
+          hangup_cause_code?: string | number;
+          hangup_source?: string;
         }>;
       }>(`/api/v1/Account/${this.authId}/cdr?limit=50`).catch(() => ({ objects: [] })),
       this.request<{
-        objects?: Array<{ call_uuid?: string; recording_url?: string }>;
+        objects?: Array<{
+          call_uuid?: string;
+          recording_id?: string;
+          recording_url?: string;
+          recording_duration_ms?: number;
+        }>;
       }>(`/api/v1/Account/${this.authId}/Recording/?limit=50`).catch(() => ({ objects: [] })),
     ]);
 
     const rows = cdrRes.objects || [];
-    const recMap = new Map<string, string>();
+    const recMap = new Map<string, { url: string; id?: string; durationSec?: number }>();
     for (const r of recRes.objects || []) {
       if (r.call_uuid && r.recording_url) {
-        recMap.set(r.call_uuid, r.recording_url);
+        recMap.set(r.call_uuid, {
+          url: r.recording_url,
+          id: r.recording_id,
+          durationSec: typeof r.recording_duration_ms === 'number' ? Math.round(r.recording_duration_ms / 1000) : undefined,
+        });
       }
     }
 
     let updated = 0;
     for (const row of rows) {
       const uid = row.call_uuid || row.uuid;
+      const parentUid = row.parent_call_uuid;
       if (!uid) continue;
       const existing = telephonyStore.calls.find(
-        (c) => c.callUuid === uid || c.vobizCallUuid === uid || c.sipCallId === uid,
+        (c) =>
+          c.callUuid === uid ||
+          c.vobizCallUuid === uid ||
+          c.sipCallId === uid ||
+          (parentUid && (c.callUuid === parentUid || c.vobizCallUuid === parentUid)),
       );
       if (!existing) continue;
 
@@ -543,6 +601,9 @@ export class VobizProvider implements TelephonyProvider {
       if (row.answer_time) existing.answeredAt = row.answer_time;
       if (row.end_time) existing.endedAt = row.end_time;
       if (row.hangup_cause) existing.hangupCause = row.hangup_cause;
+      if (row.hangup_cause_code !== undefined) existing.hangupCauseCode = String(row.hangup_cause_code);
+      if (row.hangup_source) existing.hangupSource = row.hangup_source;
+      if (parentUid) existing.parentCallUuid = parentUid;
 
       const rawCost = Number(row.total_cost ?? row.cost ?? row.total_amount);
       if (Number.isFinite(rawCost) && rawCost >= 0) {
@@ -558,9 +619,11 @@ export class VobizProvider implements TelephonyProvider {
         existing.status = 'completed';
       }
 
-      const recUrl = recMap.get(uid);
-      if (recUrl) {
-        existing.remoteRecordingUrl = recUrl;
+      const recMeta = recMap.get(uid) || (parentUid ? recMap.get(parentUid) : undefined);
+      if (recMeta) {
+        existing.remoteRecordingUrl = recMeta.url;
+        if (recMeta.id) existing.recordingId = recMeta.id;
+        if (recMeta.durationSec !== undefined) existing.recordingDuration = recMeta.durationSec;
         if (existing.recordingStatus !== 'ready' && existing.recordingStatus !== 'invalid') {
           existing.recordingStatus = 'processing';
         }
@@ -725,10 +788,11 @@ export class VobizProvider implements TelephonyProvider {
 
     if (appId) {
       telephonyStore.applicationId = appId;
-      // Attach any unlinked remote endpoints to Solvance-Voice-App so WebRTC calls route here
+      // Attach any remote endpoints whose application isn't already linked to Solvance-Voice-App
       const remoteEps = await this.listRemoteEndpoints().catch(() => []);
       for (const ep of remoteEps) {
-        if (!ep.applicationId || ep.applicationId === appId) {
+        const linkedToApp = ep.applicationId && (ep.applicationId === appId || ep.applicationId.includes(appId));
+        if (!linkedToApp) {
           await this.request(`/api/v1/Account/${this.authId}/Endpoint/${encodeURIComponent(ep.endpointId)}/`, {
             method: 'POST',
             body: JSON.stringify({ app_id: appId }),
@@ -743,10 +807,101 @@ export class VobizProvider implements TelephonyProvider {
     };
   }
 
+  async syncDids(): Promise<VobizNumber[]> {
+    const purchased = await this.getPurchasedNumbers();
+    const nowIso = new Date().toISOString();
+    const activeSet = new Set(purchased.filter((p) => p.active).map((p) => p.number));
+
+    const existingMap = new Map<string, VobizNumber>();
+    for (const n of telephonyStore.numbers) {
+      const e164 = normalizeToE164(n.number) || n.number;
+      existingMap.set(e164, n);
+    }
+
+    // Mark existing DIDs that are no longer active on VOBIZ as inactive (never hard-delete)
+    for (const [e164, rec] of existingMap.entries()) {
+      if (!activeSet.has(e164)) {
+        rec.status = 'inactive';
+        rec.active = false;
+        rec.lastSyncedAt = nowIso;
+      }
+    }
+
+    // Upsert active DIDs from VOBIZ
+    const resultList: VobizNumber[] = [];
+    for (let i = 0; i < purchased.length; i += 1) {
+      const p = purchased[i];
+      if (!p.active) continue;
+      const region = p.region || deriveRegionFromE164(p.number);
+      const existing = existingMap.get(p.number);
+      if (existing) {
+        existing.e164 = p.number;
+        existing.number = p.number;
+        existing.region = region;
+        existing.label = `${p.number} (${region})`;
+        existing.status = 'active';
+        existing.active = true;
+        existing.lastSyncedAt = nowIso;
+        resultList.push(existing);
+      } else {
+        const item: VobizNumber = {
+          id: `did-${Date.now()}-${i}`,
+          e164: p.number,
+          number: p.number,
+          label: `${p.number} (${region})`,
+          region,
+          status: 'active',
+          campaignDefault: 'Default',
+          groupDefault: 'HQ',
+          applicationId: telephonyStore.applicationId,
+          attachedToApp: Boolean(telephonyStore.applicationId && telephonyStore.applicationId !== 'app-solvance-main'),
+          isActiveInApp: true,
+          isDefault: resultList.length === 0 && !Array.from(existingMap.values()).some((x) => x.isDefault),
+          lastSyncedAt: nowIso,
+          active: true,
+        };
+        resultList.push(item);
+      }
+    }
+
+    // Preserve inactive records for audit history
+    for (const rec of existingMap.values()) {
+      if (rec.status === 'inactive' && !resultList.some((x) => x.number === rec.number)) {
+        resultList.push(rec);
+      }
+    }
+    telephonyStore.numbers = resultList;
+    saveDatabase();
+    return resultList;
+  }
+
+  async attachDidToApp(e164: string): Promise<VobizNumber | null> {
+    const norm = normalizeToE164(e164);
+    if (!norm) return null;
+    const digits = norm.replace(/\D/g, '');
+    const appId = telephonyStore.applicationId;
+    if (appId && appId !== 'app-solvance-main') {
+      await this.request(`/api/v1/Account/${this.authId}/Number/${encodeURIComponent(digits)}/`, {
+        method: 'POST',
+        body: JSON.stringify({ app_id: appId }),
+      }).catch(() => undefined);
+    }
+    const found = telephonyStore.numbers.find((n) => n.number === norm || n.e164 === norm) || null;
+    if (found) {
+      found.attachedToApp = true;
+      found.applicationId = appId;
+      found.lastSyncedAt = new Date().toISOString();
+      saveDatabase();
+    }
+    return found;
+  }
+
   async ensureVobizProvisioned(publicBaseUrl: string): Promise<void> {
     if (!this.authId || !this.authToken) return;
     const base = publicBaseUrl.replace(/\/$/, '');
-    const secret = process.env.VOBIZ_WEBHOOK_SECRET ? `/${process.env.VOBIZ_WEBHOOK_SECRET}` : '';
+    const secret = (process.env.WEBHOOK_SECRET || process.env.VOBIZ_WEBHOOK_SECRET)
+      ? `/${process.env.WEBHOOK_SECRET || process.env.VOBIZ_WEBHOOK_SECRET}`
+      : '';
 
     try {
       if (base.startsWith('https://')) {
@@ -757,17 +912,10 @@ export class VobizProvider implements TelephonyProvider {
       }
 
       const appId = telephonyStore.applicationId;
-      // Attach purchased DIDs to Solvance-Voice-App so inbound calls also route to webhooks
+      await this.syncDids();
       if (appId && appId !== 'app-solvance-main') {
-        const nums = await this.getPurchasedNumbers().catch(() => []);
-        for (const n of nums) {
-          const digits = n.number.replace(/\D/g, '');
-          if (digits) {
-            await this.request(`/api/v1/Account/${this.authId}/Number/${encodeURIComponent(digits)}/`, {
-              method: 'POST',
-              body: JSON.stringify({ app_id: appId }),
-            }).catch(() => undefined);
-          }
+        for (const n of telephonyStore.numbers.filter((x) => x.active)) {
+          await this.attachDidToApp(n.number);
         }
       }
 
@@ -776,10 +924,8 @@ export class VobizProvider implements TelephonyProvider {
       );
       if (realLocal.length === 0) {
         const remoteEps = await this.listRemoteEndpoints().catch(() => []);
-        const reusable = remoteEps.find(
-          (e) => e.username.startsWith('solvance_sa') || e.username.startsWith('solvance'),
-        );
-        const generatedPass = `Sv#${Math.random().toString(36).slice(2, 10)}A1`;
+        const reusable = remoteEps.find((e) => e.username.startsWith('solvance'));
+        const generatedPass = `Sv${Math.random().toString(36).slice(2, 10)}A1`;
         if (reusable) {
           await this.request(
             `/api/v1/Account/${this.authId}/Endpoint/${encodeURIComponent(reusable.endpointId)}/`,
@@ -804,8 +950,9 @@ export class VobizProvider implements TelephonyProvider {
           });
           saveDatabase();
         } else {
-          const uname = `solvance_sa_${Date.now().toString().slice(-5)}`;
-          await this.createEndpoint(uname, generatedPass, 'usr-0', 'Super Admin').catch(() => undefined);
+          // Alphanumeric ONLY (VOBIZ rejects underscores with 400)
+          const uname = `solvancesa${Date.now().toString().slice(-4)}`;
+          await this.createEndpoint(uname, generatedPass, 'usr-0', 'Super Admin');
         }
       }
       console.log('[Vobiz] Auto-provisioning complete (App + Endpoints + DIDs).');

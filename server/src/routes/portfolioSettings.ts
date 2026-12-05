@@ -629,6 +629,16 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
           entityId: portfolioRef.id,
           detailsJson: { totalRows: rows.length, successRows: job.successRows, failedRows: job.failedRows },
         });
+        mockDb.history.unshift({
+          id: `his-pf-${Date.now()}`,
+          accountNumber: portfolioRef.code,
+          customerName: portfolioRef.name,
+          actor: req.user?.name || 'Admin',
+          actorRole: req.user?.role || 'Admin',
+          type: 'Allocation',
+          summary: `Portfolio batch "${portfolioRef.name}" (${mode}): imported ${job.successRows} account(s) from ${fileName}`,
+          timestamp: now,
+        });
         saveDatabase();
       }
     };
