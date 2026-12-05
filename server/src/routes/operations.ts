@@ -1,8 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { mockDb } from '../data/mockDb.ts';
+import { saveDatabase } from '../data/persistence.ts';
 import { telephonyStore } from '../telephony/store.ts';
-import { authenticate, requireRole, sanitizeString } from '../middleware/auth.ts';
+import { canAccessCallRecord } from '../telephony/access.ts';
+import { normalizeToE164 } from '../telephony/phone.ts';
+import { authenticate, AuthedRequest, requireRole, sanitizeString } from '../middleware/auth.ts';
 import { isSimulatorEnabled, setSimulatorEnabled } from '../socket/realtime.ts';
 
 const router = Router();
@@ -144,7 +147,7 @@ router.get('/payments', authenticate, (_req, res) => {
 });
 
 // Reports
-router.get('/reports', authenticate, (req, res) => {
+router.get('/reports', authenticate, (req: AuthedRequest, res) => {
   const type = sanitizeString(req.query.type) || 'dpd-summary';
   const preset = sanitizeString(req.query.preset) || '30d';
   const cutoffDays = preset === 'today' ? 1 : preset === '7d' ? 7 : 30;
@@ -152,7 +155,7 @@ router.get('/reports', authenticate, (req, res) => {
 
   if (type === 'calling-report') {
     const telephonyRows = telephonyStore.calls
-      .filter((c) => !c.startedAt || c.startedAt >= cutoffIso)
+      .filter((c) => canAccessCallRecord(req.user, c) && (!c.startedAt || c.startedAt >= cutoffIso))
       .map((c) => ({
         callUuid: c.callUuid,
         startedAt: c.startedAt.slice(0, 19).replace('T', ' '),
@@ -197,19 +200,19 @@ router.get('/history', authenticate, (req, res) => {
   res.json({ history: items });
 });
 
-// Admin Live Data Simulator Toggle (dev-only)
-router.get('/admin/simulator', authenticate, requireRole('Admin', 'Manager'), (_req, res) => {
+// Admin Live Data Simulator Toggle (Super Admin only)
+router.get('/admin/simulator', authenticate, requireRole('Super Admin', 'Admin', 'Manager'), (_req, res) => {
   res.json({ enabled: isSimulatorEnabled() });
 });
 
-router.post('/admin/simulator/toggle', authenticate, requireRole('Admin'), (req, res) => {
+router.post('/admin/simulator/toggle', authenticate, requireRole('Super Admin'), (req, res) => {
   const next = typeof req.body?.enabled === 'boolean' ? req.body.enabled : !isSimulatorEnabled();
   setSimulatorEnabled(next);
   res.json({ enabled: isSimulatorEnabled() });
 });
 
-// Admin users CRUD
-router.get('/admin/users', authenticate, requireRole('Admin', 'Manager'), (_req, res) => {
+// Admin users CRUD (Super Admin exclusive for create/edit/delete & mobile number assignment)
+router.get('/admin/users', authenticate, requireRole('Super Admin', 'Admin', 'Manager'), (_req, res) => {
   res.json({
     users: mockDb.users.map(({ passwordHash: _, ...safe }) => safe),
   });
@@ -218,11 +221,12 @@ router.get('/admin/users', authenticate, requireRole('Admin', 'Manager'), (_req,
 const createUserSchema = z.object({
   name: z.string().min(2),
   email: z.string().email(),
-  role: z.enum(['Admin', 'Manager', 'Agent', 'FOS']),
+  role: z.enum(['Super Admin', 'Admin', 'Manager', 'Agent', 'FOS']),
   team: z.string().min(2),
+  assignedMobileNumber: z.string().optional(),
 });
 
-router.post('/admin/users', authenticate, requireRole('Admin'), (req, res) => {
+router.post('/admin/users', authenticate, requireRole('Super Admin'), (req, res) => {
   const parsed = createUserSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid user details' });
@@ -233,6 +237,16 @@ router.post('/admin/users', authenticate, requireRole('Admin'), (req, res) => {
     res.status(409).json({ error: 'Email already exists' });
     return;
   }
+  let assignedMobileNumber: string | undefined;
+  if (parsed.data.assignedMobileNumber && parsed.data.assignedMobileNumber.trim()) {
+    const norm = normalizeToE164(parsed.data.assignedMobileNumber);
+    if (!norm) {
+      res.status(400).json({ error: 'Invalid assigned mobile number (use 10-digit or E.164 format)' });
+      return;
+    }
+    assignedMobileNumber = norm;
+  }
+
   const initials = parsed.data.name
     .split(' ')
     .map((p) => p[0])
@@ -246,42 +260,63 @@ router.post('/admin/users', authenticate, requireRole('Admin'), (req, res) => {
     passwordHash: mockDb.users[0].passwordHash,
     role: parsed.data.role,
     status: 'Available' as const,
+    appearance: 'light' as const,
     team: sanitizeString(parsed.data.team),
+    assignedMobileNumber,
     avatarInitials: initials,
     active: true,
     lastLogin: new Date().toISOString(),
   };
   mockDb.users.push(newUser);
+  saveDatabase();
   const { passwordHash: _, ...safe } = newUser;
   res.status(201).json({ user: safe });
 });
 
-router.patch('/admin/users/:id', authenticate, requireRole('Admin'), (req, res) => {
+router.patch('/admin/users/:id', authenticate, requireRole('Super Admin'), (req, res) => {
   const user = mockDb.users.find((u) => u.id === req.params.id);
   if (!user) {
     res.status(404).json({ error: 'User not found' });
     return;
   }
+  if (typeof req.body.name === 'string' && req.body.name.trim().length >= 2) {
+    user.name = sanitizeString(req.body.name);
+  }
   if (typeof req.body.active === 'boolean') user.active = req.body.active;
-  if (req.body.role && ['Admin', 'Manager', 'Agent', 'FOS'].includes(req.body.role)) {
+  if (req.body.role && ['Super Admin', 'Admin', 'Manager', 'Agent', 'FOS'].includes(req.body.role)) {
     user.role = req.body.role;
   }
   if (typeof req.body.team === 'string') user.team = sanitizeString(req.body.team);
+  if (req.body.assignedMobileNumber !== undefined) {
+    const raw = String(req.body.assignedMobileNumber || '').trim();
+    if (!raw) {
+      user.assignedMobileNumber = undefined;
+    } else {
+      const norm = normalizeToE164(raw);
+      if (!norm) {
+        res.status(400).json({ error: 'Invalid assigned mobile number (use 10-digit or E.164 format)' });
+        return;
+      }
+      user.assignedMobileNumber = norm;
+    }
+  }
+  saveDatabase();
   const { passwordHash: _, ...safe } = user;
   res.json({ user: safe });
 });
 
-router.delete('/admin/users/:id', authenticate, requireRole('Admin'), (req, res) => {
+router.delete('/admin/users/:id', authenticate, requireRole('Super Admin'), (req, res) => {
   const idx = mockDb.users.findIndex((u) => u.id === req.params.id);
   if (idx === -1) {
     res.status(404).json({ error: 'User not found' });
     return;
   }
-  if (mockDb.users[idx].email === 'admin@demo.com') {
-    res.status(400).json({ error: 'Cannot delete primary demo admin' });
+  if (mockDb.users[idx].email === 'superadmin@demo.com') {
+    res.status(400).json({ error: 'Cannot delete primary Super Admin account' });
     return;
   }
   mockDb.users.splice(idx, 1);
+  saveDatabase();
   res.json({ deleted: true });
 });
 

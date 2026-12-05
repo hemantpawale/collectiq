@@ -12,6 +12,7 @@ import {
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge, Button, Card, FloatingInput } from '@/components/ui/Primitives';
 import { apiFetch } from '@/services/api';
+import { useAuthStore } from '@/store/useAuthStore';
 import { useUIStore } from '@/store/useUIStore';
 
 interface EndpointItem {
@@ -55,6 +56,8 @@ interface CampaignItem {
 }
 
 export function TelephonySettingsPage() {
+  const currentUser = useAuthStore((s) => s.user);
+  const isSuperAdmin = currentUser?.role === 'Super Admin';
   const addToast = useUIStore((s) => s.addToast);
   const [health, setHealth] = useState<{
     providerMode: string;
@@ -208,6 +211,23 @@ export function TelephonySettingsPage() {
         breadcrumbs={['Telephony', 'Settings']}
         onRefresh={() => void load()}
       />
+
+      {!isSuperAdmin && (
+        <Card className="flex flex-wrap items-center justify-between gap-3 border-primary/20 bg-primary-soft p-4">
+          <div>
+            <p className="text-xs font-bold text-text">
+              Your Assigned Mobile Number:{' '}
+              <span className="font-mono text-primary">
+                {currentUser?.assignedMobileNumber || 'Not assigned'}
+              </span>
+            </p>
+            <p className="mt-0.5 text-xs text-text-secondary">
+              To update or change your assigned mobile number, please contact your Super Admin.
+            </p>
+          </div>
+          <Badge variant="info">Read-Only</Badge>
+        </Card>
+      )}
 
       {/* Health & Dev Simulator */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
@@ -423,8 +443,8 @@ export function TelephonySettingsPage() {
                   />
                 </div>
               </div>
-              <Button type="submit" size="sm" className="col-span-2">
-                Save Compliance &amp; Safeguards
+              <Button type="submit" size="sm" className="col-span-2" disabled={!isSuperAdmin}>
+                {isSuperAdmin ? 'Save Compliance & Safeguards' : 'Super Admin Only'}
               </Button>
             </form>
           )}

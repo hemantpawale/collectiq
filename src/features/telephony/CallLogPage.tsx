@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Download, FileSpreadsheet, Play, PhoneIncoming, PhoneOutgoing, Search } from 'lucide-react';
+import { Download, FileSpreadsheet, FileText, Play, PhoneIncoming, PhoneOutgoing, Search } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge, Button, Card, Skeleton } from '@/components/ui/Primitives';
 import { apiFetch } from '@/services/api';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useUIStore } from '@/store/useUIStore';
 import { TelephonyCall } from '@/store/useTelephonyStore';
-import { exportToCsv, exportToExcel } from '@/lib/utils';
+import { exportToCsv, exportToExcel, exportToPdf } from '@/lib/utils';
 
 interface TelephonyReport {
   summary: {
@@ -70,6 +70,33 @@ export function CallLogPage() {
     } catch (err) {
       addToast({
         title: 'Playback blocked',
+        description: err instanceof Error ? err.message : 'Permission denied',
+        variant: 'error',
+      });
+    }
+  };
+
+  const handleDownloadRecording = async (callUuid: string) => {
+    try {
+      const res = await fetch(`/api/telephony/recordings/${encodeURIComponent(callUuid)}/stream`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'Unable to download recording');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${callUuid}.wav`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      addToast({
+        title: 'Download failed',
         description: err instanceof Error ? err.message : 'Permission denied',
         variant: 'error',
       });
@@ -172,6 +199,9 @@ export function CallLogPage() {
             <Button variant="outline" size="sm" onClick={() => exportToExcel(exportRows, 'solvance-call-logs', 'CallLogs')}>
               <FileSpreadsheet className="h-3.5 w-3.5 text-success-fg" /> XLSX
             </Button>
+            <Button size="sm" onClick={() => exportToPdf(exportRows, 'Call Logs & Recordings', 'solvance-call-logs')}>
+              <FileText className="h-3.5 w-3.5" /> PDF
+            </Button>
           </div>
         </div>
       </Card>
@@ -244,15 +274,16 @@ export function CallLogPage() {
                           >
                             <Play className="h-3 w-3" /> Play
                           </Button>
-                          {user?.role === 'Admin' && (
-                            <a
-                              href={`/api/telephony/recordings/${encodeURIComponent(c.callUuid)}/stream`}
-                              download={`${c.callUuid}.wav`}
-                              className="inline-flex min-h-[36px] items-center rounded-lg border border-border px-2 hover:bg-bg-muted"
+                          {(user?.role === 'Super Admin' || user?.role === 'Admin') && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => void handleDownloadRecording(c.callUuid)}
                               title="Download WAV"
+                              aria-label={`Download recording ${c.callUuid}`}
                             >
                               <Download className="h-3.5 w-3.5" />
-                            </a>
+                            </Button>
                           )}
                         </div>
                       ) : (

@@ -1,4 +1,4 @@
-export type Role = 'Admin' | 'Manager' | 'Agent' | 'FOS';
+export type Role = 'Super Admin' | 'Admin' | 'Manager' | 'Agent' | 'FOS';
 
 export type AgentStatus = 'Available' | 'Break' | 'Offline';
 
@@ -13,6 +13,7 @@ export interface User {
   status: AgentStatus;
   appearance?: 'light' | 'dark' | 'system';
   team: string;
+  assignedMobileNumber?: string;
   avatarInitials: string;
   active: boolean;
   lastLogin: string;
@@ -26,6 +27,7 @@ export interface SafeUser {
   status: AgentStatus;
   appearance?: 'light' | 'dark' | 'system';
   team: string;
+  assignedMobileNumber?: string;
   avatarInitials: string;
   active: boolean;
   lastLogin: string;

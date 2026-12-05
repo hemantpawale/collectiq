@@ -59,6 +59,19 @@ const passwordHash = bcrypt.hashSync('Demo@12345', 8);
 
 const seededUsers: User[] = [
   {
+    id: 'usr-0',
+    name: 'Super Admin',
+    email: 'superadmin@demo.com',
+    passwordHash,
+    role: 'Super Admin',
+    status: 'Available',
+    team: 'Platform HQ',
+    assignedMobileNumber: '+918064272029',
+    avatarInitials: 'SA',
+    active: true,
+    lastLogin: new Date(Date.now() - 1000 * 60 * 5).toISOString(),
+  },
+  {
     id: 'usr-1',
     name: 'Aarav Mehta',
     email: 'admin@demo.com',
@@ -66,6 +79,7 @@ const seededUsers: User[] = [
     role: 'Admin',
     status: 'Available',
     team: 'Operations HQ',
+    assignedMobileNumber: '+918064272029',
     avatarInitials: 'AM',
     active: true,
     lastLogin: new Date(Date.now() - 1000 * 60 * 14).toISOString(),

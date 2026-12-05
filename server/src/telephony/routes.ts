@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { mockDb } from '../data/mockDb.ts';
 import { saveDatabase } from '../data/persistence.ts';
 import { authenticate, AuthedRequest, requireRole, sanitizeString } from '../middleware/auth.ts';
+import { canAccessCallRecord } from './access.ts';
 import { decryptSecret } from './crypto.ts';
 import { maskPhoneNumber, normalizeToE164 } from './phone.ts';
 import { TelephonyProvider } from './provider.ts';
@@ -90,6 +91,25 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
         !['+918045681001', '+918045681002', '+912248902200'].includes(n.number),
     );
 
+    const isSuperAdmin = user?.role === 'Super Admin';
+    const assignedNumber = user?.assignedMobileNumber ? normalizeToE164(user.assignedMobileNumber) : null;
+
+    const finalNumbers = isSuperAdmin
+      ? [...configuredNumbers, ...activeStored]
+      : assignedNumber
+        ? [
+            {
+              id: 'assigned-did',
+              number: assignedNumber,
+              label: 'Assigned Mobile Number (Read-Only)',
+              campaignDefault: 'Assigned',
+              groupDefault: user?.team || 'HQ',
+              applicationId: telephonyStore.applicationId,
+              active: true,
+            },
+          ]
+        : [];
+
     res.json({
       providerMode: provider.mode,
       wssUrl: process.env.VOBIZ_WSS_URL || 'wss://registrar.vobiz.ai:8089/ws',
@@ -102,7 +122,9 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
           }
         : null,
       walletBalanceInr: telephonyStore.walletBalanceInr,
-      numbers: [...configuredNumbers, ...activeStored],
+      numbers: finalNumbers,
+      assignedMobileNumber: assignedNumber,
+      canEditCallerId: isSuperAdmin,
       compliance: telephonyStore.compliance,
     });
   });
@@ -225,12 +247,21 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       ? mockDb.accounts.find((a) => a.id === parsed.data.accountId || a.accountNumber === parsed.data.accountId)
       : mockDb.accounts.find((a) => normalizeToE164(a.phone) === check.e164);
 
+    if (user?.role === 'Admin' && !user.assignedMobileNumber) {
+      res.status(403).json({
+        error: 'No mobile number assigned to your account. To update or change your assigned mobile number, please contact your Super Admin.',
+      });
+      return;
+    }
+
     const callerId =
-      parsed.data.from ||
-      telephonyStore.numbers.find((n) => n.campaignDefault === account?.campaign)?.number ||
-      process.env.VOBIZ_CALLER_ID ||
-      telephonyStore.numbers[0]?.number ||
-      '+918045681001';
+      user?.role === 'Admin' && user.assignedMobileNumber
+        ? user.assignedMobileNumber
+        : parsed.data.from ||
+          telephonyStore.numbers.find((n) => n.campaignDefault === account?.campaign)?.number ||
+          process.env.VOBIZ_CALLER_ID ||
+          telephonyStore.numbers[0]?.number ||
+          '+918045681001';
 
     const publicBase = process.env.PUBLIC_BASE_URL || 'http://localhost:3000';
     const secret = process.env.VOBIZ_WEBHOOK_SECRET ? `/${process.env.VOBIZ_WEBHOOK_SECRET}` : '';
@@ -477,13 +508,14 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     res.status(201).json({ call: record });
   });
 
-  // Call history & live calls
-  router.get('/calls', authenticate, (req, res) => {
+  // Call history & live calls (scoped by RBAC)
+  router.get('/calls', authenticate, (req: AuthedRequest, res) => {
     const direction = sanitizeString(req.query.direction);
     const status = sanitizeString(req.query.status);
     const search = sanitizeString(req.query.search).toLowerCase();
 
     const items = telephonyStore.calls.filter((c) => {
+      if (!canAccessCallRecord(req.user, c)) return false;
       if (direction && direction !== 'all' && c.direction !== direction) return false;
       if (status && status !== 'all' && c.status !== status) return false;
       if (
@@ -507,8 +539,8 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       res.status(404).json({ error: 'Recording not found' });
       return;
     }
-    if (req.user?.role === 'Agent' && call.agentId && call.agentId !== req.user.sub) {
-      res.status(403).json({ error: 'Agents can only play their own call recordings' });
+    if (!canAccessCallRecord(req.user, call)) {
+      res.status(403).json({ error: 'You can only access recordings for your own assigned number and account' });
       return;
     }
     telephonyStore.recordAudit(req.user?.name || 'User', 'PLAY_RECORDING', call.callUuid);
@@ -557,7 +589,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     res.json({ endpoints: telephonyStore.endpoints, numbers: telephonyStore.numbers });
   });
 
-  router.post('/endpoints', authenticate, requireRole('Admin', 'Manager'), async (req, res) => {
+  router.post('/endpoints', authenticate, requireRole('Super Admin'), async (req, res) => {
     const schema = z.object({
       username: z.string().min(3),
       password: z.string().min(6),
@@ -578,7 +610,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     res.status(201).json({ endpoint: ep });
   });
 
-  router.delete('/endpoints/:id', authenticate, requireRole('Admin', 'Manager'), async (req, res) => {
+  router.delete('/endpoints/:id', authenticate, requireRole('Super Admin'), async (req, res) => {
     await provider.deleteEndpoint(String(req.params.id));
     res.json({ deleted: true });
   });
@@ -592,7 +624,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     });
   });
 
-  router.patch('/compliance', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {
+  router.patch('/compliance', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
     const body = req.body || {};
     if (typeof body.callingHoursStart === 'string') telephonyStore.compliance.callingHoursStart = body.callingHoursStart;
     if (typeof body.callingHoursEnd === 'string') telephonyStore.compliance.callingHoursEnd = body.callingHoursEnd;
@@ -620,7 +652,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     res.json({ compliance: telephonyStore.compliance });
   });
 
-  router.post('/dnd', authenticate, requireRole('Admin', 'Manager'), (req, res) => {
+  router.post('/dnd', authenticate, requireRole('Super Admin'), (req, res) => {
     const e164 = normalizeToE164(String(req.body.phone || ''));
     if (!e164) {
       res.status(400).json({ error: 'Invalid phone number' });
@@ -630,7 +662,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     res.status(201).json({ dndList: Array.from(telephonyStore.dndList) });
   });
 
-  router.delete('/dnd/:phone', authenticate, requireRole('Admin', 'Manager'), (req, res) => {
+  router.delete('/dnd/:phone', authenticate, requireRole('Super Admin'), (req, res) => {
     const decoded = decodeURIComponent(String(req.params.phone));
     telephonyStore.dndList.delete(decoded);
     res.json({ dndList: Array.from(telephonyStore.dndList) });
@@ -674,9 +706,9 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     res.json(result);
   });
 
-  // Telephony Reports
-  router.get('/reports', authenticate, (_req, res) => {
-    const calls = telephonyStore.calls;
+  // Telephony Reports (scoped by RBAC)
+  router.get('/reports', authenticate, (req: AuthedRequest, res) => {
+    const calls = telephonyStore.calls.filter((c) => canAccessCallRecord(req.user, c));
     const total = calls.length || 1;
     const missed = calls.filter((c) => c.status === 'missed').length;
     const connected = calls.filter((c) => c.durationSec > 0).length;

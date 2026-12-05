@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Grid3X3,
+  Lock,
   Mic,
   MicOff,
   Minimize2,
@@ -51,6 +52,8 @@ export function SoftphoneWidget() {
     incomingCall,
     wrapUpCall,
     callerId,
+    assignedMobileNumber,
+    canEditCallerId,
     numbers,
     muted,
     onHold,
@@ -102,6 +105,8 @@ export function SoftphoneWidget() {
           wssUrl: string;
           endpoint: { username: string; password: string; sipUri: string } | null;
           numbers: VobizNumberOption[];
+          assignedMobileNumber?: string | null;
+          canEditCallerId?: boolean;
           walletBalanceInr: number;
           compliance: { lowWalletWarningInr: number };
         }>('/telephony/softphone-config');
@@ -109,6 +114,8 @@ export function SoftphoneWidget() {
         setConfig({
           providerMode: cfg.providerMode,
           numbers: cfg.numbers,
+          assignedMobileNumber: cfg.assignedMobileNumber,
+          canEditCallerId: cfg.canEditCallerId,
           walletBalanceInr: cfg.walletBalanceInr,
           lowWalletWarningInr: cfg.compliance?.lowWalletWarningInr,
         });
@@ -658,19 +665,43 @@ export function SoftphoneWidget() {
               /* Manual Dial Pad */
               <div className="space-y-2.5">
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-text-muted">Caller ID</label>
-                  <select
-                    aria-label="Caller ID"
-                    value={callerId}
-                    onChange={(e) => setCallerId(e.target.value)}
-                    className="min-h-[36px] w-full rounded-lg border border-border bg-bg-muted px-2.5 text-xs text-text"
-                  >
-                    {numbers.map((n) => (
-                      <option key={n.id} value={n.number}>
-                        {n.number} — {n.label}
-                      </option>
-                    ))}
-                  </select>
+                  <label className="mb-1 flex items-center justify-between text-[11px] font-medium text-text-muted">
+                    <span>Caller ID</span>
+                    {!canEditCallerId && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-primary">
+                        <Lock className="h-3 w-3" /> Read-Only
+                      </span>
+                    )}
+                  </label>
+                  {canEditCallerId ? (
+                    <select
+                      aria-label="Caller ID"
+                      value={callerId}
+                      onChange={(e) => setCallerId(e.target.value)}
+                      className="min-h-[36px] w-full rounded-lg border border-border bg-bg-muted px-2.5 text-xs text-text"
+                    >
+                      {numbers.map((n) => (
+                        <option key={n.id} value={n.number}>
+                          {n.number} — {n.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <input
+                        type="text"
+                        readOnly
+                        disabled
+                        aria-label="Assigned Mobile Number (Read-Only)"
+                        title="To update or change your assigned mobile number, please contact your Super Admin."
+                        value={assignedMobileNumber || callerId || 'No mobile number assigned'}
+                        className="min-h-[36px] w-full cursor-not-allowed rounded-lg border border-border bg-bg-muted px-2.5 font-mono text-xs font-semibold text-text-secondary"
+                      />
+                      <p className="rounded-lg bg-primary-soft px-2.5 py-1.5 text-[10px] font-medium text-primary">
+                        To update or change your assigned mobile number, please contact your Super Admin.
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 <div className="relative">
@@ -735,7 +766,7 @@ export function SoftphoneWidget() {
                 <Button
                   className="w-full"
                   onClick={() => void handleDial()}
-                  disabled={!dialInput.trim()}
+                  disabled={!dialInput.trim() || (!canEditCallerId && !assignedMobileNumber && !callerId)}
                 >
                   <Phone className="h-4 w-4" />
                   Call (+91)

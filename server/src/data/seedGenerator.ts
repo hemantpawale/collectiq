@@ -61,6 +61,20 @@ export function generateDefaultUsers(): User[] {
   const now = new Date().toISOString();
   return [
     {
+      id: 'usr-0',
+      name: 'Super Admin',
+      email: 'superadmin@demo.com',
+      passwordHash,
+      role: 'Super Admin',
+      status: 'Available',
+      appearance: 'light',
+      team: 'Platform HQ',
+      assignedMobileNumber: '+918064272029',
+      avatarInitials: 'SA',
+      active: true,
+      lastLogin: now,
+    },
+    {
       id: 'usr-1',
       name: 'Aarav Mehta',
       email: 'admin@demo.com',
@@ -69,6 +83,7 @@ export function generateDefaultUsers(): User[] {
       status: 'Available',
       appearance: 'light',
       team: 'Operations HQ',
+      assignedMobileNumber: '+918064272029',
       avatarInitials: 'AM',
       active: true,
       lastLogin: now,

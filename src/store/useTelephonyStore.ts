@@ -49,6 +49,8 @@ interface TelephonyState {
   incomingCall: TelephonyCall | null;
   wrapUpCall: TelephonyCall | null;
   callerId: string;
+  assignedMobileNumber: string | null;
+  canEditCallerId: boolean;
   numbers: VobizNumberOption[];
   muted: boolean;
   onHold: boolean;
@@ -61,6 +63,8 @@ interface TelephonyState {
   setConfig: (cfg: {
     providerMode: 'mock' | 'vobiz';
     numbers: VobizNumberOption[];
+    assignedMobileNumber?: string | null;
+    canEditCallerId?: boolean;
     walletBalanceInr?: number;
     lowWalletWarningInr?: number;
   }) => void;
@@ -87,6 +91,8 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
   incomingCall: null,
   wrapUpCall: null,
   callerId: '',
+  assignedMobileNumber: null,
+  canEditCallerId: true,
   numbers: [],
   muted: false,
   onHold: false,
@@ -97,11 +103,13 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
   setSoftphoneOpen: (softphoneOpen) => set({ softphoneOpen }),
   setSipStatus: (sipStatus, sipError = null) => set({ sipStatus, sipError }),
   setMicPermission: (micPermission) => set({ micPermission }),
-  setConfig: ({ providerMode, numbers, walletBalanceInr, lowWalletWarningInr }) =>
+  setConfig: ({ providerMode, numbers, assignedMobileNumber, canEditCallerId, walletBalanceInr, lowWalletWarningInr }) =>
     set((s) => ({
       providerMode,
       numbers,
-      callerId: numbers[0]?.number || s.callerId,
+      assignedMobileNumber: assignedMobileNumber ?? null,
+      canEditCallerId: canEditCallerId ?? true,
+      callerId: numbers[0]?.number || assignedMobileNumber || '',
       walletBalanceInr: walletBalanceInr ?? s.walletBalanceInr,
       lowWalletWarningInr: lowWalletWarningInr ?? s.lowWalletWarningInr,
     })),

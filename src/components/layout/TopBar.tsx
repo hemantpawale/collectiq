@@ -380,10 +380,23 @@ export function TopBar() {
           </button>
 
           {profileOpen && (
-            <div className="absolute right-0 top-full z-40 mt-2 w-56 rounded-card border border-border bg-bg-surface p-2 shadow-elevated">
+            <div className="absolute right-0 top-full z-40 mt-2 w-64 rounded-card border border-border bg-bg-surface p-2 shadow-elevated">
               <div className="border-b border-border px-3 py-2">
                 <p className="text-xs font-semibold text-text">{user?.name}</p>
                 <p className="truncate text-[11px] text-text-muted">{user?.email}</p>
+                <div className="mt-2 rounded-lg border border-border bg-bg px-2.5 py-1.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+                    Assigned Mobile
+                  </p>
+                  <p className="font-mono text-xs font-semibold text-text">
+                    {user?.assignedMobileNumber || 'Not assigned'}
+                  </p>
+                  {user?.role !== 'Super Admin' && (
+                    <p className="mt-1 text-[10px] leading-snug text-primary">
+                      To update or change your assigned mobile number, please contact your Super Admin.
+                    </p>
+                  )}
+                </div>
               </div>
               <button
                 type="button"
