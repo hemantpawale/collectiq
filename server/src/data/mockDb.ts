@@ -29,11 +29,6 @@ import {
 } from '../types.ts';
 import { generateDefaultSubscriptionPlans } from './seedGenerator.ts';
 
-const SOURCES = ['In-House Dialer', 'Field App', 'Web Portal', 'WhatsApp Bot', 'Partner API'];
-const CAMPAIGNS = ['Q4-Prime-Recovery', 'Auto-Loan-90+', 'CreditCard-Early', 'SME-WorkingCap', 'Personal-XSell'];
-const GROUPS = ['North-A', 'West-B', 'South-C', 'East-D', 'Enterprise'];
-const BUCKETS = ['B0 (1-30)', 'B1 (31-60)', 'B2 (61-90)', 'B3 (91-120)', 'B4 (120+)'];
-const TCLS = ['TCL-Tier1', 'TCL-Tier2', 'TCL-VIP', 'TCL-Standard'];
 const VINTAGES = ['0-3M', '3-6M', '6-12M', '12-24M', '24M+'];
 
 const DISPOSITIONS: DispositionCode[] = ['PTP', 'CBK', 'BPTP', 'LPTP', 'PAID', 'NC', 'RNR', 'DISP'];
@@ -121,13 +116,14 @@ export const mockDb = {
     };
   },
   getFilterOptions() {
+    const unique = (vals: string[]) => Array.from(new Set(vals.filter(Boolean)));
     return {
-      sources: SOURCES,
-      campaigns: CAMPAIGNS,
-      groups: GROUPS,
-      buckets: BUCKETS,
-      tcls: TCLS,
-      fos: this.fos.map((f) => f.name),
+      sources: unique(this.accounts.map((a) => a.source)),
+      campaigns: unique(this.accounts.map((a) => a.campaign)),
+      groups: unique(this.accounts.map((a) => a.group)),
+      buckets: unique(this.accounts.map((a) => a.bucket)),
+      tcls: unique(this.accounts.map((a) => a.tcl)),
+      fos: unique(this.fos.map((f) => f.name)),
     };
   },
   computeDpFlows(accounts: Account[]): DpCodeMetric[] {

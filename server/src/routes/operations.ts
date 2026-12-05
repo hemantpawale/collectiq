@@ -119,7 +119,7 @@ const createTaskSchema = z.object({
   description: z.string().default(''),
   priority: z.enum(['Low', 'Medium', 'High', 'Urgent']).default('Medium'),
   assignee: z.string().min(2),
-  accountNumber: z.string().default('AC-20260001'),
+  accountNumber: z.string().default(''),
   dueDate: z.string().default(() => new Date().toISOString().slice(0, 10)),
 });
 

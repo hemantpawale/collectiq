@@ -54,8 +54,8 @@ export function SearchAccountsPage({ mode }: { mode: 'AC' | 'CR' }) {
               onChange={(e) => setQuery(e.target.value)}
               placeholder={
                 mode === 'AC'
-                  ? 'Enter AC-20260001, customer name, or phone...'
-                  : 'Enter CR-900101, customer name, or city...'
+                  ? 'Search by account number, customer name, or phone...'
+                  : 'Search by CR number, customer name, or city...'
               }
               className="min-h-[44px] w-full rounded-control border border-border bg-bg-surface pl-9 pr-3 text-sm text-text"
             />

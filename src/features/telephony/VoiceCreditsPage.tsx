@@ -457,9 +457,12 @@ export function VoiceCreditsPage() {
 
       {/* Recent VOBIZ Debit Transactions */}
       <Card className="p-5">
-        <h2 className="mb-4 text-base font-semibold text-text">
-          Recent VOBIZ Transactions ({data?.transactions.length ?? 0})
-        </h2>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold text-text">
+            Recent VOBIZ Transactions ({data?.transactions.length ?? 0})
+          </h2>
+          <Badge variant="info">Source: Live VOBIZ API</Badge>
+        </div>
         {!data?.transactions.length ? (
           <p className="text-xs text-text-muted">No VOBIZ transactions found for the account yet.</p>
         ) : (
