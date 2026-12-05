@@ -87,6 +87,11 @@ export function DpSummaryCard({
       </div>
 
       {viewMode === 'chart' ? (
+        data.every((d) => d.count === 0) ? (
+          <div className="flex h-56 items-center justify-center rounded-xl border border-dashed border-border bg-bg/50 text-xs text-text-muted">
+            No account data yet
+          </div>
+        ) : (
         <div className="grid grid-cols-1 items-center gap-4 sm:grid-cols-2">
           <div className="h-56 w-full">
             <ResponsiveContainer width="100%" height="100%">
@@ -143,6 +148,7 @@ export function DpSummaryCard({
             ))}
           </div>
         </div>
+        )
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">

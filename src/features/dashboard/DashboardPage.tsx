@@ -529,12 +529,17 @@ export function DashboardPage() {
             </div>
           ) : !data?.accounts.length ? (
             <EmptyState
-              title="No matching accounts"
-              description="Try clearing some filters or broadening your search criteria."
+              title="No accounts yet"
+              description="Import your borrower portfolio via CSV/Excel or adjust your filters to get started."
               action={
-                <Button variant="outline" size="sm" onClick={handleReset}>
-                  Reset filters
-                </Button>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button size="sm" onClick={() => navigate('/portfolio-settings')}>
+                    + Import Accounts (CSV/Excel)
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={handleReset}>
+                    Reset filters
+                  </Button>
+                </div>
               }
             />
           ) : isMobile ? (
@@ -630,22 +635,26 @@ export function DashboardPage() {
               <Badge variant={connected ? 'success' : 'warning'}>{connected ? 'Live' : 'Syncing'}</Badge>
             </div>
             <div className="max-h-64 space-y-2.5 overflow-y-auto pr-1">
-              {activityFeed.slice(0, 8).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setSelectedAccountId(item.accountNumber)}
-                  className="w-full rounded-xl border border-border bg-bg/60 p-2.5 text-left text-xs transition-colors hover:border-primary"
-                >
-                  <div className="flex items-center justify-between">
-                    <Badge variant={item.type === 'BPTP' ? 'danger' : item.type === 'PTP' || item.type === 'PAYMENT' ? 'success' : 'info'}>
-                      {item.type}
-                    </Badge>
-                    <span className="text-[11px] text-text-muted">{formatTimeAgo(item.timestamp)}</span>
-                  </div>
-                  <p className="mt-1.5 text-text-secondary">{item.message}</p>
-                </button>
-              ))}
+              {activityFeed.length === 0 ? (
+                <p className="py-6 text-center text-xs text-text-muted">No recent activity yet</p>
+              ) : (
+                activityFeed.slice(0, 8).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSelectedAccountId(item.accountNumber)}
+                    className="w-full rounded-xl border border-border bg-bg/60 p-2.5 text-left text-xs transition-colors hover:border-primary"
+                  >
+                    <div className="flex items-center justify-between">
+                      <Badge variant={item.type === 'BPTP' ? 'danger' : item.type === 'PTP' || item.type === 'PAYMENT' ? 'success' : 'info'}>
+                        {item.type}
+                      </Badge>
+                      <span className="text-[11px] text-text-muted">{formatTimeAgo(item.timestamp)}</span>
+                    </div>
+                    <p className="mt-1.5 text-text-secondary">{item.message}</p>
+                  </button>
+                ))
+              )}
             </div>
           </Card>
 
@@ -657,7 +666,10 @@ export function DashboardPage() {
               </h2>
             </div>
             <div className="space-y-2">
-              {leaderboard.slice(0, 6).map((agent, idx) => (
+              {leaderboard.length === 0 ? (
+                <p className="py-6 text-center text-xs text-text-muted">No agent activity yet</p>
+              ) : (
+                leaderboard.slice(0, 6).map((agent, idx) => (
                 <button
                   key={agent.id}
                   type="button"
@@ -679,7 +691,8 @@ export function DashboardPage() {
                     {formatCompactCurrency(agent.collectedAmount)}
                   </span>
                 </button>
-              ))}
+              ))
+              )}
             </div>
           </Card>
         </div>

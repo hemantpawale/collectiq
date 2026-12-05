@@ -236,6 +236,7 @@ export interface AccountDocument {
 
 export interface AgentPerformance {
   id: string;
+  agencyId?: string | null;
   name: string;
   team: string;
   status: AgentStatus;
@@ -312,6 +313,7 @@ export interface DpCodeMetric {
 
 export interface ActivityFeedItem {
   id: string;
+  agencyId?: string | null;
   type: 'PTP' | 'CBK' | 'BPTP' | 'LPTP' | 'PAYMENT' | 'FOS';
   message: string;
   agentName: string;
@@ -334,6 +336,7 @@ export interface ModuleItem {
 
 export interface NotificationItem {
   id: string;
+  agencyId?: string | null;
   title: string;
   message: string;
   accountNumber?: string;
@@ -344,6 +347,7 @@ export interface NotificationItem {
 
 export interface ActiveCallItem {
   id: string;
+  agencyId?: string | null;
   agentName: string;
   accountNumber: string;
   customerName: string;
@@ -354,6 +358,7 @@ export interface ActiveCallItem {
 
 export interface DeviceItem {
   id: string;
+  agencyId?: string | null;
   label: string;
   type: 'Softphone' | 'FOS Handheld' | 'Dialer Trunk';
   owner: string;
@@ -363,6 +368,7 @@ export interface DeviceItem {
 
 export interface ScreenShareItem {
   id: string;
+  agencyId?: string | null;
   agentName: string;
   supervisorName: string;
   accountNumber: string;

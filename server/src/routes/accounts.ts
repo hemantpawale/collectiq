@@ -51,9 +51,10 @@ router.get('/', authenticate, (req: AuthedRequest, res) => {
   });
 });
 
-router.get('/:id', authenticate, (req, res) => {
+router.get('/:id', authenticate, (req: AuthedRequest, res) => {
+  const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
   const account = findAccount(req.params.id);
-  if (!account) {
+  if (!account || (userAgencyId && (account.agencyId || 'ag-1') !== userAgencyId)) {
     res.status(404).json({ error: 'Account not found' });
     return;
   }

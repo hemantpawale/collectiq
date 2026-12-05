@@ -32,48 +32,77 @@ router.get('/agents/:id', authenticate, (req, res) => {
 });
 
 // Field Work & FOS detail
-router.get('/field-work', authenticate, (_req, res) => {
-  res.json({ officers: mockDb.fos });
+router.get('/field-work', authenticate, (req: AuthedRequest, res) => {
+  const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
+  const officers = mockDb.fos.filter((f) =>
+    !userAgencyId ? true : ((f as { agencyId?: string | null }).agencyId || 'ag-1') === userAgencyId,
+  );
+  res.json({ officers });
 });
 
-router.get('/field-work/:id', authenticate, (req, res) => {
+router.get('/field-work/:id', authenticate, (req: AuthedRequest, res) => {
+  const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
   const idOrName = sanitizeString(req.params.id);
-  const officer = mockDb.fos.find((f) => f.id === idOrName || f.name === idOrName);
+  const officer = mockDb.fos.find(
+    (f) =>
+      (f.id === idOrName || f.name === idOrName) &&
+      (!userAgencyId || ((f as { agencyId?: string | null }).agencyId || 'ag-1') === userAgencyId),
+  );
   if (!officer) {
     res.status(404).json({ error: 'FOS officer not found' });
     return;
   }
-  const assignedAccounts = mockDb.accounts.filter((a) => a.fosId === officer.id);
-  const recentActivity = mockDb.history.filter((h) => h.actor === officer.name).slice(0, 15);
+  const assignedAccounts = mockDb.accounts.filter(
+    (a) => a.fosId === officer.id && (!userAgencyId || (a.agencyId || 'ag-1') === userAgencyId),
+  );
+  const recentActivity = mockDb.history
+    .filter((h) => h.actor === officer.name && (!userAgencyId || ((h as { agencyId?: string | null }).agencyId || 'ag-1') === userAgencyId))
+    .slice(0, 15);
   res.json({ officer, assignedAccounts, recentActivity });
 });
 
-// Topbar interactive panels
-router.get('/topbar/panels', authenticate, (_req, res) => {
+// Topbar interactive panels (strictly scoped by agency_id)
+router.get('/topbar/panels', authenticate, (req: AuthedRequest, res) => {
+  const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
+  const matchAgency = (item: { agencyId?: string | null }) =>
+    !userAgencyId ? true : (item.agencyId || 'ag-1') === userAgencyId;
+
   res.json({
-    notifications: mockDb.notifications,
-    activeCalls: mockDb.activeCalls,
-    devices: mockDb.devices,
-    screenShares: mockDb.screenShares,
-    badgeCounts: mockDb.getBadgeCounts(),
+    notifications: mockDb.notifications.filter(matchAgency),
+    activeCalls: mockDb.activeCalls.filter(matchAgency),
+    devices: mockDb.devices.filter(matchAgency),
+    screenShares: mockDb.screenShares.filter(matchAgency),
+    badgeCounts: mockDb.getBadgeCounts(userAgencyId),
   });
 });
 
-router.patch('/topbar/notifications/:id/read', authenticate, (req, res) => {
-  const item = mockDb.notifications.find((n) => n.id === req.params.id);
+router.patch('/topbar/notifications/:id/read', authenticate, (req: AuthedRequest, res) => {
+  const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
+  const matchAgency = (item: { agencyId?: string | null }) =>
+    !userAgencyId ? true : (item.agencyId || 'ag-1') === userAgencyId;
+  const item = mockDb.notifications.find((n) => n.id === req.params.id && matchAgency(n));
   if (!item) {
     res.status(404).json({ error: 'Notification not found' });
     return;
   }
   item.read = true;
-  res.json({ notifications: mockDb.notifications, badgeCounts: mockDb.getBadgeCounts() });
+  res.json({
+    notifications: mockDb.notifications.filter(matchAgency),
+    badgeCounts: mockDb.getBadgeCounts(userAgencyId),
+  });
 });
 
-router.post('/topbar/notifications/read-all', authenticate, (_req, res) => {
-  mockDb.notifications.forEach((n) => {
+router.post('/topbar/notifications/read-all', authenticate, (req: AuthedRequest, res) => {
+  const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
+  const matchAgency = (item: { agencyId?: string | null }) =>
+    !userAgencyId ? true : (item.agencyId || 'ag-1') === userAgencyId;
+  mockDb.notifications.filter(matchAgency).forEach((n) => {
     n.read = true;
   });
-  res.json({ notifications: mockDb.notifications, badgeCounts: mockDb.getBadgeCounts() });
+  res.json({
+    notifications: mockDb.notifications.filter(matchAgency),
+    badgeCounts: mockDb.getBadgeCounts(userAgencyId),
+  });
 });
 
 // Tasks
@@ -189,25 +218,31 @@ router.get('/reports', authenticate, (req: AuthedRequest, res) => {
     res.json({ type, rows: telephonyRows });
     return;
   }
+  const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
+  const matchAgency = (item: { agencyId?: string | null }) =>
+    !userAgencyId ? true : (item.agencyId || 'ag-1') === userAgencyId;
+
   if (type === 'agent-performance') {
-    res.json({ type, rows: mockDb.agents });
+    res.json({ type, rows: mockDb.agents.filter(matchAgency) });
     return;
   }
   if (type === 'payments') {
     res.json({
       type,
-      rows: mockDb.payments.filter((p) => !p.paidAt || p.paidAt >= cutoffIso.slice(0, 10)),
+      rows: mockDb.payments.filter((p) => matchAgency(p) && (!p.paidAt || p.paidAt >= cutoffIso.slice(0, 10))),
     });
     return;
   }
-  res.json({ type, rows: mockDb.accounts.slice(0, 60) });
+  res.json({ type, rows: mockDb.accounts.filter(matchAgency).slice(0, 60) });
 });
 
 // History
-router.get('/history', authenticate, (req, res) => {
+router.get('/history', authenticate, (req: AuthedRequest, res) => {
+  const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
   const search = sanitizeString(req.query.search).toLowerCase();
   const type = sanitizeString(req.query.type);
   const items = mockDb.history.filter((h) => {
+    if (userAgencyId && ((h as { agencyId?: string | null }).agencyId || 'ag-1') !== userAgencyId) return false;
     if (type && type !== 'All' && h.type !== type) return false;
     if (search && !`${h.accountNumber} ${h.customerName} ${h.actor} ${h.summary}`.toLowerCase().includes(search)) {
       return false;

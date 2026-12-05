@@ -1,9 +1,18 @@
 import { Router } from 'express';
 import { mockDb } from '../data/mockDb.ts';
-import { authenticate, sanitizeString } from '../middleware/auth.ts';
+import { authenticate, AuthedRequest, sanitizeString } from '../middleware/auth.ts';
 import { Account } from '../types.ts';
 
 const router = Router();
+
+function getScopedAgencyId(req: AuthedRequest): string | null {
+  return req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
+}
+
+function belongsToAgency(item: { agencyId?: string | null }, agencyId: string | null): boolean {
+  if (!agencyId) return true;
+  return (item.agencyId || 'ag-1') === agencyId;
+}
 
 function parseCsvParam(val: unknown): string[] {
   if (typeof val !== 'string' || !val.trim()) return [];
@@ -13,7 +22,7 @@ function parseCsvParam(val: unknown): string[] {
     .filter(Boolean);
 }
 
-export function filterAccounts(query: Record<string, unknown>): Account[] {
+export function filterAccounts(query: Record<string, unknown>, agencyId?: string | null): Account[] {
   const period = sanitizeString(query.period) || 'today';
   const sources = parseCsvParam(query.source);
   const campaigns = parseCsvParam(query.campaign);
@@ -29,6 +38,7 @@ export function filterAccounts(query: Record<string, unknown>): Account[] {
   const todayStr = new Date().toISOString().slice(0, 10);
 
   return mockDb.accounts.filter((acc) => {
+    if (agencyId && (acc.agencyId || 'ag-1') !== agencyId) return false;
     const contactDate = acc.lastContactedAt.slice(0, 10);
     if (startDate && contactDate < startDate) return false;
     if (endDate && contactDate > endDate) return false;
@@ -49,8 +59,10 @@ export function filterAccounts(query: Record<string, unknown>): Account[] {
   });
 }
 
-router.get('/', authenticate, (req, res) => {
-  const filtered = filterAccounts(req.query as Record<string, unknown>);
+router.get('/', authenticate, (req: AuthedRequest, res) => {
+  const userAgencyId = getScopedAgencyId(req);
+  const filtered = filterAccounts(req.query as Record<string, unknown>, userAgencyId);
+  const hasAccounts = filtered.length > 0;
 
   const countByDisp = (code: string) =>
     filtered.filter((a) => a.disposition === code).length;
@@ -65,37 +77,44 @@ router.get('/', authenticate, (req, res) => {
       label: 'Promise to Pay',
       count: countByDisp('PTP'),
       amount: amountByDisp('PTP'),
-      deltaPct: 8.4,
-      sparkline: [22, 28, 25, 34, 31, 39, countByDisp('PTP')],
+      deltaPct: hasAccounts ? 8.4 : 0,
+      sparkline: hasAccounts ? [22, 28, 25, 34, 31, 39, countByDisp('PTP')] : [0, 0, 0, 0, 0, 0, 0],
     },
     cbk: {
       key: 'CBK',
       label: 'Callback',
       count: countByDisp('CBK'),
       amount: amountByDisp('CBK'),
-      deltaPct: 4.2,
-      sparkline: [18, 16, 21, 19, 24, 23, countByDisp('CBK')],
+      deltaPct: hasAccounts ? 4.2 : 0,
+      sparkline: hasAccounts ? [18, 16, 21, 19, 24, 23, countByDisp('CBK')] : [0, 0, 0, 0, 0, 0, 0],
     },
     bptp: {
       key: 'BPTP',
       label: 'Broken PTP',
       count: countByDisp('BPTP'),
       amount: amountByDisp('BPTP'),
-      deltaPct: -3.1,
-      sparkline: [14, 15, 13, 12, 11, 10, countByDisp('BPTP')],
+      deltaPct: hasAccounts ? -3.1 : 0,
+      sparkline: hasAccounts ? [14, 15, 13, 12, 11, 10, countByDisp('BPTP')] : [0, 0, 0, 0, 0, 0, 0],
     },
     lptp: {
       key: 'LPTP',
       label: 'Late PTP',
       count: countByDisp('LPTP'),
       amount: amountByDisp('LPTP'),
-      deltaPct: -1.8,
-      sparkline: [11, 13, 10, 12, 9, 10, countByDisp('LPTP')],
+      deltaPct: hasAccounts ? -1.8 : 0,
+      sparkline: hasAccounts ? [11, 13, 10, 12, 9, 10, countByDisp('LPTP')] : [0, 0, 0, 0, 0, 0, 0],
     },
   };
 
   const dpFlows = mockDb.computeDpFlows(filtered);
   const dpVintage = mockDb.computeDpVintage(filtered);
+
+  const scopedAgents = mockDb.agents.filter((a) =>
+    belongsToAgency(a as { agencyId?: string | null }, userAgencyId),
+  );
+  const scopedActivity = mockDb.liveActivity.filter((item) =>
+    belongsToAgency(item as { agencyId?: string | null }, userAgencyId),
+  );
 
   res.json({
     kpis,
@@ -104,17 +123,19 @@ router.get('/', authenticate, (req, res) => {
     filterOptions: mockDb.getFilterOptions(),
     accounts: filtered,
     totalMatched: filtered.length,
-    leaderboard: [...mockDb.agents].sort((a, b) => b.collectedAmount - a.collectedAmount).slice(0, 8),
-    activityFeed: mockDb.liveActivity.slice(0, 12),
-    badgeCounts: mockDb.getBadgeCounts(),
+    leaderboard: [...scopedAgents].sort((a, b) => b.collectedAmount - a.collectedAmount).slice(0, 8),
+    activityFeed: scopedActivity.slice(0, 12),
+    badgeCounts: mockDb.getBadgeCounts(userAgencyId),
     updatedAt: new Date().toISOString(),
   });
 });
 
-router.get('/analysis', authenticate, (_req, res) => {
+router.get('/analysis', authenticate, (req: AuthedRequest, res) => {
+  const userAgencyId = getScopedAgencyId(req);
+  const scopedAccounts = mockDb.accounts.filter((a) => belongsToAgency(a, userAgencyId));
   const bucketRecovery = ['B0 (1-30)', 'B1 (31-60)', 'B2 (61-90)', 'B3 (91-120)', 'B4 (120+)'].map(
     (bucket) => {
-      const items = mockDb.accounts.filter((a) => a.bucket === bucket);
+      const items = scopedAccounts.filter((a) => a.bucket === bucket);
       const overdue = items.reduce((s, a) => s + a.overdueAmount, 0);
       const ptp = items.reduce((s, a) => s + a.ptpAmount, 0);
       return {
@@ -126,16 +147,19 @@ router.get('/analysis', authenticate, (_req, res) => {
     },
   );
 
-  const hourlyTrend = [
-    { hour: '09:00', calls: 124, ptp: 18 },
-    { hour: '10:00', calls: 198, ptp: 31 },
-    { hour: '11:00', calls: 245, ptp: 42 },
-    { hour: '12:00', calls: 210, ptp: 35 },
-    { hour: '14:00', calls: 268, ptp: 49 },
-    { hour: '15:00', calls: 290, ptp: 56 },
-    { hour: '16:00', calls: 232, ptp: 38 },
-    { hour: '17:00', calls: 175, ptp: 29 },
-  ];
+  const hourlyTrend =
+    scopedAccounts.length === 0
+      ? []
+      : [
+          { hour: '09:00', calls: 124, ptp: 18 },
+          { hour: '10:00', calls: 198, ptp: 31 },
+          { hour: '11:00', calls: 245, ptp: 42 },
+          { hour: '12:00', calls: 210, ptp: 35 },
+          { hour: '14:00', calls: 268, ptp: 49 },
+          { hour: '15:00', calls: 290, ptp: 56 },
+          { hour: '16:00', calls: 232, ptp: 38 },
+          { hour: '17:00', calls: 175, ptp: 29 },
+        ];
 
   res.json({ bucketRecovery, hourlyTrend });
 });

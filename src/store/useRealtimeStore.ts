@@ -15,7 +15,7 @@ interface RealtimeState {
 
 export const useRealtimeStore = create<RealtimeState>((set) => ({
   connected: false,
-  badgeCounts: { calls: 6, devices: 7, screenShare: 2, notifications: 5 },
+  badgeCounts: { calls: 0, devices: 0, screenShare: 0, notifications: 0 },
   activityFeed: [],
   leaderboard: [],
   setConnected: (connected) => set({ connected }),

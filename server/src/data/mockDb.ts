@@ -663,12 +663,14 @@ export const mockDb = {
     amount: randInt(4000, 45000),
     timestamp: h.timestamp,
   })) as ActivityFeedItem[],
-  getBadgeCounts() {
+  getBadgeCounts(agencyId?: string | null) {
+    const matchAgency = (item: { agencyId?: string | null }) =>
+      !agencyId ? true : (item.agencyId || 'ag-1') === agencyId;
     return {
-      calls: this.activeCalls.length,
-      devices: this.devices.filter((d) => d.status === 'Online').length,
-      screenShare: this.screenShares.length,
-      notifications: this.notifications.filter((n) => !n.read).length,
+      calls: this.activeCalls.filter(matchAgency).length,
+      devices: this.devices.filter((d) => d.status === 'Online' && matchAgency(d)).length,
+      screenShare: this.screenShares.filter(matchAgency).length,
+      notifications: this.notifications.filter((n) => !n.read && matchAgency(n)).length,
     };
   },
   getFilterOptions() {
