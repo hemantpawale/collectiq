@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { Badge, Button, Card, ConfirmDialog } from '@/components/ui/Primitives';
+import { Badge, Button, Card, ConfirmDialog, EmptyState } from '@/components/ui/Primitives';
 import { apiFetch } from '@/services/api';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useUIStore } from '@/store/useUIStore';
@@ -510,6 +510,17 @@ export function AdministrationPage() {
       {/* ── MASTER VIEW: AUTHORIZED RECOVERY AGENCIES TABLE ── */}
       {!selectedAgency && (
         <Card className="p-5">
+          {agencies.length === 0 ? (
+            <EmptyState
+              title="0 Agencies"
+              description="No agencies onboarded yet. Click '+ Onboard New Agency' to add your first agency."
+              action={
+                <Button onClick={() => setShowOnboardModal(true)}>
+                  <Plus className="h-4 w-4" /> Onboard New Agency
+                </Button>
+              }
+            />
+          ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
@@ -642,6 +653,7 @@ export function AdministrationPage() {
               </tbody>
             </table>
           </div>
+          )}
         </Card>
       )}
 

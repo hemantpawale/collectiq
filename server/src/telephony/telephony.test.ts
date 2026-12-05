@@ -16,6 +16,7 @@ describe('telephony utilities', () => {
   });
 
   it('blocks DND numbers and non-Available agent status in pre-call checks', () => {
+    telephonyStore.dndList.add('+919999990001');
     const dndResult = runPreCallChecks({
       phone: '+919999990001',
       agentStatus: 'Available',

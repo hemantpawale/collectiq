@@ -1,16 +1,10 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createDefaultPortfolios, mockDb } from './mockDb.ts';
+import bcrypt from 'bcryptjs';
+import { mockDb } from './mockDb.ts';
 import { telephonyStore } from '../telephony/store.ts';
-import {
-  generateDefaultAgencies,
-  generateDefaultAgencySubscriptions,
-  generateDefaultAssignedNumbers,
-  generateDefaultSubscriptionPlans,
-  generateDefaultUsers,
-  generateFreshBusinessData,
-} from './seedGenerator.ts';
+import { generateDefaultSubscriptionPlans } from './seedGenerator.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -19,6 +13,7 @@ export const DB_FILE_PATH = path.resolve(__dirname, '../../data/collectiq-db.jso
 
 export interface PersistedDatabase {
   version: number;
+  purgedV2?: boolean;
   updatedAt: string;
   preserved: {
     agencies?: typeof mockDb.agencies;
@@ -59,7 +54,8 @@ export interface PersistedDatabase {
 
 export function snapshotDatabase(): PersistedDatabase {
   return {
-    version: 1,
+    version: 2,
+    purgedV2: true,
     updatedAt: new Date().toISOString(),
     preserved: {
       agencies: mockDb.agencies,
@@ -108,115 +104,130 @@ export function saveDatabase(snap?: PersistedDatabase): void {
   fs.renameSync(tmpPath, DB_FILE_PATH);
 }
 
-export function applySnapshotToMemory(db: PersistedDatabase): void {
-  const defaultAgencies = generateDefaultAgencies();
-  mockDb.agencies =
-    Array.isArray(db.preserved.agencies) && db.preserved.agencies.length > 0
-      ? db.preserved.agencies
-      : defaultAgencies;
-  if (!mockDb.agencies.some((a) => a.id === 'ag-test' || a.agencyName === 'Test Recovery Agency')) {
-    const testAg = defaultAgencies.find((a) => a.id === 'ag-test');
-    if (testAg) mockDb.agencies.push(testAg);
+function createOnlySuperAdminUser() {
+  const now = new Date().toISOString();
+  const existing = mockDb.users.find((u) => u.email.toLowerCase() === 'superadmin@demo.com');
+  if (existing) {
+    return { ...existing, agencyId: null, role: 'Super Admin' as const, active: true };
   }
+  return {
+    id: 'usr-0',
+    agencyId: null,
+    name: 'Super Admin',
+    email: 'superadmin@demo.com',
+    passwordHash: bcrypt.hashSync('Demo@12345', 12),
+    role: 'Super Admin' as const,
+    status: 'Available' as const,
+    appearance: 'light' as const,
+    team: 'Platform HQ',
+    avatarInitials: 'SA',
+    active: true,
+    lastLogin: now,
+    hasCompletedOnboarding: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function resetMemoryToBlankSlate(): void {
+  const superAdmin = createOnlySuperAdminUser();
+  mockDb.agencies = [];
+  mockDb.assignedNumbers = [];
+  mockDb.agencySubscriptions = [];
+  mockDb.credentialAuditLogs = [];
+  mockDb.subscriptionPlans =
+    mockDb.subscriptionPlans.length > 0
+      ? mockDb.subscriptionPlans
+      : generateDefaultSubscriptionPlans();
+  mockDb.users = [superAdmin];
+  mockDb.agents = [];
+  mockDb.fos = [];
+  mockDb.accounts = [];
+  mockDb.portfolios = [];
+  mockDb.notes = [];
+  mockDb.callLogs = [];
+  mockDb.ptpHistory = [];
+  mockDb.allocations = [];
+  mockDb.documents = [];
+  mockDb.tasks = [];
+  mockDb.payments = [];
+  mockDb.history = [];
+  mockDb.modules = {
+    'smart-rewards': [],
+    'smart-rmi': [],
+    assessment: [],
+    milestone: [],
+    'smart-obd': [],
+    'portfolio-settings': [],
+    'auto-allocation': [],
+  };
+  mockDb.notifications = [];
+  mockDb.activeCalls = [];
+  mockDb.devices = [];
+  mockDb.screenShares = [];
+  mockDb.liveActivity = [];
+  telephonyStore.calls = [];
+  telephonyStore.campaigns = [];
+}
+
+export function applySnapshotToMemory(db: PersistedDatabase): void {
+  if (!db.purgedV2) {
+    // One-time complete purge of legacy mock/seed data
+    if (Array.isArray(db.preserved?.subscriptionPlans) && db.preserved.subscriptionPlans.length > 0) {
+      mockDb.subscriptionPlans = db.preserved.subscriptionPlans;
+    }
+    const oldSuper = db.preserved?.users?.find((u) => u.email.toLowerCase() === 'superadmin@demo.com');
+    if (oldSuper) mockDb.users = [oldSuper];
+    resetMemoryToBlankSlate();
+    saveDatabase();
+    return;
+  }
+
+  mockDb.agencies = Array.isArray(db.preserved.agencies) ? db.preserved.agencies : [];
+  mockDb.assignedNumbers = Array.isArray(db.preserved.assignedNumbers)
+    ? db.preserved.assignedNumbers
+    : [];
   mockDb.subscriptionPlans =
     Array.isArray(db.preserved.subscriptionPlans) && db.preserved.subscriptionPlans.length > 0
       ? db.preserved.subscriptionPlans
       : generateDefaultSubscriptionPlans();
-  mockDb.agencySubscriptions =
-    Array.isArray(db.preserved.agencySubscriptions) && db.preserved.agencySubscriptions.length > 0
-      ? db.preserved.agencySubscriptions
-      : generateDefaultAgencySubscriptions();
+  mockDb.agencySubscriptions = Array.isArray(db.preserved.agencySubscriptions)
+    ? db.preserved.agencySubscriptions
+    : [];
   mockDb.credentialAuditLogs = Array.isArray(db.preserved.credentialAuditLogs)
     ? db.preserved.credentialAuditLogs
     : [];
+  mockDb.users =
+    Array.isArray(db.preserved.users) && db.preserved.users.length > 0
+      ? db.preserved.users
+      : [createOnlySuperAdminUser()];
 
-  mockDb.users = db.preserved.users.map((u) => {
-    if (u.role === 'Super Admin') {
-      return { ...u, agencyId: null };
-    }
-    if (u.agencyId === undefined) {
-      return { ...u, agencyId: mockDb.agencies[0]?.id || 'ag-1' };
-    }
-    return u;
-  });
-
-  if (Array.isArray(db.preserved.assignedNumbers) && db.preserved.assignedNumbers.length > 0) {
-    mockDb.assignedNumbers = db.preserved.assignedNumbers;
-  } else {
-    const defaultNums = generateDefaultAssignedNumbers();
-    const seen = new Set(defaultNums.map((n) => n.phoneNumber));
-    const now = new Date().toISOString();
-    for (const u of mockDb.users) {
-      if (u.role !== 'Super Admin' && u.assignedMobileNumber && u.agencyId && !seen.has(u.assignedMobileNumber)) {
-        seen.add(u.assignedMobileNumber);
-        defaultNums.push({
-          id: `num-mig-${u.id}`,
-          phoneNumber: u.assignedMobileNumber,
-          agencyId: u.agencyId,
-          assignedUserId: u.id,
-          status: 'active',
-          assignedBy: 'usr-0',
-          createdAt: now,
-          updatedAt: now,
-        });
-      }
-    }
-    mockDb.assignedNumbers = defaultNums;
+  if (db.preserved.telephonyConfig) {
+    telephonyStore.numbers = db.preserved.telephonyConfig.numbers || telephonyStore.numbers;
+    telephonyStore.endpoints = db.preserved.telephonyConfig.endpoints || [];
+    telephonyStore.compliance = db.preserved.telephonyConfig.compliance || telephonyStore.compliance;
+    telephonyStore.dndList = new Set(db.preserved.telephonyConfig.dndList || []);
+    telephonyStore.applicationId = db.preserved.telephonyConfig.applicationId || telephonyStore.applicationId;
+    telephonyStore.walletBalanceInr = db.preserved.telephonyConfig.walletBalanceInr ?? telephonyStore.walletBalanceInr;
   }
 
-  // Ensure ANV Communications (ag-1796452962677) / ajay@gmail.com is linked to +917965862088
-  const anvAdmin = mockDb.users.find(
-    (u) => u.email.toLowerCase() === 'ajay@gmail.com' || u.id === 'usr-1796452962677',
-  );
-  if (anvAdmin && anvAdmin.agencyId) {
-    const now = new Date().toISOString();
-    const existing = mockDb.assignedNumbers.find((n) => n.phoneNumber === '+917965862088');
-    if (existing) {
-      existing.agencyId = anvAdmin.agencyId;
-      existing.assignedUserId = anvAdmin.id;
-      existing.status = 'active';
-      existing.updatedAt = now;
-    } else {
-      mockDb.assignedNumbers.push({
-        id: `num-anv-${Date.now()}`,
-        phoneNumber: '+917965862088',
-        agencyId: anvAdmin.agencyId,
-        assignedUserId: anvAdmin.id,
-        status: 'active',
-        assignedBy: 'usr-0',
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-    anvAdmin.assignedMobileNumber = '+917965862088';
-  }
-  telephonyStore.numbers = db.preserved.telephonyConfig.numbers;
-  telephonyStore.endpoints = db.preserved.telephonyConfig.endpoints;
-  telephonyStore.compliance = db.preserved.telephonyConfig.compliance;
-  telephonyStore.dndList = new Set(db.preserved.telephonyConfig.dndList);
-  telephonyStore.applicationId = db.preserved.telephonyConfig.applicationId;
-  telephonyStore.walletBalanceInr = db.preserved.telephonyConfig.walletBalanceInr;
-
-  mockDb.agents = db.business.agents;
-  mockDb.fos = db.business.fos;
-  mockDb.accounts = db.business.accounts;
-  mockDb.notes = db.business.notes;
-  mockDb.callLogs = db.business.callLogs;
-  mockDb.ptpHistory = db.business.ptpHistory;
-  mockDb.allocations = db.business.allocations;
-  mockDb.documents = db.business.documents;
-  mockDb.tasks = db.business.tasks;
-  mockDb.payments = db.business.payments;
-  mockDb.history = db.business.history;
-  mockDb.modules = db.business.modules;
-  mockDb.notifications = db.business.notifications;
-  mockDb.liveActivity = db.business.liveActivity;
-  telephonyStore.calls = db.business.calls;
-  telephonyStore.campaigns = db.business.campaigns;
-  mockDb.portfolios =
-    Array.isArray(db.business.portfolios) && db.business.portfolios.length > 0
-      ? db.business.portfolios
-      : createDefaultPortfolios();
+  mockDb.agents = Array.isArray(db.business.agents) ? db.business.agents : [];
+  mockDb.fos = Array.isArray(db.business.fos) ? db.business.fos : [];
+  mockDb.accounts = Array.isArray(db.business.accounts) ? db.business.accounts : [];
+  mockDb.notes = Array.isArray(db.business.notes) ? db.business.notes : [];
+  mockDb.callLogs = Array.isArray(db.business.callLogs) ? db.business.callLogs : [];
+  mockDb.ptpHistory = Array.isArray(db.business.ptpHistory) ? db.business.ptpHistory : [];
+  mockDb.allocations = Array.isArray(db.business.allocations) ? db.business.allocations : [];
+  mockDb.documents = Array.isArray(db.business.documents) ? db.business.documents : [];
+  mockDb.tasks = Array.isArray(db.business.tasks) ? db.business.tasks : [];
+  mockDb.payments = Array.isArray(db.business.payments) ? db.business.payments : [];
+  mockDb.history = Array.isArray(db.business.history) ? db.business.history : [];
+  mockDb.modules = db.business.modules || mockDb.modules;
+  mockDb.notifications = Array.isArray(db.business.notifications) ? db.business.notifications : [];
+  mockDb.liveActivity = Array.isArray(db.business.liveActivity) ? db.business.liveActivity : [];
+  telephonyStore.calls = Array.isArray(db.business.calls) ? db.business.calls : [];
+  telephonyStore.campaigns = Array.isArray(db.business.campaigns) ? db.business.campaigns : [];
+  mockDb.portfolios = Array.isArray(db.business.portfolios) ? db.business.portfolios : [];
 }
 
 export function initPersistence(): void {
@@ -227,29 +238,9 @@ export function initPersistence(): void {
       applySnapshotToMemory(parsed);
       return;
     } catch (err) {
-      console.warn('[DB] Could not parse existing DB file, re-seeding:', err);
+      console.warn('[DB] Could not parse existing DB file, initializing clean slate:', err);
     }
   }
-  const fresh = generateFreshBusinessData({ count: 300, seed: 20261204 });
-  mockDb.agencies = generateDefaultAgencies();
-  mockDb.assignedNumbers = generateDefaultAssignedNumbers();
-  mockDb.subscriptionPlans = generateDefaultSubscriptionPlans();
-  mockDb.agencySubscriptions = generateDefaultAgencySubscriptions();
-  mockDb.users = generateDefaultUsers();
-  mockDb.agents = fresh.agents;
-  mockDb.fos = fresh.fos;
-  mockDb.accounts = fresh.accounts;
-  mockDb.notes = fresh.notes;
-  mockDb.callLogs = fresh.callLogs;
-  mockDb.ptpHistory = fresh.ptpHistory;
-  mockDb.allocations = fresh.allocations;
-  mockDb.documents = fresh.documents;
-  mockDb.tasks = fresh.tasks;
-  mockDb.payments = fresh.payments;
-  mockDb.history = fresh.history;
-  mockDb.modules = fresh.modules;
-  mockDb.notifications = fresh.notifications;
-  mockDb.liveActivity = fresh.liveActivity;
-  telephonyStore.calls = fresh.calls;
+  resetMemoryToBlankSlate();
   saveDatabase();
 }
