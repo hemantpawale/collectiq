@@ -49,6 +49,7 @@ export interface TelephonyCallRecord {
   costInr: number;
   callCost?: number;
   recordingUrl?: string;
+  remoteRecordingUrl?: string;
   recordingReady: boolean;
   hangupCause?: string;
   conferenceRoom?: string;

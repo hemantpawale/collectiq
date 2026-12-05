@@ -49,6 +49,10 @@ export interface TelephonyProvider {
   transfer(callUuid: string, target: string, mode: 'blind' | 'attended'): Promise<void>;
   sendDigits(callUuid: string, digits: string): Promise<void>;
   getRecording(callUuid: string): Promise<{ url?: string; ready: boolean }>;
+  fetchRecordingAudio?(
+    call: TelephonyCallRecord,
+  ): Promise<{ buffer: Buffer; contentType: string; ext: string } | null>;
+  startCallRecording?(callUuid: string): Promise<void>;
   listCalls(): Promise<TelephonyCallRecord[]>;
   createEndpoint(username: string, password: string, agentId: string, agentName: string): Promise<SipEndpoint>;
   deleteEndpoint(endpointId: string): Promise<void>;
@@ -200,7 +204,9 @@ export class VobizProvider implements TelephonyProvider {
   }
 
   async getRecording(callUuid: string): Promise<{ url?: string; ready: boolean }> {
-    const call = telephonyStore.calls.find((c) => c.callUuid === callUuid);
+    const call = telephonyStore.calls.find(
+      (c) => c.callUuid === callUuid || c.vobizCallUuid === callUuid,
+    );
     return { url: call?.recordingUrl, ready: Boolean(call?.recordingReady) };
   }
 
@@ -504,7 +510,9 @@ export class MockProvider implements TelephonyProvider {
   }
 
   async getRecording(callUuid: string): Promise<{ url?: string; ready: boolean }> {
-    const call = telephonyStore.calls.find((c) => c.callUuid === callUuid);
+    const call = telephonyStore.calls.find(
+      (c) => c.callUuid === callUuid || c.vobizCallUuid === callUuid,
+    );
     return { url: call?.recordingUrl, ready: Boolean(call?.recordingReady) };
   }
 

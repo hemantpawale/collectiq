@@ -747,8 +747,10 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
   });
 
   // Secure recording playback (permission-checked + immutable audit log)
-  router.get('/recordings/:callUuid/stream', authenticate, (req: AuthedRequest, res) => {
-    const call = telephonyStore.calls.find((c) => c.callUuid === req.params.callUuid);
+  router.get('/recordings/:callUuid/stream', authenticate, async (req: AuthedRequest, res) => {
+    const call = telephonyStore.calls.find(
+      (c) => c.callUuid === req.params.callUuid || c.vobizCallUuid === req.params.callUuid,
+    );
     if (!call || !call.recordingReady) {
       res.status(404).json({ error: 'Recording not found' });
       return;
@@ -758,9 +760,31 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       return;
     }
     telephonyStore.recordAudit(req.user?.name || 'User', 'PLAY_RECORDING', call.callUuid);
-    const wav = generateSilentWavBuffer(2);
+
+    if (provider.mode === 'vobiz' && provider.fetchRecordingAudio) {
+      const audio = await provider.fetchRecordingAudio(call);
+      if (!audio) {
+        res.status(404).json({
+          error:
+            'Real call recording is not available from VOBIZ for this call yet (it may still be processing or recording was not captured).',
+        });
+        return;
+      }
+      const disposition = req.query.download === '1' ? 'attachment' : 'inline';
+      res.setHeader('Content-Type', audio.contentType);
+      res.setHeader('Content-Length', String(audio.buffer.length));
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Content-Disposition', `${disposition}; filename="${call.callUuid}.${audio.ext}"`);
+      res.send(audio.buffer);
+      return;
+    }
+
+    const wav = generateSilentWavBuffer(Math.max(2, Math.min(30, call.durationSec || 5)));
+    const disposition = req.query.download === '1' ? 'attachment' : 'inline';
     res.setHeader('Content-Type', 'audio/wav');
     res.setHeader('Content-Length', String(wav.length));
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Disposition', `${disposition}; filename="${call.callUuid}.wav"`);
     res.send(wav);
   });
 

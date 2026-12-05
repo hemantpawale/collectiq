@@ -5,6 +5,7 @@ import { mockDb } from '../data/mockDb.ts';
 import { maskPhoneNumber, normalizeToE164 } from './phone.ts';
 import { buildInboundAnswerXml } from './routing.ts';
 import { telephonyStore } from './store.ts';
+import { TelephonyProvider } from './provider.ts';
 import { CallLifecycleStatus } from './types.ts';
 
 export function verifyVobizSignature(req: Request): boolean {
@@ -58,7 +59,7 @@ export function verifyVobizSignature(req: Request): boolean {
   return crypto.timingSafeEqual(sigBuf, expBuf);
 }
 
-export function createVobizWebhookRouter(io: SocketIOServer): Router {
+export function createVobizWebhookRouter(io: SocketIOServer, provider?: TelephonyProvider): Router {
   const router = Router();
   router.use(express.urlencoded({ extended: false }));
   router.use(express.json());
@@ -173,6 +174,9 @@ export function createVobizWebhookRouter(io: SocketIOServer): Router {
         };
         telephonyStore.calls.unshift(record);
         io.emit('call:incoming', record);
+      }
+      if (telephonyStore.compliance.recordingEnabled && callUuid) {
+        void provider?.startCallRecording?.(callUuid);
       }
     });
   };
@@ -294,8 +298,11 @@ export function createVobizWebhookRouter(io: SocketIOServer): Router {
       );
       if (call) {
         call.recordingReady = true;
-        call.recordingUrl = recordUrl || `/api/telephony/recordings/${callUuid}/stream`;
-        io.emit('call:recording_ready', { callUuid, recordingUrl: call.recordingUrl });
+        if (recordUrl && /^https?:\/\//i.test(recordUrl)) {
+          call.remoteRecordingUrl = recordUrl;
+        }
+        call.recordingUrl = `/api/telephony/recordings/${call.callUuid}/stream`;
+        io.emit('call:recording_ready', { callUuid: call.callUuid, recordingUrl: call.recordingUrl });
       }
     });
   };

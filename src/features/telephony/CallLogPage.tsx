@@ -79,18 +79,23 @@ export function CallLogPage() {
 
   const handleDownloadRecording = async (callUuid: string) => {
     try {
-      const res = await fetch(`/api/telephony/recordings/${encodeURIComponent(callUuid)}/stream`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res = await fetch(
+        `/api/telephony/recordings/${encodeURIComponent(callUuid)}/stream?download=1`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        },
+      );
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || 'Unable to download recording');
       }
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      const ext = ct.includes('mpeg') || ct.includes('mp3') ? 'mp3' : ct.includes('ogg') ? 'ogg' : 'wav';
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${callUuid}.wav`;
+      a.download = `${callUuid}.${ext}`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -297,7 +302,7 @@ export function CallLogPage() {
                               variant="outline"
                               size="sm"
                               onClick={() => void handleDownloadRecording(c.callUuid)}
-                              title="Download WAV"
+                              title="Download Recording"
                               aria-label={`Download recording ${c.callUuid}`}
                             >
                               <Download className="h-3.5 w-3.5" />

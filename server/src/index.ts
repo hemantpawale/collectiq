@@ -115,7 +115,7 @@ startRevertPolicyScheduler(io);
 
 // Telephony (Vobiz / Mock)
 const telephonyProvider = createTelephonyProvider(io);
-app.use('/webhooks/vobiz', createVobizWebhookRouter(io));
+app.use('/webhooks/vobiz', createVobizWebhookRouter(io, telephonyProvider));
 app.use('/api/telephony', createTelephonyRouter(telephonyProvider, io));
 
 // Serve built client static files & SPA fallback
