@@ -27,7 +27,7 @@ export function canAccessCallRecord(
     const callUserId = call.userId || call.agentId;
     if (callUserId) {
       const owner = mockDb.users.find((u) => u.id === callUserId);
-      if (owner?.agencyId === userAgencyId) return true;
+      return owner?.agencyId === userAgencyId;
     }
     const agencyNumbers = new Set(
       mockDb.assignedNumbers
@@ -37,12 +37,24 @@ export function canAccessCallRecord(
     );
     const fromNorm = normalizeToE164(call.from);
     const toNorm = normalizeToE164(call.to);
-    return Boolean((fromNorm && agencyNumbers.has(fromNorm)) || (toNorm && agencyNumbers.has(toNorm)));
+    const matchesAgencyNumber = (num: string | null) => {
+      if (!num || !agencyNumbers.has(num)) return false;
+      const otherAgencyCount = new Set(
+        mockDb.assignedNumbers
+          .filter((n) => normalizeToE164(n.phoneNumber) === num && n.status === 'active')
+          .map((n) => n.agencyId),
+      ).size;
+      return otherAgencyCount <= 1;
+    };
+    return matchesAgencyNumber(fromNorm) || matchesAgencyNumber(toNorm);
   }
 
-  // Employee / Agent / FOS / Manager: strictly own calls & own assigned number
-  if (call.userId === userPayload.sub || call.agentId === userPayload.sub) {
-    return true;
+  // Employee / Agent / FOS / Manager: strictly own calls
+  if (call.agencyId && userAgencyId && call.agencyId !== userAgencyId) {
+    return false;
+  }
+  if (call.userId || call.agentId) {
+    return call.userId === userPayload.sub || call.agentId === userPayload.sub;
   }
 
   const assignedRecord = mockDb.assignedNumbers.find(
@@ -55,9 +67,14 @@ export function canAccessCallRecord(
       : null;
 
   if (assignedNumber) {
-    const fromNorm = normalizeToE164(call.from);
-    const toNorm = normalizeToE164(call.to);
-    if (fromNorm === assignedNumber || toNorm === assignedNumber) return true;
+    const activeAssignees = mockDb.assignedNumbers.filter(
+      (n) => normalizeToE164(n.phoneNumber) === assignedNumber && n.status === 'active',
+    ).length;
+    if (activeAssignees <= 1) {
+      const fromNorm = normalizeToE164(call.from);
+      const toNorm = normalizeToE164(call.to);
+      if (fromNorm === assignedNumber || toNorm === assignedNumber) return true;
+    }
   }
   return false;
 }

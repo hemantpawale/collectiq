@@ -113,6 +113,7 @@ export function AdministrationPage() {
     maxSeats: 1,
     status: 'active' as 'active' | 'suspended',
     assignedDid: '',
+    cascadeToEmployees: true,
   });
 
   const [credForm, setCredForm] = useState({ email: '', password: '' });
@@ -347,7 +348,10 @@ export function AdministrationPage() {
       });
       setEditAgencyTarget(null);
       addToast({ title: 'Agency updated', variant: 'success' });
-      await loadAgencies();
+      await Promise.all([
+        loadAgencies(),
+        ...(selectedAgencyId ? [loadAgencyDetail(selectedAgencyId)] : []),
+      ]);
     } catch (err) {
       addToast({
         title: 'Update failed',
@@ -733,7 +737,8 @@ export function AdministrationPage() {
                               contactPhone: ag.contactPhone,
                               maxSeats: ag.maxSeats,
                               status: ag.status,
-                              assignedDid: ag.primaryAdmin?.assignedDid || '',
+                              assignedDid: ag.defaultDid || ag.primaryAdmin?.assignedDid || '',
+                              cascadeToEmployees: true,
                             });
                           }}
                         >
@@ -788,7 +793,8 @@ export function AdministrationPage() {
                         contactPhone: selectedAgency.contactPhone,
                         maxSeats: selectedAgency.maxSeats,
                         status: selectedAgency.status,
-                        assignedDid: selectedAgency.primaryAdmin?.assignedDid || '',
+                        assignedDid: selectedAgency.defaultDid || selectedAgency.primaryAdmin?.assignedDid || '',
+                        cascadeToEmployees: true,
                       });
                     }}
                   >
@@ -1054,7 +1060,17 @@ export function AdministrationPage() {
                     className="min-h-[36px] w-full rounded-control border border-border bg-bg-surface pl-8 pr-3 text-xs"
                   />
                 </div>
-                <Button size="sm" onClick={() => setShowAddEmpModal(true)}>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setAddEmpForm((f) => ({
+                      ...f,
+                      assignedMobileNumber:
+                        selectedAgency.defaultDid || selectedAgency.primaryAdmin?.assignedDid || '',
+                    }));
+                    setShowAddEmpModal(true);
+                  }}
+                >
                   <Plus className="h-4 w-4" /> Add Employee / Sub-Account
                 </Button>
               </div>
@@ -1252,13 +1268,9 @@ export function AdministrationPage() {
                 >
                   <option value="">Select purchased VOBIZ DID (or leave unassigned)</option>
                   {vobizNumbers.map((n) => (
-                    <option
-                      key={n.number}
-                      value={n.number}
-                      disabled={Boolean(n.assignedUserId)}
-                    >
+                    <option key={n.number} value={n.number}>
                       {n.number}
-                      {n.assignedUserId ? ' (Already Assigned)' : ' (Available)'}
+                      {n.assignedUserId ? ' (Shared / In Use)' : ' (Available)'}
                     </option>
                   ))}
                 </select>
@@ -1426,21 +1438,23 @@ export function AdministrationPage() {
                 >
                   <option value="">Unassigned</option>
                   {vobizNumbers.map((n) => (
-                    <option
-                      key={n.number}
-                      value={n.number}
-                      disabled={
-                        Boolean(n.assignedUserId) &&
-                        n.assignedAgencyId !== editAgencyTarget.id
-                      }
-                    >
+                    <option key={n.number} value={n.number}>
                       {n.number}
-                      {n.assignedUserId && n.assignedAgencyId !== editAgencyTarget.id
-                        ? ' (Assigned to another agency)'
-                        : ''}
+                      {n.assignedUserId ? ' (Shared / In Use)' : ' (Available)'}
                     </option>
                   ))}
                 </select>
+                <label className="mt-2 flex items-center gap-2 text-xs text-text-muted">
+                  <input
+                    type="checkbox"
+                    checked={editAgencyForm.cascadeToEmployees}
+                    onChange={(e) =>
+                      setEditAgencyForm((f) => ({ ...f, cascadeToEmployees: e.target.checked }))
+                    }
+                    className="h-3.5 w-3.5 rounded border-border"
+                  />
+                  Apply new DID to all existing employees in this agency
+                </label>
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="outline" onClick={() => setEditAgencyTarget(null)}>

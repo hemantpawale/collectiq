@@ -247,10 +247,11 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
           ? normalizeToE164(u.assignedMobileNumber)
           : null;
       const userCalls = rangedCalls.filter((c) => {
-        if (c.userId === u.id || c.agentId === u.id) return true;
-        if (assignedRec && c.assignedNumberId === assignedRec.id) return true;
-        if (assignedNorm) {
-          return normalizeToE164(c.from) === assignedNorm || normalizeToE164(c.to) === assignedNorm;
+        if (c.userId || c.agentId) {
+          return c.userId === u.id || c.agentId === u.id;
+        }
+        if (assignedRec && c.assignedNumberId) {
+          return c.assignedNumberId === assignedRec.id;
         }
         return false;
       });

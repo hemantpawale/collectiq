@@ -494,25 +494,31 @@ router.patch('/admin/agencies/:id', authenticate, requireRole('Super Admin'), as
     agency.status = req.body.status;
   }
   if (req.body.assignedDid !== undefined) {
-    const primaryAdminUser = mockDb.users.find(
-      (u) => u.agencyId === agency.id && (u.role === 'Agency Admin' || u.role === 'Admin'),
-    );
-    if (primaryAdminUser) {
-      const rawDid = String(req.body.assignedDid || '').trim();
-      if (rawDid) {
-        const norm = normalizeToE164(rawDid);
-        if (norm) {
-          const ownErr = await assertVobizOwnership(norm);
-          if (ownErr) {
-            res.status(400).json({ error: ownErr });
-            return;
-          }
-        }
+    const rawDid = String(req.body.assignedDid || '').trim();
+    let nextDid: string | null = null;
+    if (rawDid) {
+      const norm = normalizeToE164(rawDid);
+      if (!norm) {
+        res.status(400).json({ error: 'Invalid VOBIZ Calling DID (use 10-digit or E.164 format)' });
+        return;
       }
+      const ownErr = await assertVobizOwnership(norm);
+      if (ownErr) {
+        res.status(400).json({ error: ownErr });
+        return;
+      }
+      nextDid = norm;
+    }
+    agency.defaultDid = nextDid;
+    const cascadeToEmployees = req.body.cascadeToEmployees !== false;
+    const targetUsers = cascadeToEmployees
+      ? mockDb.users.filter((u) => u.agencyId === agency.id)
+      : mockDb.users.filter((u) => u.agencyId === agency.id && (u.role === 'Agency Admin' || u.role === 'Admin'));
+    for (const targetUser of targetUsers) {
       const syncRes = syncUserAssignedNumber(
-        primaryAdminUser.id,
+        targetUser.id,
         agency.id,
-        rawDid || undefined,
+        nextDid || undefined,
         req.user?.sub || 'usr-0',
       );
       if (!syncRes.ok) {
@@ -598,13 +604,6 @@ router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), as
       res.status(400).json({ error: 'Invalid VOBIZ Calling DID (use 10-digit or E.164 format)' });
       return;
     }
-    const conflict = mockDb.assignedNumbers.find(
-      (n) => n.phoneNumber === norm && n.status === 'active' && n.assignedUserId !== null,
-    );
-    if (conflict) {
-      res.status(409).json({ error: `Calling DID ${norm} is already actively assigned to another agency user` });
-      return;
-    }
     const ownErr = await assertVobizOwnership(norm);
     if (ownErr) {
       res.status(400).json({ error: ownErr });
@@ -636,6 +635,7 @@ router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), as
     registrationNumber: parsed.data.registrationNumber ? sanitizeString(parsed.data.registrationNumber) : undefined,
     contactEmail: sanitizeString(contactEmail),
     contactPhone,
+    defaultDid: normalizedDid || null,
     maxSeats: effectiveSeats,
     status: parsed.data.status,
     createdAt: now,
@@ -1162,7 +1162,9 @@ function syncUserAssignedNumber(
   const now = new Date().toISOString();
 
   // Clear existing assignment for this user if changing or removing
-  const currentAssigned = mockDb.assignedNumbers.find((n) => n.assignedUserId === userId);
+  const currentAssigned = mockDb.assignedNumbers.find(
+    (n) => n.assignedUserId === userId && (!agencyId || n.agencyId === agencyId),
+  );
   if (!nextPhone) {
     if (currentAssigned) {
       currentAssigned.assignedUserId = null;
@@ -1183,31 +1185,14 @@ function syncUserAssignedNumber(
     return { ok: true };
   }
 
-  const existingRecord = mockDb.assignedNumbers.find((n) => n.phoneNumber === norm);
-  if (existingRecord) {
-    if (existingRecord.agencyId !== agencyId) {
-      return { ok: false, error: `Number ${norm} belongs to a different agency`, status: 409 };
-    }
-    if (existingRecord.assignedUserId && existingRecord.assignedUserId !== userId) {
-      return { ok: false, error: `Number ${norm} is already assigned to another user`, status: 409 };
-    }
-    if (currentAssigned && currentAssigned.id !== existingRecord.id) {
-      currentAssigned.assignedUserId = null;
-      currentAssigned.status = 'unassigned';
-      currentAssigned.updatedAt = now;
-    }
-    existingRecord.assignedUserId = userId;
-    existingRecord.status = 'active';
-    existingRecord.assignedBy = actorId;
-    existingRecord.updatedAt = now;
+  if (currentAssigned) {
+    currentAssigned.phoneNumber = norm;
+    currentAssigned.status = 'active';
+    currentAssigned.assignedBy = actorId;
+    currentAssigned.updatedAt = now;
   } else {
-    if (currentAssigned) {
-      currentAssigned.assignedUserId = null;
-      currentAssigned.status = 'unassigned';
-      currentAssigned.updatedAt = now;
-    }
     mockDb.assignedNumbers.push({
-      id: `num-${Date.now()}`,
+      id: `num-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       phoneNumber: norm,
       agencyId,
       assignedUserId: userId,
@@ -1221,7 +1206,7 @@ function syncUserAssignedNumber(
   return { ok: true };
 }
 
-router.post('/admin/users', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
+router.post('/admin/users', authenticate, requireRole('Super Admin'), async (req: AuthedRequest, res) => {
   const parsed = createUserSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid user details' });
@@ -1262,14 +1247,17 @@ router.post('/admin/users', authenticate, requireRole('Super Admin'), (req: Auth
       res.status(400).json({ error: 'Invalid assigned mobile number (use 10-digit or E.164 format)' });
       return;
     }
-    const conflict = mockDb.assignedNumbers.find(
-      (n) => n.phoneNumber === norm && (n.agencyId !== targetAgencyId || n.assignedUserId !== null),
-    );
-    if (conflict) {
-      res.status(409).json({ error: `Number ${norm} is already assigned or belongs to another agency` });
+    const ownErr = await assertVobizOwnership(norm);
+    if (ownErr) {
+      res.status(400).json({ error: ownErr });
       return;
     }
     assignedMobileNumber = norm;
+  } else if (targetAgencyId) {
+    const targetAgency = mockDb.agencies.find((a) => a.id === targetAgencyId);
+    if (targetAgency?.defaultDid) {
+      assignedMobileNumber = targetAgency.defaultDid;
+    }
   }
 
   let passwordHash = mockDb.users[0].passwordHash;
@@ -1439,10 +1427,6 @@ router.post('/admin/assigned-numbers', authenticate, requireRole('Super Admin'),
     res.status(400).json({ error: ownErr });
     return;
   }
-  if (mockDb.assignedNumbers.some((n) => n.phoneNumber === norm)) {
-    res.status(409).json({ error: `Phone number ${norm} already exists in assigned_numbers` });
-    return;
-  }
   const agency = mockDb.agencies.find((a) => a.id === parsed.data.agencyId);
   if (!agency) {
     res.status(404).json({ error: 'Agency not found' });
@@ -1454,10 +1438,6 @@ router.post('/admin/assigned-numbers', authenticate, requireRole('Super Admin'),
     const targetUser = mockDb.users.find((u) => u.id === assignedUserId);
     if (!targetUser || targetUser.agencyId !== agency.id) {
       res.status(400).json({ error: 'Assigned user must belong to the same agency' });
-      return;
-    }
-    if (mockDb.assignedNumbers.some((n) => n.assignedUserId === assignedUserId && n.status === 'active')) {
-      res.status(409).json({ error: 'User already has an active assigned number (1-to-1 enforced)' });
       return;
     }
     targetUser.assignedMobileNumber = norm;
@@ -1501,14 +1481,6 @@ router.patch('/admin/assigned-numbers/:id', authenticate, requireRole('Super Adm
       const nextUser = mockDb.users.find((u) => u.id === nextUserId);
       if (!nextUser || nextUser.agencyId !== record.agencyId) {
         res.status(400).json({ error: 'Assigned user must belong to the same agency' });
-        return;
-      }
-      if (
-        mockDb.assignedNumbers.some(
-          (n) => n.id !== record.id && n.assignedUserId === nextUserId && n.status === 'active',
-        )
-      ) {
-        res.status(409).json({ error: 'Target user already has an active assigned number (1-to-1 enforced)' });
         return;
       }
       record.assignedUserId = nextUserId;

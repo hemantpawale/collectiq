@@ -47,6 +47,7 @@ export interface Agency {
   registrationNumber?: string;
   contactEmail: string;
   contactPhone: string;
+  defaultDid?: string | null;
   maxSeats: number;
   status: AgencyStatus;
   createdAt: string;
