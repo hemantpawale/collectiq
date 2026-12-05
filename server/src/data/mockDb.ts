@@ -10,6 +10,7 @@ import {
   AllocationHistoryEntry,
   AssignedNumber,
   CallLogEntry,
+  CredentialAuditLog,
   DeviceItem,
   DispositionCode,
   DpCodeMetric,
@@ -626,6 +627,7 @@ export function createDefaultPortfolios(): PortfolioConfig[] {
 export const mockDb = {
   agencies: seededAgencies,
   assignedNumbers: seededAssignedNumbers,
+  credentialAuditLogs: [] as CredentialAuditLog[],
   users: seededUsers,
   agents: seededAgents,
   fos: seededFos,

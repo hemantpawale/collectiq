@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
+import { mockDb } from '../data/mockDb.ts';
 import { Role, SafeUser, User } from '../types.ts';
 
 export const JWT_SECRET = process.env.JWT_SECRET || 'collectiq-dev-secret-change-in-prod';
@@ -11,6 +12,7 @@ export interface AuthPayload {
   role: Role;
   name: string;
   agencyId?: string | null;
+  credAt?: string | null;
 }
 
 export function isSuperAdminRole(role?: Role): boolean {
@@ -44,6 +46,15 @@ export function authenticate(req: AuthedRequest, res: Response, next: NextFuncti
   const token = authHeader.slice(7);
   try {
     const decoded = jwt.verify(token, JWT_SECRET) as AuthPayload;
+    const user = mockDb.users.find((u) => u.id === decoded.sub);
+    if (!user || !user.active) {
+      res.status(401).json({ error: 'Account is inactive or not found' });
+      return;
+    }
+    if (user.credentialsUpdatedAt && decoded.credAt !== user.credentialsUpdatedAt) {
+      res.status(401).json({ error: 'Session invalidated after credential update. Please sign in again.' });
+      return;
+    }
     req.user = decoded;
     next();
   } catch {

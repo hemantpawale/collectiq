@@ -16,6 +16,28 @@ export interface Agency {
   updatedAt: string;
   usedSeats?: number;
   assignedNumbersCount?: number;
+  primaryAdmin?: { id: string; name: string; email: string } | null;
+}
+
+export type CredentialAuditAction =
+  | 'admin_created'
+  | 'email_updated'
+  | 'password_reset'
+  | 'email_and_password_updated';
+
+export interface CredentialAuditLog {
+  id: string;
+  actorUserId: string;
+  actorName?: string;
+  targetUserId: string;
+  targetName?: string;
+  agencyId: string | null;
+  actionType: CredentialAuditAction;
+  oldEmail: string | null;
+  newEmail: string | null;
+  ipAddress: string | null;
+  userAgent: string | null;
+  createdAt: string;
 }
 
 export interface AssignedNumber {

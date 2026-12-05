@@ -21,6 +21,7 @@ export interface PersistedDatabase {
   preserved: {
     agencies?: typeof mockDb.agencies;
     assignedNumbers?: typeof mockDb.assignedNumbers;
+    credentialAuditLogs?: typeof mockDb.credentialAuditLogs;
     users: typeof mockDb.users;
     telephonyConfig: {
       numbers: typeof telephonyStore.numbers;
@@ -59,6 +60,7 @@ export function snapshotDatabase(): PersistedDatabase {
     preserved: {
       agencies: mockDb.agencies,
       assignedNumbers: mockDb.assignedNumbers,
+      credentialAuditLogs: mockDb.credentialAuditLogs,
       users: mockDb.users,
       telephonyConfig: {
         numbers: telephonyStore.numbers,
@@ -106,6 +108,9 @@ export function applySnapshotToMemory(db: PersistedDatabase): void {
     Array.isArray(db.preserved.agencies) && db.preserved.agencies.length > 0
       ? db.preserved.agencies
       : defaultAgencies;
+  mockDb.credentialAuditLogs = Array.isArray(db.preserved.credentialAuditLogs)
+    ? db.preserved.credentialAuditLogs
+    : [];
 
   mockDb.users = db.preserved.users.map((u) => {
     if (u.role === 'Super Admin') {

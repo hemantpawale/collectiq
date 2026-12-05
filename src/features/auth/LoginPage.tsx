@@ -27,11 +27,15 @@ export function LoginPage() {
     register,
     handleSubmit,
     setValue,
+    watch,
     formState: { errors, isSubmitting },
   } = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
     defaultValues: { email: '', password: '' },
   });
+
+  const emailVal = watch('email');
+  const passwordVal = watch('password');
 
   const onSubmit = async (values: LoginFormValues) => {
     setServerError(null);
@@ -94,6 +98,7 @@ export function LoginPage() {
               label="Email address"
               type="email"
               autoComplete="email"
+              hasValue={Boolean(emailVal)}
               error={errors.email?.message}
               className="bg-white text-navy-900"
               {...register('email')}
@@ -102,6 +107,7 @@ export function LoginPage() {
               label="Password"
               type="password"
               autoComplete="current-password"
+              hasValue={Boolean(passwordVal)}
               error={errors.password?.message}
               className="bg-white text-navy-900"
               {...register('password')}
@@ -124,27 +130,15 @@ export function LoginPage() {
 
           <div className="mt-6 border-t border-border pt-4">
             <p className="mb-2 text-xs font-medium text-navy-700">
-              Quick-fill demo accounts (Demo@12345):
+              Platform Super Admin Quick-Fill:
             </p>
-            <div className="grid grid-cols-2 gap-2">
-              {[
-                { label: 'Super Admin', email: 'superadmin@demo.com' },
-                { label: 'Agency Admin', email: 'admin@demo.com' },
-                { label: 'Employee', email: 'agent@demo.com' },
-                { label: 'Zenith Admin', email: 'zenith.admin@demo.com' },
-                { label: 'Manager', email: 'manager@demo.com' },
-                { label: 'FOS', email: 'fos@demo.com' },
-              ].map((acc) => (
-                <button
-                  key={acc.email}
-                  type="button"
-                  onClick={() => fillDemo(acc.email)}
-                  className="min-h-[38px] rounded-lg border border-border bg-bg px-2.5 text-xs font-medium text-navy-800 transition-colors hover:border-primary hover:text-primary"
-                >
-                  {acc.label}: {acc.email.split('@')[0]}
-                </button>
-              ))}
-            </div>
+            <button
+              type="button"
+              onClick={() => fillDemo('superadmin@demo.com')}
+              className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-3 text-xs font-medium text-navy-800 transition-colors hover:border-primary hover:text-primary"
+            >
+              Super Admin: superadmin
+            </button>
           </div>
         </div>
       </div>

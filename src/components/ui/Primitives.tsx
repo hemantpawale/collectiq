@@ -108,10 +108,11 @@ export function Badge({
 interface FloatingInputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   label: string;
   error?: string;
+  hasValue?: boolean;
 }
 
 export const FloatingInput = React.forwardRef<HTMLInputElement, FloatingInputProps>(
-  ({ label, error, id, className, ...props }, ref) => {
+  ({ label, error, id, className, hasValue, ...props }, ref) => {
     const inputId = id || label.toLowerCase().replace(/\s+/g, '-');
     return (
       <div className="w-full">
@@ -130,7 +131,12 @@ export const FloatingInput = React.forwardRef<HTMLInputElement, FloatingInputPro
           />
           <label
             htmlFor={inputId}
-            className="pointer-events-none absolute left-3.5 top-2 text-[11px] font-medium text-text-muted transition-all peer-placeholder-shown:top-3.5 peer-placeholder-shown:text-sm peer-focus:top-2 peer-focus:text-[11px] peer-focus:text-primary"
+            className={cn(
+              'pointer-events-none absolute left-3.5 top-2 text-[11px] font-medium text-text-muted transition-all peer-focus:top-2 peer-focus:text-[11px] peer-focus:text-primary peer-[:-webkit-autofill]:top-2 peer-[:-webkit-autofill]:text-[11px]',
+              hasValue
+                ? 'top-2 text-[11px]'
+                : 'peer-placeholder-shown:top-3.5 peer-placeholder-shown:text-sm',
+            )}
           >
             {label}
           </label>

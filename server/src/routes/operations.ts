@@ -1,7 +1,9 @@
 import { Router } from 'express';
+import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { mockDb } from '../data/mockDb.ts';
 import { saveDatabase } from '../data/persistence.ts';
+import { CredentialAuditAction } from '../types.ts';
 import { telephonyStore } from '../telephony/store.ts';
 import { canAccessCallRecord } from '../telephony/access.ts';
 import { normalizeToE164 } from '../telephony/phone.ts';
@@ -217,7 +219,38 @@ router.post('/admin/simulator/toggle', authenticate, requireRole('Super Admin'),
   res.json({ enabled: isSimulatorEnabled() });
 });
 
-// ── Agencies CRUD (Super Admin exclusive for create/edit; Agency Admin sees own agency) ──
+function validatePasswordPolicy(password: string): string | null {
+  if (password.length < 8) return 'Password must be at least 8 characters long';
+  if (!/[A-Z]/.test(password)) return 'Password must include at least one uppercase letter';
+  if (!/[a-z]/.test(password)) return 'Password must include at least one lowercase letter';
+  if (!/[0-9]/.test(password)) return 'Password must include at least one number';
+  if (!/[^A-Za-z0-9]/.test(password)) return 'Password must include at least one special character';
+  return null;
+}
+
+function recordCredentialAudit(params: {
+  req: AuthedRequest;
+  targetUserId: string;
+  agencyId: string | null;
+  actionType: CredentialAuditAction;
+  oldEmail?: string | null;
+  newEmail?: string | null;
+}) {
+  mockDb.credentialAuditLogs.unshift({
+    id: `caud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    actorUserId: params.req.user?.sub || 'usr-0',
+    targetUserId: params.targetUserId,
+    agencyId: params.agencyId,
+    actionType: params.actionType,
+    oldEmail: params.oldEmail ?? null,
+    newEmail: params.newEmail ?? null,
+    ipAddress: params.req.ip || params.req.socket?.remoteAddress || null,
+    userAgent: typeof params.req.headers['user-agent'] === 'string' ? params.req.headers['user-agent'] : null,
+    createdAt: new Date().toISOString(),
+  });
+}
+
+// ── Agencies CRUD (Super Admin exclusive for create/edit/delete; Agency Admin sees own agency) ──
 const createAgencySchema = z.object({
   agencyName: z.string().min(2),
   registrationNumber: z.string().optional(),
@@ -236,11 +269,18 @@ router.get('/admin/agencies', authenticate, requireRole('Super Admin', 'Agency A
     ? mockDb.agencies
     : mockDb.agencies.filter((a) => a.id === scopedAgencyId);
 
-  const enriched = visibleAgencies.map((a) => ({
-    ...a,
-    usedSeats: mockDb.users.filter((u) => u.agencyId === a.id && u.active).length,
-    assignedNumbersCount: mockDb.assignedNumbers.filter((n) => n.agencyId === a.id && n.status !== 'released').length,
-  }));
+  const enriched = visibleAgencies.map((a) => {
+    const primaryAdminUser =
+      mockDb.users.find((u) => u.agencyId === a.id && (u.role === 'Agency Admin' || u.role === 'Admin')) || null;
+    return {
+      ...a,
+      usedSeats: mockDb.users.filter((u) => u.agencyId === a.id && u.active).length,
+      assignedNumbersCount: mockDb.assignedNumbers.filter((n) => n.agencyId === a.id && n.status !== 'released').length,
+      primaryAdmin: primaryAdminUser
+        ? { id: primaryAdminUser.id, name: primaryAdminUser.name, email: primaryAdminUser.email }
+        : null,
+    };
+  });
 
   res.json({ agencies: enriched });
 });
@@ -316,6 +356,199 @@ router.patch('/admin/agencies/:id', authenticate, requireRole('Super Admin'), (r
       assignedNumbersCount: mockDb.assignedNumbers.filter((n) => n.agencyId === agency.id && n.status !== 'released').length,
     },
   });
+});
+
+router.delete('/admin/agencies/:id', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
+  const idx = mockDb.agencies.findIndex((a) => a.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Agency not found' });
+    return;
+  }
+  const agencyId = mockDb.agencies[idx].id;
+  mockDb.agencies.splice(idx, 1);
+  mockDb.users = mockDb.users.filter((u) => u.agencyId !== agencyId);
+  mockDb.assignedNumbers = mockDb.assignedNumbers.filter((n) => n.agencyId !== agencyId);
+  saveDatabase();
+  res.json({ deleted: true });
+});
+
+// ── Super Admin: Onboard Agency + optional Primary Agency Admin ──
+router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
+  const parsed = createAgencySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid agency details' });
+    return;
+  }
+  const cleanName = sanitizeString(parsed.data.agencyName);
+  if (mockDb.agencies.some((a) => a.agencyName.toLowerCase() === cleanName.toLowerCase())) {
+    res.status(409).json({ error: 'Agency name already exists' });
+    return;
+  }
+
+  const adminName = typeof req.body.adminName === 'string' ? sanitizeString(req.body.adminName) : '';
+  const adminEmail = typeof req.body.adminEmail === 'string' ? sanitizeString(req.body.adminEmail) : '';
+  const adminPassword = typeof req.body.adminPassword === 'string' ? req.body.adminPassword : '';
+
+  if (adminEmail || adminPassword || adminName) {
+    if (!adminName || adminName.length < 2 || !adminEmail.includes('@')) {
+      res.status(400).json({ error: 'Primary Agency Admin name and valid email are required' });
+      return;
+    }
+    if (mockDb.users.some((u) => u.email.toLowerCase() === adminEmail.toLowerCase())) {
+      res.status(409).json({ error: 'Primary Agency Admin email is already in use' });
+      return;
+    }
+    const policyError = validatePasswordPolicy(adminPassword);
+    if (policyError) {
+      res.status(400).json({ error: policyError });
+      return;
+    }
+  }
+
+  const normPhone = normalizeToE164(parsed.data.contactPhone) || sanitizeString(parsed.data.contactPhone);
+  const now = new Date().toISOString();
+  const agency = {
+    id: `ag-${Date.now()}`,
+    agencyName: cleanName,
+    registrationNumber: parsed.data.registrationNumber ? sanitizeString(parsed.data.registrationNumber) : undefined,
+    contactEmail: sanitizeString(parsed.data.contactEmail),
+    contactPhone: normPhone,
+    maxSeats: parsed.data.maxSeats,
+    status: parsed.data.status,
+    createdAt: now,
+    updatedAt: now,
+  };
+  mockDb.agencies.push(agency);
+
+  let primaryAdmin: { id: string; name: string; email: string } | null = null;
+  if (adminEmail && adminPassword && adminName) {
+    const initials = adminName
+      .split(' ')
+      .map((p) => p[0])
+      .join('')
+      .toUpperCase()
+      .slice(0, 2);
+    const adminUser = {
+      id: `usr-${Date.now()}`,
+      agencyId: agency.id,
+      name: adminName,
+      email: adminEmail,
+      passwordHash: bcrypt.hashSync(adminPassword, 12),
+      role: 'Agency Admin' as const,
+      status: 'Available' as const,
+      appearance: 'light' as const,
+      team: 'Operations HQ',
+      avatarInitials: initials,
+      active: true,
+      lastLogin: now,
+      credentialsUpdatedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    };
+    mockDb.users.push(adminUser);
+    primaryAdmin = { id: adminUser.id, name: adminUser.name, email: adminUser.email };
+    recordCredentialAudit({
+      req,
+      targetUserId: adminUser.id,
+      agencyId: agency.id,
+      actionType: 'admin_created',
+      newEmail: adminUser.email,
+    });
+  }
+
+  saveDatabase();
+  res.status(201).json({
+    agency: {
+      ...agency,
+      usedSeats: primaryAdmin ? 1 : 0,
+      assignedNumbersCount: 0,
+      primaryAdmin,
+    },
+  });
+});
+
+// ── Super Admin: Update User Credentials (Email / Password) with Audit Log & Session Invalidation ──
+router.patch('/superadmin/users/:id/credentials', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
+  const user = mockDb.users.find((u) => u.id === req.params.id);
+  if (!user) {
+    res.status(404).json({ error: 'User not found' });
+    return;
+  }
+
+  const nextEmailRaw = typeof req.body.email === 'string' ? sanitizeString(req.body.email) : undefined;
+  const nextPassword = typeof req.body.password === 'string' && req.body.password.length > 0 ? req.body.password : undefined;
+
+  if (!nextEmailRaw && !nextPassword) {
+    res.status(400).json({ error: 'Provide a new email or new password to update' });
+    return;
+  }
+
+  let emailChanged = false;
+  const oldEmail = user.email;
+
+  if (nextEmailRaw && nextEmailRaw.toLowerCase() !== user.email.toLowerCase()) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmailRaw)) {
+      res.status(400).json({ error: 'Invalid email format' });
+      return;
+    }
+    const duplicate = mockDb.users.some(
+      (u) => u.id !== user.id && u.email.toLowerCase() === nextEmailRaw.toLowerCase(),
+    );
+    if (duplicate) {
+      res.status(409).json({ error: 'Email is already registered to another user' });
+      return;
+    }
+    emailChanged = true;
+  }
+
+  if (nextPassword) {
+    const policyError = validatePasswordPolicy(nextPassword);
+    if (policyError) {
+      res.status(400).json({ error: policyError });
+      return;
+    }
+    user.passwordHash = bcrypt.hashSync(nextPassword, 12);
+  }
+
+  if (emailChanged && nextEmailRaw) {
+    user.email = nextEmailRaw;
+  }
+
+  const now = new Date().toISOString();
+  user.credentialsUpdatedAt = now;
+  user.updatedAt = now;
+
+  const actionType: CredentialAuditAction =
+    emailChanged && nextPassword
+      ? 'email_and_password_updated'
+      : emailChanged
+        ? 'email_updated'
+        : 'password_reset';
+
+  recordCredentialAudit({
+    req,
+    targetUserId: user.id,
+    agencyId: user.agencyId,
+    actionType,
+    oldEmail: emailChanged ? oldEmail : null,
+    newEmail: emailChanged ? user.email : null,
+  });
+
+  saveDatabase();
+  const { passwordHash: _, ...safe } = user;
+  res.json({ user: safe, actionType });
+});
+
+router.get('/superadmin/agencies/:id/credential-audit-logs', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
+  const agencyId = req.params.id;
+  const logs = mockDb.credentialAuditLogs
+    .filter((l) => l.agencyId === agencyId)
+    .map((l) => ({
+      ...l,
+      actorName: mockDb.users.find((u) => u.id === l.actorUserId)?.name || l.actorUserId,
+      targetName: mockDb.users.find((u) => u.id === l.targetUserId)?.name || l.targetUserId,
+    }));
+  res.json({ logs });
 });
 
 // ── Admin users CRUD (Super Admin exclusive — never exposes Super Admin or other tenants to child roles) ──
@@ -422,6 +655,7 @@ const createUserSchema = z.object({
   personalMobile: z.string().optional(),
   address: z.string().optional(),
   assignedMobileNumber: z.string().optional(),
+  password: z.string().optional(),
 });
 
 function syncUserAssignedNumber(
@@ -545,6 +779,16 @@ router.post('/admin/users', authenticate, requireRole('Super Admin'), (req: Auth
     assignedMobileNumber = norm;
   }
 
+  let passwordHash = mockDb.users[0].passwordHash;
+  if (parsed.data.password && parsed.data.password.length > 0) {
+    const policyErr = validatePasswordPolicy(parsed.data.password);
+    if (policyErr) {
+      res.status(400).json({ error: policyErr });
+      return;
+    }
+    passwordHash = bcrypt.hashSync(parsed.data.password, 12);
+  }
+
   const initials = parsed.data.name
     .split(' ')
     .map((p) => p[0])
@@ -557,7 +801,7 @@ router.post('/admin/users', authenticate, requireRole('Super Admin'), (req: Auth
     agencyId: targetAgencyId,
     name: sanitizeString(parsed.data.name),
     email: sanitizeString(parsed.data.email),
-    passwordHash: mockDb.users[0].passwordHash,
+    passwordHash,
     role: parsed.data.role,
     status: 'Available' as const,
     appearance: 'light' as const,
@@ -568,6 +812,7 @@ router.post('/admin/users', authenticate, requireRole('Super Admin'), (req: Auth
     avatarInitials: initials,
     active: true,
     lastLogin: now,
+    credentialsUpdatedAt: now,
     createdAt: now,
     updatedAt: now,
   };
@@ -575,6 +820,13 @@ router.post('/admin/users', authenticate, requireRole('Super Admin'), (req: Auth
   if (assignedMobileNumber && targetAgencyId) {
     syncUserAssignedNumber(newUser.id, targetAgencyId, assignedMobileNumber, req.user?.sub || 'usr-0');
   }
+  recordCredentialAudit({
+    req,
+    targetUserId: newUser.id,
+    agencyId: targetAgencyId,
+    actionType: 'admin_created',
+    newEmail: newUser.email,
+  });
   saveDatabase();
   const { passwordHash: _, ...safe } = newUser;
   res.status(201).json({ user: safe });

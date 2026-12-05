@@ -27,6 +27,25 @@ export interface AssignedNumber {
   updatedAt: string;
 }
 
+export type CredentialAuditAction =
+  | 'admin_created'
+  | 'email_updated'
+  | 'password_reset'
+  | 'email_and_password_updated';
+
+export interface CredentialAuditLog {
+  id: string;
+  actorUserId: string;
+  targetUserId: string;
+  agencyId: string | null;
+  actionType: CredentialAuditAction;
+  oldEmail: string | null;
+  newEmail: string | null;
+  ipAddress: string | null;
+  userAgent: string | null;
+  createdAt: string;
+}
+
 export type AgentStatus = 'Available' | 'Break' | 'Offline';
 
 export type DispositionCode = 'PTP' | 'CBK' | 'BPTP' | 'LPTP' | 'PAID' | 'NC' | 'RNR' | 'DISP';
@@ -47,6 +66,7 @@ export interface User {
   avatarInitials: string;
   active: boolean;
   lastLogin: string;
+  credentialsUpdatedAt?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -66,6 +86,7 @@ export interface SafeUser {
   avatarInitials: string;
   active: boolean;
   lastLogin: string;
+  credentialsUpdatedAt?: string;
   createdAt?: string;
   updatedAt?: string;
 }

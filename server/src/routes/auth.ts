@@ -45,6 +45,7 @@ router.post('/login', (req, res) => {
       role: user.role,
       name: user.name,
       agencyId: user.agencyId ?? null,
+      credAt: user.credentialsUpdatedAt ?? null,
     },
     JWT_SECRET,
     { expiresIn: JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] },

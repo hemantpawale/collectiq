@@ -1,74 +1,43 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   Building2,
-  Check,
+  Eye,
+  History,
+  KeyRound,
   Lock,
   Pencil,
   Phone,
   Plus,
-  ShieldCheck,
+  Search,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { Badge, Button, Card, ConfirmDialog, FloatingInput } from '@/components/ui/Primitives';
+import { Badge, Button, Card, ConfirmDialog } from '@/components/ui/Primitives';
 import { apiFetch } from '@/services/api';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useUIStore } from '@/store/useUIStore';
-import { Agency, AssignedNumber, Role, SafeUser } from '@/types';
+import { Agency, AssignedNumber, CredentialAuditLog, Role, SafeUser } from '@/types';
 
-const createAgencySchema = z.object({
-  agencyName: z.string().min(2, 'Agency name is required'),
-  registrationNumber: z.string().optional(),
-  contactEmail: z.string().email('Valid email required'),
-  contactPhone: z.string().min(8, 'Valid contact phone required'),
-  maxSeats: z.coerce.number().int().min(1, 'At least 1 seat required'),
-});
+const PASSWORD_POLICY_HINT =
+  'Min 8 chars, including uppercase, lowercase, number, and special character.';
 
-type CreateAgencyForm = z.infer<typeof createAgencySchema>;
+function validatePasswordClient(pwd: string): string | null {
+  if (pwd.length < 8) return 'Password must be at least 8 characters';
+  if (!/[A-Z]/.test(pwd)) return 'Include at least one uppercase letter';
+  if (!/[a-z]/.test(pwd)) return 'Include at least one lowercase letter';
+  if (!/[0-9]/.test(pwd)) return 'Include at least one number';
+  if (!/[^A-Za-z0-9]/.test(pwd)) return 'Include at least one special character';
+  return null;
+}
 
-const createUserSchema = z.object({
-  name: z.string().min(2, 'Name is required'),
-  email: z.string().email('Valid email required'),
-  role: z.enum(['Super Admin', 'Agency Admin', 'Employee', 'Admin', 'Manager', 'Agent', 'FOS']),
-  agencyId: z.string().optional(),
-  team: z.string().min(2, 'Team is required'),
-  assignedMobileNumber: z.string().optional(),
-});
-
-type CreateUserForm = z.infer<typeof createUserSchema>;
-
-const ROLE_PERMISSIONS: Record<Role, string[]> = {
-  'Super Admin': [
-    'Onboard & Suspend Agencies',
-    'Create Agency Admin & Employees',
-    'Assign / Reassign DID Numbers',
-    'All-Agency Credit & Usage Monitoring',
-  ],
-  'Agency Admin': [
-    'View Own Agency Employees',
-    'View Agency Call Logs & Recordings',
-    'Softphone Calling (Read-Only Number)',
-    'Download Agency Reports',
-  ],
-  Employee: [
-    'Softphone Calling (Read-Only Number)',
-    'Own Call Logs & Recordings Only',
-    'Download Own Call Recordings',
-    'Assigned Accounts & Tasks',
-  ],
-  Admin: [
-    'Softphone Calling (Read-Only Number)',
-    'Agency Call Logs & Recordings',
-    'CSV / XLSX / PDF Call Reports',
-    'Accounts & Dashboard',
-  ],
-  Manager: ['Dashboard & Analysis', 'Bulk Allocation', 'Team Reports', 'Exports'],
-  Agent: ['Assigned Accounts', 'Tasks', 'Own Call Logs', 'Payments View'],
-  FOS: ['Field Work Map', 'Assigned Visits', 'Spot Receipt Entry'],
+const ACTION_LABEL: Record<CredentialAuditLog['actionType'], string> = {
+  admin_created: 'Account Created',
+  email_updated: 'Email Updated',
+  password_reset: 'Password Reset',
+  email_and_password_updated: 'Email & Password Updated',
 };
 
 export function AdministrationPage() {
@@ -77,91 +46,139 @@ export function AdministrationPage() {
   const addToast = useUIStore((s) => s.addToast);
 
   const [agencies, setAgencies] = useState<Agency[]>([]);
-  const [selectedAgencyId, setSelectedAgencyId] = useState<string>('all');
-  const [users, setUsers] = useState<SafeUser[]>([]);
-  const [assignedNumbers, setAssignedNumbers] = useState<AssignedNumber[]>([]);
-  const [deleteTarget, setDeleteTarget] = useState<SafeUser | null>(null);
-  const [simulatorOn, setSimulatorOn] = useState(false);
-  const [editingUserId, setEditingUserId] = useState<string | null>(null);
-  const [editMobileValue, setEditMobileValue] = useState('');
+  const [selectedAgencyId, setSelectedAgencyId] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState<'employees' | 'dids' | 'audit'>('employees');
 
-  // New DID pool form state (Super Admin)
+  const [agencyUsers, setAgencyUsers] = useState<SafeUser[]>([]);
+  const [agencyDids, setAgencyDids] = useState<AssignedNumber[]>([]);
+  const [auditLogs, setAuditLogs] = useState<CredentialAuditLog[]>([]);
+  const [employeeSearch, setEmployeeSearch] = useState('');
+
+  // Modals
+  const [showOnboardModal, setShowOnboardModal] = useState(false);
+  const [editAgencyTarget, setEditAgencyTarget] = useState<Agency | null>(null);
+  const [deleteAgencyTarget, setDeleteAgencyTarget] = useState<Agency | null>(null);
+
+  const [credModalUser, setCredModalUser] = useState<SafeUser | null>(null);
+  const [showAddEmpModal, setShowAddEmpModal] = useState(false);
+  const [editEmpTarget, setEditEmpTarget] = useState<SafeUser | null>(null);
+  const [deleteEmpTarget, setDeleteEmpTarget] = useState<SafeUser | null>(null);
+
+  // Forms
+  const [onboardForm, setOnboardForm] = useState({
+    agencyName: '',
+    registrationNumber: '',
+    contactEmail: '',
+    contactPhone: '',
+    maxSeats: 10,
+    adminName: '',
+    adminEmail: '',
+    adminPassword: '',
+  });
+
+  const [editAgencyForm, setEditAgencyForm] = useState({
+    agencyName: '',
+    registrationNumber: '',
+    contactEmail: '',
+    contactPhone: '',
+    maxSeats: 1,
+    status: 'active' as 'active' | 'suspended',
+  });
+
+  const [credForm, setCredForm] = useState({ email: '', password: '' });
+
+  const [addEmpForm, setAddEmpForm] = useState({
+    name: '',
+    email: '',
+    password: '',
+    role: 'Employee' as Role,
+    team: 'Operations',
+    assignedMobileNumber: '',
+  });
+
+  const [editEmpForm, setEditEmpForm] = useState({
+    name: '',
+    role: 'Employee' as Role,
+    team: '',
+    active: true,
+    assignedMobileNumber: '',
+    newPassword: '',
+  });
+
   const [newDidPhone, setNewDidPhone] = useState('');
-  const [newDidAgencyId, setNewDidAgencyId] = useState('');
   const [newDidUserId, setNewDidUserId] = useState('');
 
-  // Seat editing for agencies
-  const [editingAgencyId, setEditingAgencyId] = useState<string | null>(null);
-  const [editMaxSeats, setEditMaxSeats] = useState('1');
-
-  const {
-    register: registerAgency,
-    handleSubmit: handleAgencySubmit,
-    reset: resetAgency,
-    formState: { errors: agencyErrors, isSubmitting: isSubmittingAgency },
-  } = useForm<CreateAgencyForm>({
-    resolver: zodResolver(createAgencySchema),
-    defaultValues: {
-      agencyName: '',
-      registrationNumber: '',
-      contactEmail: '',
-      contactPhone: '',
-      maxSeats: 5,
-    },
-  });
-
-  const {
-    register,
-    handleSubmit,
-    reset,
-    watch,
-    setValue,
-    formState: { errors, isSubmitting },
-  } = useForm<CreateUserForm>({
-    resolver: zodResolver(createUserSchema),
-    defaultValues: {
-      name: '',
-      email: '',
-      role: 'Employee',
-      agencyId: 'ag-1',
-      team: 'Operations',
-      assignedMobileNumber: '',
-    },
-  });
-
-  const watchedRole = watch('role');
-
-  const load = useCallback(async () => {
+  const loadAgencies = useCallback(async () => {
     try {
-      const agencyQuery = selectedAgencyId !== 'all' ? `?agencyId=${encodeURIComponent(selectedAgencyId)}` : '';
-      const [agRes, usrRes, numRes, sim] = await Promise.all([
-        apiFetch<{ agencies: Agency[] }>('/admin/agencies'),
-        apiFetch<{ users: SafeUser[] }>(`/admin/users${agencyQuery}`),
-        apiFetch<{ assignedNumbers: AssignedNumber[] }>(`/admin/assigned-numbers${agencyQuery}`),
-        apiFetch<{ enabled: boolean }>('/admin/simulator').catch(() => ({ enabled: false })),
-      ]);
-      setAgencies(agRes.agencies);
-      setUsers(usrRes.users);
-      setAssignedNumbers(numRes.assignedNumbers);
-      setSimulatorOn(sim.enabled);
-      if (agRes.agencies.length > 0 && !newDidAgencyId) {
-        setNewDidAgencyId(agRes.agencies[0].id);
-        setValue('agencyId', agRes.agencies[0].id);
-      }
+      const res = await apiFetch<{ agencies: Agency[] }>('/admin/agencies');
+      setAgencies(res.agencies);
     } catch (err) {
       addToast({
-        title: 'Access restricted',
-        description: err instanceof Error ? err.message : 'Admin or Manager role required',
-        variant: 'warning',
+        title: 'Failed to load agencies',
+        description: err instanceof Error ? err.message : 'Error',
+        variant: 'error',
       });
     }
-  }, [selectedAgencyId, newDidAgencyId, setValue, addToast]);
+  }, [addToast]);
+
+  const loadAgencyDetail = useCallback(
+    async (agencyId: string) => {
+      try {
+        const [uRes, dRes, aRes] = await Promise.all([
+          apiFetch<{ users: SafeUser[] }>(`/admin/users?agencyId=${encodeURIComponent(agencyId)}`),
+          apiFetch<{ assignedNumbers: AssignedNumber[] }>(
+            `/admin/assigned-numbers?agencyId=${encodeURIComponent(agencyId)}`,
+          ),
+          apiFetch<{ logs: CredentialAuditLog[] }>(
+            `/superadmin/agencies/${encodeURIComponent(agencyId)}/credential-audit-logs`,
+          ),
+        ]);
+        setAgencyUsers(uRes.users);
+        setAgencyDids(dRes.assignedNumbers);
+        setAuditLogs(aRes.logs);
+      } catch (err) {
+        addToast({
+          title: 'Failed to load agency details',
+          description: err instanceof Error ? err.message : 'Error',
+          variant: 'error',
+        });
+      }
+    },
+    [addToast],
+  );
 
   useEffect(() => {
     if (isSuperAdmin) {
-      void load();
+      void loadAgencies();
     }
-  }, [isSuperAdmin, load]);
+  }, [isSuperAdmin, loadAgencies]);
+
+  useEffect(() => {
+    if (isSuperAdmin && selectedAgencyId) {
+      void loadAgencyDetail(selectedAgencyId);
+    }
+  }, [isSuperAdmin, selectedAgencyId, loadAgencyDetail]);
+
+  const selectedAgency = useMemo(
+    () => agencies.find((a) => a.id === selectedAgencyId) || null,
+    [agencies, selectedAgencyId],
+  );
+
+  const primaryAdminUser = useMemo(() => {
+    return (
+      agencyUsers.find((u) => u.role === 'Agency Admin' || u.role === 'Admin') || null
+    );
+  }, [agencyUsers]);
+
+  const filteredEmployees = useMemo(() => {
+    const q = employeeSearch.trim().toLowerCase();
+    if (!q) return agencyUsers;
+    return agencyUsers.filter((u) =>
+      `${u.id} ${u.name} ${u.email} ${u.role} ${u.team} ${u.assignedMobileNumber || ''}`
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [agencyUsers, employeeSearch]);
 
   if (!isSuperAdmin) {
     return (
@@ -169,382 +186,411 @@ export function AdministrationPage() {
         <PageHeader title="Access Restricted" breadcrumbs={['System']} />
         <Card className="flex items-center gap-3 border-danger/30 bg-danger-soft p-5 text-sm text-danger-fg">
           <Lock className="h-5 w-5 shrink-0" />
-          <span>
-            403 Forbidden: Platform Administration is restricted to the Platform Super Admin.
-          </span>
+          <span>403 Forbidden: Platform Administration is restricted to the Platform Super Admin.</span>
         </Card>
       </div>
     );
   }
 
-  const onCreateAgency = async (values: CreateAgencyForm) => {
-    if (!isSuperAdmin) return;
+  const handleOnboardAgency = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (onboardForm.adminPassword) {
+      const err = validatePasswordClient(onboardForm.adminPassword);
+      if (err) {
+        addToast({ title: 'Weak Admin Password', description: err, variant: 'error' });
+        return;
+      }
+    }
     try {
-      const res = await apiFetch<{ agency: Agency }>('/admin/agencies', {
+      await apiFetch('/superadmin/agencies', {
         method: 'POST',
-        body: JSON.stringify(values),
+        body: JSON.stringify({
+          ...onboardForm,
+          maxSeats: Number(onboardForm.maxSeats) || 1,
+        }),
       });
-      setAgencies((prev) => [...prev, res.agency]);
-      resetAgency();
-      addToast({ title: `Agency "${res.agency.agencyName}" onboarded`, variant: 'success' });
+      setShowOnboardModal(false);
+      setOnboardForm({
+        agencyName: '',
+        registrationNumber: '',
+        contactEmail: '',
+        contactPhone: '',
+        maxSeats: 10,
+        adminName: '',
+        adminEmail: '',
+        adminPassword: '',
+      });
+      addToast({ title: 'Recovery Agency onboarded', variant: 'success' });
+      await loadAgencies();
     } catch (err) {
       addToast({
-        title: 'Could not create agency',
+        title: 'Onboarding failed',
         description: err instanceof Error ? err.message : 'Error',
         variant: 'error',
       });
     }
   };
 
-  const toggleAgencyStatus = async (ag: Agency) => {
-    if (!isSuperAdmin) return;
-    const nextStatus = ag.status === 'active' ? 'suspended' : 'active';
+  const handleUpdateAgency = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editAgencyTarget) return;
     try {
-      const res = await apiFetch<{ agency: Agency }>(`/admin/agencies/${ag.id}`, {
+      await apiFetch(`/admin/agencies/${editAgencyTarget.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: nextStatus }),
+        body: JSON.stringify({
+          ...editAgencyForm,
+          maxSeats: Number(editAgencyForm.maxSeats) || 1,
+        }),
       });
-      setAgencies((prev) => prev.map((a) => (a.id === ag.id ? res.agency : a)));
-      addToast({ title: `${ag.agencyName} marked ${nextStatus}`, variant: 'success' });
+      setEditAgencyTarget(null);
+      addToast({ title: 'Agency updated', variant: 'success' });
+      await loadAgencies();
     } catch (err) {
-      addToast({ title: err instanceof Error ? err.message : 'Update failed', variant: 'error' });
+      addToast({
+        title: 'Update failed',
+        description: err instanceof Error ? err.message : 'Error',
+        variant: 'error',
+      });
     }
   };
 
-  const saveAgencySeats = async (ag: Agency) => {
-    if (!isSuperAdmin) return;
-    const parsedSeats = Number(editMaxSeats);
-    if (!Number.isInteger(parsedSeats) || parsedSeats < 1) {
-      addToast({ title: 'Seats must be at least 1', variant: 'error' });
-      return;
-    }
+  const handleDeleteAgency = async () => {
+    if (!deleteAgencyTarget) return;
     try {
-      const res = await apiFetch<{ agency: Agency }>(`/admin/agencies/${ag.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ maxSeats: parsedSeats }),
-      });
-      setAgencies((prev) => prev.map((a) => (a.id === ag.id ? res.agency : a)));
-      setEditingAgencyId(null);
-      addToast({ title: `Updated max seats to ${parsedSeats}`, variant: 'success' });
+      await apiFetch(`/admin/agencies/${deleteAgencyTarget.id}`, { method: 'DELETE' });
+      if (selectedAgencyId === deleteAgencyTarget.id) setSelectedAgencyId(null);
+      setDeleteAgencyTarget(null);
+      addToast({ title: 'Agency deleted', variant: 'success' });
+      await loadAgencies();
     } catch (err) {
-      addToast({ title: err instanceof Error ? err.message : 'Update failed', variant: 'error' });
+      addToast({
+        title: 'Delete failed',
+        description: err instanceof Error ? err.message : 'Error',
+        variant: 'error',
+      });
     }
   };
 
-  const onCreateUser = async (values: CreateUserForm) => {
-    if (!isSuperAdmin) return;
+  const handleSaveCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!credModalUser) return;
+    if (credForm.password) {
+      const err = validatePasswordClient(credForm.password);
+      if (err) {
+        addToast({ title: 'Password Policy Error', description: err, variant: 'error' });
+        return;
+      }
+    }
     try {
-      const payload = {
-        ...values,
-        agencyId: values.role === 'Super Admin' ? null : values.agencyId || agencies[0]?.id,
-      };
-      await apiFetch<{ user: SafeUser }>('/admin/users', {
+      await apiFetch(`/superadmin/users/${credModalUser.id}/credentials`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          email: credForm.email.trim() || undefined,
+          password: credForm.password || undefined,
+        }),
+      });
+      setCredModalUser(null);
+      setCredForm({ email: '', password: '' });
+      addToast({
+        title: 'Credentials updated & active sessions invalidated',
+        variant: 'success',
+      });
+      await loadAgencies();
+      if (selectedAgencyId) await loadAgencyDetail(selectedAgencyId);
+    } catch (err) {
+      addToast({
+        title: 'Credential update failed',
+        description: err instanceof Error ? err.message : 'Error',
+        variant: 'error',
+      });
+    }
+  };
+
+  const handleAddEmployee = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAgencyId) return;
+    if (addEmpForm.password) {
+      const err = validatePasswordClient(addEmpForm.password);
+      if (err) {
+        addToast({ title: 'Password Policy Error', description: err, variant: 'error' });
+        return;
+      }
+    }
+    try {
+      await apiFetch('/admin/users', {
         method: 'POST',
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          ...addEmpForm,
+          agencyId: selectedAgencyId,
+        }),
       });
-      reset({
+      setShowAddEmpModal(false);
+      setAddEmpForm({
         name: '',
         email: '',
+        password: '',
         role: 'Employee',
-        agencyId: values.agencyId || agencies[0]?.id || '',
         team: 'Operations',
         assignedMobileNumber: '',
       });
-      addToast({ title: 'User account created', variant: 'success' });
-      await load();
+      addToast({ title: 'Employee sub-account created', variant: 'success' });
+      await Promise.all([loadAgencies(), loadAgencyDetail(selectedAgencyId)]);
     } catch (err) {
       addToast({
-        title: 'Could not create user',
+        title: 'Could not add employee',
         description: err instanceof Error ? err.message : 'Error',
         variant: 'error',
       });
     }
   };
 
-  const toggleActive = async (u: SafeUser) => {
-    if (!isSuperAdmin) return;
-    try {
-      const res = await apiFetch<{ user: SafeUser }>(`/admin/users/${u.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ active: !u.active }),
-      });
-      setUsers((prev) => prev.map((item) => (item.id === u.id ? res.user : item)));
-      addToast({ title: `${u.name} ${res.user.active ? 'enabled' : 'disabled'}`, variant: 'success' });
-    } catch (err) {
-      addToast({ title: err instanceof Error ? err.message : 'Update failed', variant: 'error' });
-    }
-  };
-
-  const saveAssignedMobile = async (u: SafeUser, nextNumber: string) => {
-    if (!isSuperAdmin) return;
-    try {
-      await apiFetch<{ user: SafeUser }>(`/admin/users/${u.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ assignedMobileNumber: nextNumber.trim() }),
-      });
-      setEditingUserId(null);
-      addToast({
-        title: nextNumber.trim()
-          ? `Assigned ${nextNumber.trim()} to ${u.name}`
-          : `Removed assigned mobile number for ${u.name}`,
-        variant: 'success',
-      });
-      await load();
-    } catch (err) {
-      addToast({ title: err instanceof Error ? err.message : 'Update failed', variant: 'error' });
-    }
-  };
-
-  const handleDelete = async () => {
-    if (!deleteTarget || !isSuperAdmin) return;
-    try {
-      await apiFetch(`/admin/users/${deleteTarget.id}`, { method: 'DELETE' });
-      addToast({ title: 'User removed', variant: 'success' });
-      await load();
-    } catch (err) {
-      addToast({ title: err instanceof Error ? err.message : 'Delete failed', variant: 'error' });
-    } finally {
-      setDeleteTarget(null);
-    }
-  };
-
-  const handleAddAssignedNumber = async (e: React.FormEvent) => {
+  const handleEditEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isSuperAdmin) return;
+    if (!editEmpTarget || !selectedAgencyId) return;
+    try {
+      if (editEmpForm.newPassword) {
+        const err = validatePasswordClient(editEmpForm.newPassword);
+        if (err) {
+          addToast({ title: 'Password Policy Error', description: err, variant: 'error' });
+          return;
+        }
+        await apiFetch(`/superadmin/users/${editEmpTarget.id}/credentials`, {
+          method: 'PATCH',
+          body: JSON.stringify({ password: editEmpForm.newPassword }),
+        });
+      }
+      await apiFetch(`/admin/users/${editEmpTarget.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: editEmpForm.name,
+          role: editEmpForm.role,
+          team: editEmpForm.team,
+          active: editEmpForm.active,
+          assignedMobileNumber: editEmpForm.assignedMobileNumber,
+        }),
+      });
+      setEditEmpTarget(null);
+      addToast({ title: 'Employee updated', variant: 'success' });
+      await Promise.all([loadAgencies(), loadAgencyDetail(selectedAgencyId)]);
+    } catch (err) {
+      addToast({
+        title: 'Update failed',
+        description: err instanceof Error ? err.message : 'Error',
+        variant: 'error',
+      });
+    }
+  };
+
+  const handleDeleteEmployee = async () => {
+    if (!deleteEmpTarget || !selectedAgencyId) return;
+    try {
+      await apiFetch(`/admin/users/${deleteEmpTarget.id}`, { method: 'DELETE' });
+      setDeleteEmpTarget(null);
+      addToast({ title: 'Employee removed & DID released to pool', variant: 'success' });
+      await Promise.all([loadAgencies(), loadAgencyDetail(selectedAgencyId)]);
+    } catch (err) {
+      addToast({
+        title: 'Remove failed',
+        description: err instanceof Error ? err.message : 'Error',
+        variant: 'error',
+      });
+    }
+  };
+
+  const handleAddDid = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAgencyId) return;
     try {
       await apiFetch('/admin/assigned-numbers', {
         method: 'POST',
         body: JSON.stringify({
           phoneNumber: newDidPhone,
-          agencyId: newDidAgencyId,
+          agencyId: selectedAgencyId,
           assignedUserId: newDidUserId || null,
         }),
       });
       setNewDidPhone('');
       setNewDidUserId('');
-      addToast({ title: 'DID number added to agency pool', variant: 'success' });
-      await load();
+      addToast({ title: 'DID added to agency pool', variant: 'success' });
+      await Promise.all([loadAgencies(), loadAgencyDetail(selectedAgencyId)]);
     } catch (err) {
-      addToast({ title: err instanceof Error ? err.message : 'Could not add number', variant: 'error' });
+      addToast({
+        title: 'Could not add DID',
+        description: err instanceof Error ? err.message : 'Error',
+        variant: 'error',
+      });
     }
   };
 
-  const handleReassignNumber = async (numId: string, nextUserId: string) => {
-    if (!isSuperAdmin) return;
+  const handleReassignDid = async (didId: string, nextUserId: string) => {
+    if (!selectedAgencyId) return;
     try {
-      await apiFetch(`/admin/assigned-numbers/${numId}`, {
+      await apiFetch(`/admin/assigned-numbers/${didId}`, {
         method: 'PATCH',
         body: JSON.stringify({ assignedUserId: nextUserId || null }),
       });
-      addToast({ title: nextUserId ? 'Number assigned' : 'Number unassigned to agency pool', variant: 'success' });
-      await load();
+      addToast({ title: nextUserId ? 'DID assigned' : 'DID released to pool', variant: 'success' });
+      await Promise.all([loadAgencies(), loadAgencyDetail(selectedAgencyId)]);
     } catch (err) {
-      addToast({ title: err instanceof Error ? err.message : 'Reassignment failed', variant: 'error' });
+      addToast({
+        title: 'Reassignment failed',
+        description: err instanceof Error ? err.message : 'Error',
+        variant: 'error',
+      });
     }
   };
 
-  const agencyNameOf = (id: string | null) => {
-    if (!id) return 'Platform HQ (Super Admin)';
-    return agencies.find((a) => a.id === id)?.agencyName || id;
-  };
-
-  const userNameOf = (id: string | null) => {
-    if (!id) return 'Unassigned (Pool)';
-    return users.find((u) => u.id === id)?.name || id;
+  const handleDeleteDid = async (didId: string) => {
+    if (!selectedAgencyId) return;
+    try {
+      await apiFetch(`/admin/assigned-numbers/${didId}`, { method: 'DELETE' });
+      addToast({ title: 'DID removed', variant: 'success' });
+      await Promise.all([loadAgencies(), loadAgencyDetail(selectedAgencyId)]);
+    } catch (err) {
+      addToast({
+        title: 'Delete failed',
+        description: err instanceof Error ? err.message : 'Error',
+        variant: 'error',
+      });
+    }
   };
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Agency Hierarchy & Administration"
-        breadcrumbs={['System', 'Administration']}
-      />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <PageHeader
+          title={selectedAgency ? selectedAgency.agencyName : 'Authorized Recovery Agencies'}
+          breadcrumbs={
+            selectedAgency
+              ? ['System', 'Agencies', selectedAgency.agencyName]
+              : ['System', 'Agency Administration']
+          }
+        />
+        <div>
+          {!selectedAgency ? (
+            <Button onClick={() => setShowOnboardModal(true)}>
+              <Plus className="h-4 w-4" /> Onboard New Agency
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              onClick={() => {
+                setSelectedAgencyId(null);
+                setEmployeeSearch('');
+              }}
+            >
+              <ArrowLeft className="h-4 w-4" /> Back to Agencies
+            </Button>
+          )}
+        </div>
+      </div>
 
-      {!isSuperAdmin && (
-        <Card className="flex items-center gap-3 border-warning/30 bg-warning-soft p-4 text-xs text-warning-fg">
-          <Lock className="h-4 w-4 shrink-0" />
-          <span>
-            Tenant-scoped read-only view: Only <strong>Super Admin</strong> can onboard agencies, create employee sub-accounts, expand seats, or assign/modify DID mobile numbers. To add new employee numbers or update an assigned number, please contact your Super Admin.
-          </span>
-        </Card>
-      )}
-
-      {isSuperAdmin && (
-        <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
-          <div>
-            <h2 className="text-sm font-semibold text-text">Live Data Simulator (Dev / QA)</h2>
-            <p className="text-xs text-text-muted">
-              Generates realistic PTP, payment, callback, and FOS events every ~4.5s and broadcasts via Socket.IO.
-            </p>
-          </div>
-          <Button
-            variant={simulatorOn ? 'danger' : 'primary'}
-            size="sm"
-            onClick={async () => {
-              const res = await apiFetch<{ enabled: boolean }>('/admin/simulator/toggle', {
-                method: 'POST',
-                body: JSON.stringify({ enabled: !simulatorOn }),
-              });
-              setSimulatorOn(res.enabled);
-              addToast({
-                title: res.enabled ? 'Live Simulator Started' : 'Live Simulator Stopped',
-                variant: res.enabled ? 'success' : 'default',
-              });
-            }}
-          >
-            {simulatorOn ? 'Stop Simulator' : 'Start Simulator'}
-          </Button>
-        </Card>
-      )}
-
-      {/* Agencies Section */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
-        {isSuperAdmin && (
-          <Card className="p-5">
-            <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-text">
-              <Building2 className="h-4 w-4 text-primary" />
-              Onboard Recovery Agency
-            </h2>
-            <form onSubmit={handleAgencySubmit(onCreateAgency)} className="space-y-3" noValidate>
-              <FloatingInput
-                label="Agency Name"
-                error={agencyErrors.agencyName?.message}
-                {...registerAgency('agencyName')}
-              />
-              <FloatingInput
-                label="Registration No. (Optional)"
-                error={agencyErrors.registrationNumber?.message}
-                {...registerAgency('registrationNumber')}
-              />
-              <FloatingInput
-                label="Contact Email"
-                type="email"
-                error={agencyErrors.contactEmail?.message}
-                {...registerAgency('contactEmail')}
-              />
-              <FloatingInput
-                label="Contact Phone (+91...)"
-                error={agencyErrors.contactPhone?.message}
-                {...registerAgency('contactPhone')}
-              />
-              <FloatingInput
-                label="Purchased Max Seats"
-                type="number"
-                error={agencyErrors.maxSeats?.message}
-                {...registerAgency('maxSeats')}
-              />
-              <Button type="submit" className="w-full" disabled={isSubmittingAgency}>
-                <Plus className="h-4 w-4" />
-                Create Agency
-              </Button>
-            </form>
-          </Card>
-        )}
-
-        <Card className={`p-5 ${isSuperAdmin ? 'xl:col-span-2' : 'xl:col-span-3'}`}>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-semibold text-text">
-              Authorized Recovery Agencies ({agencies.length})
-            </h2>
-            {isSuperAdmin && (
-              <select
-                value={selectedAgencyId}
-                onChange={(e) => setSelectedAgencyId(e.target.value)}
-                aria-label="Filter by agency"
-                className="min-h-[36px] rounded-control border border-border bg-bg-surface px-3 text-xs"
-              >
-                <option value="all">All Agencies & Platform</option>
-                {agencies.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.agencyName}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
+      {/* ── MASTER VIEW: AUTHORIZED RECOVERY AGENCIES TABLE ── */}
+      {!selectedAgency && (
+        <Card className="p-5">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-border text-text-muted">
-                  <th className="py-2 pr-3 font-medium">Agency</th>
-                  <th className="py-2 pr-3 font-medium">Contact</th>
-                  <th className="py-2 pr-3 font-medium">Seats (Used / Max)</th>
-                  <th className="py-2 pr-3 font-medium">DIDs</th>
-                  <th className="py-2 pr-3 font-medium">Status</th>
+                  <th className="py-2.5 pr-3 font-medium">Agency ID</th>
+                  <th className="py-2.5 pr-3 font-medium">Agency Name &amp; Reg No.</th>
+                  <th className="py-2.5 pr-3 font-medium">Primary Agency Admin</th>
+                  <th className="py-2.5 pr-3 font-medium">Contact Phone</th>
+                  <th className="py-2.5 pr-3 font-medium">Seats (Used / Max)</th>
+                  <th className="py-2.5 pr-3 font-medium">Assigned DIDs</th>
+                  <th className="py-2.5 pr-3 font-medium">Status</th>
+                  <th className="py-2.5 text-right font-medium">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {agencies.map((ag) => (
-                  <tr key={ag.id}>
-                    <td className="py-3 pr-3">
-                      <p className="font-semibold text-text">{ag.agencyName}</p>
-                      <p className="text-[11px] text-text-muted">
-                        {ag.registrationNumber || ag.id}
-                      </p>
+                  <tr key={ag.id} className="hover:bg-bg-muted/40">
+                    <td className="py-3 pr-3 font-mono">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedAgencyId(ag.id);
+                          setDetailTab('employees');
+                        }}
+                        className="font-semibold text-primary hover:underline"
+                      >
+                        {ag.id}
+                      </button>
                     </td>
                     <td className="py-3 pr-3">
-                      <p>{ag.contactEmail}</p>
-                      <p className="font-mono text-[11px] text-text-muted">{ag.contactPhone}</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedAgencyId(ag.id);
+                          setDetailTab('employees');
+                        }}
+                        className="text-left"
+                      >
+                        <p className="font-semibold text-primary hover:underline">{ag.agencyName}</p>
+                        <p className="text-[11px] text-text-muted">
+                          {ag.registrationNumber || 'No registration no.'}
+                        </p>
+                      </button>
                     </td>
                     <td className="py-3 pr-3">
-                      {editingAgencyId === ag.id && isSuperAdmin ? (
-                        <div className="flex items-center gap-1">
-                          <input
-                            type="number"
-                            min={1}
-                            value={editMaxSeats}
-                            onChange={(e) => setEditMaxSeats(e.target.value)}
-                            className="w-16 rounded-lg border border-border bg-bg-surface px-2 py-1 text-xs"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => void saveAgencySeats(ag)}
-                            className="rounded p-1 text-success hover:bg-success-soft"
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingAgencyId(null)}
-                            className="rounded p-1 text-text-muted hover:bg-bg-muted"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
+                      {ag.primaryAdmin ? (
+                        <div>
+                          <p className="font-medium text-text">{ag.primaryAdmin.name}</p>
+                          <p className="text-[11px] text-text-muted">{ag.primaryAdmin.email}</p>
                         </div>
                       ) : (
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-semibold">
-                            {ag.usedSeats ?? 0} / {ag.maxSeats}
-                          </span>
-                          {isSuperAdmin && (
-                            <button
-                              type="button"
-                              aria-label={`Edit seats for ${ag.agencyName}`}
-                              onClick={() => {
-                                setEditingAgencyId(ag.id);
-                                setEditMaxSeats(String(ag.maxSeats));
-                              }}
-                              className="rounded p-1 text-text-muted hover:bg-bg-muted hover:text-primary"
-                            >
-                              <Pencil className="h-3 w-3" />
-                            </button>
-                          )}
-                        </div>
+                        <span className="text-text-muted">Not configured</span>
                       )}
+                    </td>
+                    <td className="py-3 pr-3 font-mono text-[11px]">{ag.contactPhone}</td>
+                    <td className="py-3 pr-3 font-semibold">
+                      {ag.usedSeats ?? 0} / {ag.maxSeats}
                     </td>
                     <td className="py-3 pr-3 font-medium">{ag.assignedNumbersCount ?? 0}</td>
                     <td className="py-3 pr-3">
-                      {isSuperAdmin ? (
-                        <button type="button" onClick={() => void toggleAgencyStatus(ag)}>
-                          <Badge variant={ag.status === 'active' ? 'success' : 'danger'}>
-                            {ag.status}
-                          </Badge>
-                        </button>
-                      ) : (
-                        <Badge variant={ag.status === 'active' ? 'success' : 'danger'}>
-                          {ag.status}
-                        </Badge>
-                      )}
+                      <Badge variant={ag.status === 'active' ? 'success' : 'danger'}>
+                        {ag.status}
+                      </Badge>
+                    </td>
+                    <td className="py-3 text-right">
+                      <div className="inline-flex items-center gap-1">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setSelectedAgencyId(ag.id);
+                            setDetailTab('employees');
+                          }}
+                        >
+                          <Eye className="h-3.5 w-3.5" /> View
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Edit ${ag.agencyName}`}
+                          onClick={() => {
+                            setEditAgencyTarget(ag);
+                            setEditAgencyForm({
+                              agencyName: ag.agencyName,
+                              registrationNumber: ag.registrationNumber || '',
+                              contactEmail: ag.contactEmail,
+                              contactPhone: ag.contactPhone,
+                              maxSeats: ag.maxSeats,
+                              status: ag.status,
+                            });
+                          }}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Delete ${ag.agencyName}`}
+                          onClick={() => setDeleteAgencyTarget(ag)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5 text-danger" />
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -552,320 +598,735 @@ export function AdministrationPage() {
             </table>
           </div>
         </Card>
-      </div>
+      )}
 
-      {/* Users & Sub-Accounts Section */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
-        {isSuperAdmin && (
-          <Card className="p-5">
-            <h2 className="mb-4 text-base font-semibold text-text">
-              Create Agency Admin / Employee
-            </h2>
-            <form onSubmit={handleSubmit(onCreateUser)} className="space-y-3" noValidate>
-              <FloatingInput label="Full Name" error={errors.name?.message} {...register('name')} />
-              <FloatingInput label="Email" type="email" error={errors.email?.message} {...register('email')} />
-              <div>
-                <label className="mb-1 block text-xs font-medium text-text-muted">Role</label>
+      {/* ── DETAIL VIEW: SELECTED AGENCY ── */}
+      {selectedAgency && (
+        <div className="space-y-6">
+          {/* Section A: Agency & Primary Admin Login Credentials Card */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <Card className="p-5">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="flex items-center gap-2 text-sm font-semibold text-text">
+                  <Building2 className="h-4 w-4 text-primary" />
+                  Agency Profile
+                </h2>
+                <Badge variant={selectedAgency.status === 'active' ? 'success' : 'danger'}>
+                  {selectedAgency.status}
+                </Badge>
+              </div>
+              <dl className="grid grid-cols-2 gap-3 text-xs">
+                <div>
+                  <dt className="text-text-muted">Agency ID</dt>
+                  <dd className="font-mono font-semibold text-text">{selectedAgency.id}</dd>
+                </div>
+                <div>
+                  <dt className="text-text-muted">Registration No.</dt>
+                  <dd className="font-medium text-text">
+                    {selectedAgency.registrationNumber || '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-text-muted">Contact Email</dt>
+                  <dd className="font-medium text-text">{selectedAgency.contactEmail}</dd>
+                </div>
+                <div>
+                  <dt className="text-text-muted">Contact Phone</dt>
+                  <dd className="font-mono font-medium text-text">{selectedAgency.contactPhone}</dd>
+                </div>
+                <div>
+                  <dt className="text-text-muted">Seats (Used / Max)</dt>
+                  <dd className="font-semibold text-text">
+                    {selectedAgency.usedSeats ?? 0} / {selectedAgency.maxSeats}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-text-muted">Assigned DIDs</dt>
+                  <dd className="font-semibold text-text">
+                    {selectedAgency.assignedNumbersCount ?? 0}
+                  </dd>
+                </div>
+              </dl>
+            </Card>
+
+            <Card className="p-5">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="flex items-center gap-2 text-sm font-semibold text-text">
+                  <KeyRound className="h-4 w-4 text-primary" />
+                  Primary Agency Admin Credentials
+                </h2>
+                {primaryAdminUser && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setCredModalUser(primaryAdminUser);
+                      setCredForm({ email: primaryAdminUser.email, password: '' });
+                    }}
+                  >
+                    <Pencil className="h-3.5 w-3.5" /> Edit Credentials / Reset Password
+                  </Button>
+                )}
+              </div>
+              {primaryAdminUser ? (
+                <dl className="grid grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <dt className="text-text-muted">Admin Name</dt>
+                    <dd className="font-semibold text-text">{primaryAdminUser.name}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-text-muted">User ID</dt>
+                    <dd className="font-mono text-text">{primaryAdminUser.id}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-text-muted">Login Email / Username</dt>
+                    <dd className="font-medium text-primary">{primaryAdminUser.email}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-text-muted">Password</dt>
+                    <dd className="font-mono text-text-muted">••••••••••••</dd>
+                  </div>
+                </dl>
+              ) : (
+                <p className="text-xs text-text-muted">
+                  No Primary Agency Admin assigned yet. Add an Agency Admin under the Employees tab.
+                </p>
+              )}
+            </Card>
+          </div>
+
+          {/* Sub-navigation Tabs */}
+          <div className="flex flex-wrap items-center gap-2 border-b border-border pb-2">
+            <Button
+              size="sm"
+              variant={detailTab === 'employees' ? 'primary' : 'outline'}
+              onClick={() => setDetailTab('employees')}
+            >
+              <Users className="h-3.5 w-3.5" /> Employees &amp; Calling DIDs ({agencyUsers.length})
+            </Button>
+            <Button
+              size="sm"
+              variant={detailTab === 'dids' ? 'primary' : 'outline'}
+              onClick={() => setDetailTab('dids')}
+            >
+              <Phone className="h-3.5 w-3.5" /> Agency DID Pool ({agencyDids.length})
+            </Button>
+            <Button
+              size="sm"
+              variant={detailTab === 'audit' ? 'primary' : 'outline'}
+              onClick={() => setDetailTab('audit')}
+            >
+              <History className="h-3.5 w-3.5" /> Credential Audit History ({auditLogs.length})
+            </Button>
+          </div>
+
+          {/* Section B: Agency Employees & Assigned Numbers Table */}
+          {detailTab === 'employees' && (
+            <Card className="p-5">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="relative w-full max-w-xs">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-text-muted" />
+                  <input
+                    type="text"
+                    value={employeeSearch}
+                    onChange={(e) => setEmployeeSearch(e.target.value)}
+                    placeholder="Filter employees or DID..."
+                    className="min-h-[36px] w-full rounded-control border border-border bg-bg-surface pl-8 pr-3 text-xs"
+                  />
+                </div>
+                <Button size="sm" onClick={() => setShowAddEmpModal(true)}>
+                  <Plus className="h-4 w-4" /> Add Employee / Sub-Account
+                </Button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-border text-text-muted">
+                      <th className="py-2 pr-3 font-medium">User ID</th>
+                      <th className="py-2 pr-3 font-medium">Employee Name</th>
+                      <th className="py-2 pr-3 font-medium">Login Email</th>
+                      <th className="py-2 pr-3 font-medium">Role</th>
+                      <th className="py-2 pr-3 font-medium">Team</th>
+                      <th className="py-2 pr-3 font-medium">Assigned Calling DID (1-to-1)</th>
+                      <th className="py-2 pr-3 font-medium">Status</th>
+                      <th className="py-2 text-right font-medium">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {filteredEmployees.map((emp) => (
+                      <tr key={emp.id}>
+                        <td className="py-3 pr-3 font-mono text-[11px] text-text-muted">{emp.id}</td>
+                        <td className="py-3 pr-3 font-semibold text-text">{emp.name}</td>
+                        <td className="py-3 pr-3 text-text-secondary">{emp.email}</td>
+                        <td className="py-3 pr-3">
+                          <Badge variant="primary">{emp.role}</Badge>
+                        </td>
+                        <td className="py-3 pr-3">{emp.team}</td>
+                        <td className="py-3 pr-3 font-mono text-[11px]">
+                          {emp.assignedMobileNumber || 'Unassigned'}
+                        </td>
+                        <td className="py-3 pr-3">
+                          <Badge variant={emp.active ? 'success' : 'danger'}>
+                            {emp.active ? 'Active' : 'Inactive'}
+                          </Badge>
+                        </td>
+                        <td className="py-3 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setEditEmpTarget(emp);
+                                setEditEmpForm({
+                                  name: emp.name,
+                                  role: emp.role,
+                                  team: emp.team,
+                                  active: emp.active,
+                                  assignedMobileNumber: emp.assignedMobileNumber || '',
+                                  newPassword: '',
+                                });
+                              }}
+                            >
+                              <Pencil className="h-3 w-3" /> Edit
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`Remove ${emp.name}`}
+                              onClick={() => setDeleteEmpTarget(emp)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5 text-danger" />
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
+
+          {/* Section C: Agency DID Pool Management */}
+          {detailTab === 'dids' && (
+            <Card className="p-5">
+              <form
+                onSubmit={handleAddDid}
+                className="mb-4 grid grid-cols-1 gap-3 rounded-xl border border-border bg-bg p-3 md:grid-cols-3"
+              >
+                <input
+                  type="tel"
+                  required
+                  value={newDidPhone}
+                  onChange={(e) => setNewDidPhone(e.target.value)}
+                  placeholder="New VOBIZ DID (+91...)"
+                  className="min-h-[38px] rounded-control border border-border bg-bg-surface px-3 text-xs"
+                />
                 <select
-                  {...register('role')}
-                  className="min-h-[44px] w-full rounded-control border border-border bg-bg-surface px-3 text-sm"
+                  value={newDidUserId}
+                  onChange={(e) => setNewDidUserId(e.target.value)}
+                  className="min-h-[38px] rounded-control border border-border bg-bg-surface px-3 text-xs"
                 >
-                  <option value="Agency Admin">Agency Admin</option>
+                  <option value="">Leave Unassigned (Agency Pool)</option>
+                  {agencyUsers.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} ({u.role})
+                    </option>
+                  ))}
+                </select>
+                <Button type="submit" size="sm">
+                  <Plus className="h-4 w-4" /> Add VOBIZ DID
+                </Button>
+              </form>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-border text-text-muted">
+                      <th className="py-2 pr-3 font-medium">DID Number</th>
+                      <th className="py-2 pr-3 font-medium">Assigned Employee (1-to-1)</th>
+                      <th className="py-2 pr-3 font-medium">Status</th>
+                      <th className="py-2 text-right font-medium">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {agencyDids.map((did) => (
+                      <tr key={did.id}>
+                        <td className="py-3 pr-3 font-mono font-semibold text-text">
+                          {did.phoneNumber}
+                        </td>
+                        <td className="py-3 pr-3">
+                          <select
+                            value={did.assignedUserId || ''}
+                            onChange={(e) => void handleReassignDid(did.id, e.target.value)}
+                            className="min-h-[32px] rounded-lg border border-border bg-bg-surface px-2 text-xs"
+                          >
+                            <option value="">Unassigned (Pool)</option>
+                            {agencyUsers.map((u) => (
+                              <option key={u.id} value={u.id}>
+                                {u.name} ({u.role})
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="py-3 pr-3">
+                          <Badge variant={did.status === 'active' ? 'success' : 'warning'}>
+                            {did.status}
+                          </Badge>
+                        </td>
+                        <td className="py-3 text-right">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={Boolean(did.assignedUserId)}
+                            title={
+                              did.assignedUserId ? 'Unassign before deleting' : 'Delete unused DID'
+                            }
+                            onClick={() => void handleDeleteDid(did.id)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-danger" />
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
+
+          {/* Section D: Credential Audit History */}
+          {detailTab === 'audit' && (
+            <Card className="p-5">
+              <h3 className="mb-3 text-sm font-semibold text-text">
+                Credential Audit History (Immutable — Super Admin Only)
+              </h3>
+              {auditLogs.length === 0 ? (
+                <p className="text-xs text-text-muted">
+                  No credential changes recorded for this agency yet.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-border text-text-muted">
+                        <th className="py-2 pr-3 font-medium">Timestamp</th>
+                        <th className="py-2 pr-3 font-medium">Actor</th>
+                        <th className="py-2 pr-3 font-medium">Target User</th>
+                        <th className="py-2 pr-3 font-medium">Action</th>
+                        <th className="py-2 pr-3 font-medium">Email Metadata</th>
+                        <th className="py-2 font-medium">IP Address</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {auditLogs.map((log) => (
+                        <tr key={log.id}>
+                          <td className="py-2.5 pr-3 text-[11px] text-text-muted">
+                            {new Date(log.createdAt).toLocaleString()}
+                          </td>
+                          <td className="py-2.5 pr-3 font-medium">{log.actorName || log.actorUserId}</td>
+                          <td className="py-2.5 pr-3 font-medium">{log.targetName || log.targetUserId}</td>
+                          <td className="py-2.5 pr-3">
+                            <Badge variant="info">{ACTION_LABEL[log.actionType]}</Badge>
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono text-[11px]">
+                            {log.oldEmail && log.newEmail
+                              ? `${log.oldEmail} → ${log.newEmail}`
+                              : log.newEmail || 'Password only'}
+                          </td>
+                          <td className="py-2.5 font-mono text-[11px] text-text-muted">
+                            {log.ipAddress || '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
+          )}
+        </div>
+      )}
+
+      {/* ── MODAL: ONBOARD NEW AGENCY ── */}
+      {showOnboardModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <Card className="w-full max-w-lg p-6">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-base font-semibold text-text">Onboard New Recovery Agency</h2>
+              <button type="button" onClick={() => setShowOnboardModal(false)}>
+                <X className="h-4 w-4 text-text-muted" />
+              </button>
+            </div>
+            <form onSubmit={handleOnboardAgency} className="space-y-3 text-xs">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <input
+                  required
+                  placeholder="Agency Name"
+                  value={onboardForm.agencyName}
+                  onChange={(e) => setOnboardForm((f) => ({ ...f, agencyName: e.target.value }))}
+                  className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                />
+                <input
+                  placeholder="Registration No. (Optional)"
+                  value={onboardForm.registrationNumber}
+                  onChange={(e) =>
+                    setOnboardForm((f) => ({ ...f, registrationNumber: e.target.value }))
+                  }
+                  className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                />
+                <input
+                  required
+                  type="email"
+                  placeholder="Contact Email"
+                  value={onboardForm.contactEmail}
+                  onChange={(e) => setOnboardForm((f) => ({ ...f, contactEmail: e.target.value }))}
+                  className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                />
+                <input
+                  required
+                  placeholder="Contact Phone (+91...)"
+                  value={onboardForm.contactPhone}
+                  onChange={(e) => setOnboardForm((f) => ({ ...f, contactPhone: e.target.value }))}
+                  className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                />
+                <input
+                  required
+                  type="number"
+                  min={1}
+                  placeholder="Max Seats"
+                  value={onboardForm.maxSeats}
+                  onChange={(e) =>
+                    setOnboardForm((f) => ({ ...f, maxSeats: Number(e.target.value) }))
+                  }
+                  className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                />
+              </div>
+              <div className="border-t border-border pt-3">
+                <p className="mb-2 font-semibold text-text">Primary Agency Admin Account (Optional)</p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <input
+                    placeholder="Admin Full Name"
+                    value={onboardForm.adminName}
+                    onChange={(e) => setOnboardForm((f) => ({ ...f, adminName: e.target.value }))}
+                    className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                  />
+                  <input
+                    type="email"
+                    placeholder="Admin Login Email"
+                    value={onboardForm.adminEmail}
+                    onChange={(e) => setOnboardForm((f) => ({ ...f, adminEmail: e.target.value }))}
+                    className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                  />
+                </div>
+                <input
+                  type="password"
+                  placeholder="Admin Password"
+                  value={onboardForm.adminPassword}
+                  onChange={(e) => setOnboardForm((f) => ({ ...f, adminPassword: e.target.value }))}
+                  className="mt-3 min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+                />
+                <p className="mt-1 text-[11px] text-text-muted">{PASSWORD_POLICY_HINT}</p>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setShowOnboardModal(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit">Create Agency</Button>
+              </div>
+            </form>
+          </Card>
+        </div>
+      )}
+
+      {/* ── MODAL: EDIT AGENCY ── */}
+      {editAgencyTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <Card className="w-full max-w-md p-6">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-base font-semibold text-text">Edit Agency</h2>
+              <button type="button" onClick={() => setEditAgencyTarget(null)}>
+                <X className="h-4 w-4 text-text-muted" />
+              </button>
+            </div>
+            <form onSubmit={handleUpdateAgency} className="space-y-3 text-xs">
+              <input
+                required
+                value={editAgencyForm.agencyName}
+                onChange={(e) => setEditAgencyForm((f) => ({ ...f, agencyName: e.target.value }))}
+                placeholder="Agency Name"
+                className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+              />
+              <input
+                value={editAgencyForm.registrationNumber}
+                onChange={(e) =>
+                  setEditAgencyForm((f) => ({ ...f, registrationNumber: e.target.value }))
+                }
+                placeholder="Registration No."
+                className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+              />
+              <input
+                required
+                type="email"
+                value={editAgencyForm.contactEmail}
+                onChange={(e) => setEditAgencyForm((f) => ({ ...f, contactEmail: e.target.value }))}
+                placeholder="Contact Email"
+                className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+              />
+              <input
+                required
+                value={editAgencyForm.contactPhone}
+                onChange={(e) => setEditAgencyForm((f) => ({ ...f, contactPhone: e.target.value }))}
+                placeholder="Contact Phone"
+                className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+              />
+              <div className="grid grid-cols-2 gap-3">
+                <input
+                  required
+                  type="number"
+                  min={1}
+                  value={editAgencyForm.maxSeats}
+                  onChange={(e) =>
+                    setEditAgencyForm((f) => ({ ...f, maxSeats: Number(e.target.value) }))
+                  }
+                  className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                />
+                <select
+                  value={editAgencyForm.status}
+                  onChange={(e) =>
+                    setEditAgencyForm((f) => ({
+                      ...f,
+                      status: e.target.value as 'active' | 'suspended',
+                    }))
+                  }
+                  className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                >
+                  <option value="active">active</option>
+                  <option value="suspended">suspended</option>
+                </select>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setEditAgencyTarget(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit">Save Changes</Button>
+              </div>
+            </form>
+          </Card>
+        </div>
+      )}
+
+      {/* ── MODAL: EDIT ADMIN CREDENTIALS / RESET PASSWORD ── */}
+      {credModalUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <Card className="w-full max-w-md p-6">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-base font-semibold text-text">
+                Update Credentials — {credModalUser.name}
+              </h2>
+              <button type="button" onClick={() => setCredModalUser(null)}>
+                <X className="h-4 w-4 text-text-muted" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveCredentials} className="space-y-3 text-xs">
+              <div>
+                <label className="mb-1 block font-medium text-text-muted">Login Email</label>
+                <input
+                  required
+                  type="email"
+                  value={credForm.email}
+                  onChange={(e) => setCredForm((f) => ({ ...f, email: e.target.value }))}
+                  className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-medium text-text-muted">
+                  New Password (leave blank to keep current)
+                </label>
+                <input
+                  type="password"
+                  value={credForm.password}
+                  onChange={(e) => setCredForm((f) => ({ ...f, password: e.target.value }))}
+                  placeholder="New strong password..."
+                  className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+                />
+                <p className="mt-1 text-[11px] text-text-muted">{PASSWORD_POLICY_HINT}</p>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setCredModalUser(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit">Save &amp; Invalidate Active Sessions</Button>
+              </div>
+            </form>
+          </Card>
+        </div>
+      )}
+
+      {/* ── MODAL: ADD EMPLOYEE / SUB-ACCOUNT ── */}
+      {showAddEmpModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <Card className="w-full max-w-md p-6">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-base font-semibold text-text">Add Employee / Sub-Account</h2>
+              <button type="button" onClick={() => setShowAddEmpModal(false)}>
+                <X className="h-4 w-4 text-text-muted" />
+              </button>
+            </div>
+            <form onSubmit={handleAddEmployee} className="space-y-3 text-xs">
+              <input
+                required
+                placeholder="Employee Full Name"
+                value={addEmpForm.name}
+                onChange={(e) => setAddEmpForm((f) => ({ ...f, name: e.target.value }))}
+                className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+              />
+              <input
+                required
+                type="email"
+                placeholder="Login Email"
+                value={addEmpForm.email}
+                onChange={(e) => setAddEmpForm((f) => ({ ...f, email: e.target.value }))}
+                className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+              />
+              <div>
+                <input
+                  required
+                  type="password"
+                  placeholder="Initial Password"
+                  value={addEmpForm.password}
+                  onChange={(e) => setAddEmpForm((f) => ({ ...f, password: e.target.value }))}
+                  className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+                />
+                <p className="mt-1 text-[11px] text-text-muted">{PASSWORD_POLICY_HINT}</p>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <select
+                  value={addEmpForm.role}
+                  onChange={(e) => setAddEmpForm((f) => ({ ...f, role: e.target.value as Role }))}
+                  className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                >
                   <option value="Employee">Employee</option>
-                  <option value="Super Admin">Super Admin</option>
+                  <option value="Agency Admin">Agency Admin</option>
                   <option value="Manager">Manager</option>
                   <option value="FOS">FOS</option>
                 </select>
+                <input
+                  required
+                  placeholder="Team"
+                  value={addEmpForm.team}
+                  onChange={(e) => setAddEmpForm((f) => ({ ...f, team: e.target.value }))}
+                  className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                />
               </div>
-              {watchedRole !== 'Super Admin' && (
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-text-muted">
-                    Assigned Agency
-                  </label>
-                  <select
-                    {...register('agencyId')}
-                    className="min-h-[44px] w-full rounded-control border border-border bg-bg-surface px-3 text-sm"
-                  >
-                    {agencies.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.agencyName} ({a.usedSeats ?? 0}/{a.maxSeats} seats)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              <FloatingInput label="Team / Zone" error={errors.team?.message} {...register('team')} />
-              <FloatingInput
-                label="Assigned Mobile Number (+91...)"
-                error={errors.assignedMobileNumber?.message}
-                {...register('assignedMobileNumber')}
+              <input
+                placeholder="Optional Initial Calling DID (+91...)"
+                value={addEmpForm.assignedMobileNumber}
+                onChange={(e) =>
+                  setAddEmpForm((f) => ({ ...f, assignedMobileNumber: e.target.value }))
+                }
+                className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
               />
-              <Button type="submit" className="w-full" disabled={isSubmitting}>
-                <Plus className="h-4 w-4" />
-                Add User
-              </Button>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setShowAddEmpModal(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit">Create Employee</Button>
+              </div>
             </form>
           </Card>
-        )}
-
-        <Card className={`p-5 ${isSuperAdmin ? 'xl:col-span-2' : 'xl:col-span-3'}`}>
-          <h2 className="mb-4 text-base font-semibold text-text">
-            Users &amp; Sub-Accounts ({users.length})
-          </h2>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-border text-text-muted">
-                  <th className="py-2 pr-3 font-medium">User</th>
-                  <th className="py-2 pr-3 font-medium">Agency</th>
-                  <th className="py-2 pr-3 font-medium">Role</th>
-                  <th className="py-2 pr-3 font-medium">Assigned Mobile</th>
-                  <th className="py-2 pr-3 font-medium">Status</th>
-                  {isSuperAdmin && <th className="py-2 text-right font-medium">Actions</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {users.map((u) => {
-                  const isEditing = editingUserId === u.id;
-                  return (
-                    <tr key={u.id}>
-                      <td className="py-3 pr-3">
-                        <p className="font-semibold text-text">{u.name}</p>
-                        <p className="text-[11px] text-text-muted">{u.email}</p>
-                      </td>
-                      <td className="py-3 pr-3 text-[11px] text-text-secondary">
-                        {agencyNameOf(u.agencyId)}
-                      </td>
-                      <td className="py-3 pr-3">
-                        <Badge variant={u.role === 'Super Admin' ? 'info' : 'primary'}>
-                          {u.role}
-                        </Badge>
-                      </td>
-                      <td className="py-3 pr-3">
-                        {isEditing && isSuperAdmin ? (
-                          <div className="flex items-center gap-1">
-                            <input
-                              type="tel"
-                              value={editMobileValue}
-                              onChange={(e) => setEditMobileValue(e.target.value)}
-                              placeholder="+91..."
-                              className="w-32 rounded-lg border border-border bg-bg-surface px-2 py-1 text-xs"
-                            />
-                            <button
-                              type="button"
-                              aria-label="Save assigned number"
-                              onClick={() => void saveAssignedMobile(u, editMobileValue)}
-                              className="rounded p-1 text-success hover:bg-success-soft"
-                            >
-                              <Check className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              aria-label="Cancel edit"
-                              onClick={() => setEditingUserId(null)}
-                              className="rounded p-1 text-text-muted hover:bg-bg-muted"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-1.5">
-                            <Phone className="h-3 w-3 text-text-muted" />
-                            <span className="font-mono text-[11px]">
-                              {u.assignedMobileNumber || 'Unassigned'}
-                            </span>
-                            {isSuperAdmin && (
-                              <button
-                                type="button"
-                                aria-label={`Edit mobile number for ${u.name}`}
-                                onClick={() => {
-                                  setEditingUserId(u.id);
-                                  setEditMobileValue(u.assignedMobileNumber || '');
-                                }}
-                                className="rounded p-1 text-text-muted hover:bg-bg-muted hover:text-primary"
-                              >
-                                <Pencil className="h-3 w-3" />
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3 pr-3">
-                        {isSuperAdmin ? (
-                          <button type="button" onClick={() => void toggleActive(u)}>
-                            <Badge variant={u.active ? 'success' : 'danger'}>
-                              {u.active ? 'Active' : 'Disabled'}
-                            </Badge>
-                          </button>
-                        ) : (
-                          <Badge variant={u.active ? 'success' : 'danger'}>
-                            {u.active ? 'Active' : 'Disabled'}
-                          </Badge>
-                        )}
-                      </td>
-                      {isSuperAdmin && (
-                        <td className="py-3 text-right">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            aria-label={`Delete ${u.name}`}
-                            onClick={() => setDeleteTarget(u)}
-                          >
-                            <Trash2 className="h-4 w-4 text-danger" />
-                          </Button>
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      </div>
-
-      {/* Assigned Numbers Pool */}
-      <Card className="p-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-text">
-              Assigned DID Numbers Pool ({assignedNumbers.length})
-            </h2>
-            <p className="text-xs text-text-muted">
-              1-to-1 enforced mapping between VOBIZ DIDs, Agencies, and individual Employees.
-            </p>
-          </div>
         </div>
+      )}
 
-        {isSuperAdmin && (
-          <form
-            onSubmit={handleAddAssignedNumber}
-            className="mb-4 grid grid-cols-1 gap-3 rounded-xl border border-border bg-bg p-3 md:grid-cols-4"
-          >
-            <input
-              type="tel"
-              required
-              value={newDidPhone}
-              onChange={(e) => setNewDidPhone(e.target.value)}
-              placeholder="DID Number (+91...)"
-              className="min-h-[38px] rounded-control border border-border bg-bg-surface px-3 text-xs"
-            />
-            <select
-              value={newDidAgencyId}
-              onChange={(e) => {
-                setNewDidAgencyId(e.target.value);
-                setNewDidUserId('');
-              }}
-              className="min-h-[38px] rounded-control border border-border bg-bg-surface px-3 text-xs"
-            >
-              {agencies.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.agencyName}
-                </option>
-              ))}
-            </select>
-            <select
-              value={newDidUserId}
-              onChange={(e) => setNewDidUserId(e.target.value)}
-              className="min-h-[38px] rounded-control border border-border bg-bg-surface px-3 text-xs"
-            >
-              <option value="">Leave Unassigned (Agency Pool)</option>
-              {users
-                .filter((u) => u.agencyId === newDidAgencyId)
-                .map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name} ({u.role})
-                  </option>
-                ))}
-            </select>
-            <Button type="submit" size="sm">
-              <Plus className="h-4 w-4" /> Add DID Number
-            </Button>
-          </form>
-        )}
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-border text-text-muted">
-                <th className="py-2 pr-3 font-medium">DID Number</th>
-                <th className="py-2 pr-3 font-medium">Agency</th>
-                <th className="py-2 pr-3 font-medium">Assigned Employee (1-to-1)</th>
-                <th className="py-2 pr-3 font-medium">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {assignedNumbers.map((num) => (
-                <tr key={num.id}>
-                  <td className="py-3 pr-3 font-mono font-semibold text-text">{num.phoneNumber}</td>
-                  <td className="py-3 pr-3 text-text-secondary">{agencyNameOf(num.agencyId)}</td>
-                  <td className="py-3 pr-3">
-                    {isSuperAdmin ? (
-                      <select
-                        value={num.assignedUserId || ''}
-                        onChange={(e) => void handleReassignNumber(num.id, e.target.value)}
-                        aria-label={`Assign ${num.phoneNumber}`}
-                        className="min-h-[32px] rounded-lg border border-border bg-bg-surface px-2 text-xs"
-                      >
-                        <option value="">Unassigned (Agency Pool)</option>
-                        {users
-                          .filter((u) => u.agencyId === num.agencyId)
-                          .map((u) => (
-                            <option key={u.id} value={u.id}>
-                              {u.name} ({u.role})
-                            </option>
-                          ))}
-                      </select>
-                    ) : (
-                      <span>{userNameOf(num.assignedUserId)}</span>
-                    )}
-                  </td>
-                  <td className="py-3 pr-3">
-                    <Badge
-                      variant={
-                        num.status === 'active'
-                          ? 'success'
-                          : num.status === 'unassigned'
-                            ? 'warning'
-                            : 'danger'
-                      }
-                    >
-                      {num.status}
-                    </Badge>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
-
-      <Card className="p-5">
-        <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-text">
-          <ShieldCheck className="h-5 w-5 text-primary" />
-          Role Permissions Matrix
-        </h2>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {(['Super Admin', 'Agency Admin', 'Employee', 'Manager'] as Role[]).map((role) => (
-            <div key={role} className="rounded-xl border border-border bg-bg p-4">
-              <p className="font-semibold text-text">{role}</p>
-              <ul className="mt-2 space-y-1 text-xs text-text-secondary">
-                {ROLE_PERMISSIONS[role].map((perm) => (
-                  <li key={perm}>• {perm}</li>
-                ))}
-              </ul>
+      {/* ── MODAL: EDIT EMPLOYEE ── */}
+      {editEmpTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <Card className="w-full max-w-md p-6">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-base font-semibold text-text">Edit Employee — {editEmpTarget.name}</h2>
+              <button type="button" onClick={() => setEditEmpTarget(null)}>
+                <X className="h-4 w-4 text-text-muted" />
+              </button>
             </div>
-          ))}
+            <form onSubmit={handleEditEmployee} className="space-y-3 text-xs">
+              <input
+                required
+                value={editEmpForm.name}
+                onChange={(e) => setEditEmpForm((f) => ({ ...f, name: e.target.value }))}
+                placeholder="Full Name"
+                className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+              />
+              <div className="grid grid-cols-2 gap-3">
+                <select
+                  value={editEmpForm.role}
+                  onChange={(e) => setEditEmpForm((f) => ({ ...f, role: e.target.value as Role }))}
+                  className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                >
+                  <option value="Employee">Employee</option>
+                  <option value="Agency Admin">Agency Admin</option>
+                  <option value="Manager">Manager</option>
+                  <option value="FOS">FOS</option>
+                </select>
+                <input
+                  required
+                  value={editEmpForm.team}
+                  onChange={(e) => setEditEmpForm((f) => ({ ...f, team: e.target.value }))}
+                  placeholder="Team"
+                  className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                />
+              </div>
+              <input
+                value={editEmpForm.assignedMobileNumber}
+                onChange={(e) =>
+                  setEditEmpForm((f) => ({ ...f, assignedMobileNumber: e.target.value }))
+                }
+                placeholder="Assigned 1-to-1 Calling DID (+91... or empty to unassign)"
+                className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+              />
+              <div>
+                <input
+                  type="password"
+                  value={editEmpForm.newPassword}
+                  onChange={(e) => setEditEmpForm((f) => ({ ...f, newPassword: e.target.value }))}
+                  placeholder="Reset Password (optional)"
+                  className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+                />
+                <p className="mt-1 text-[11px] text-text-muted">{PASSWORD_POLICY_HINT}</p>
+              </div>
+              <label className="flex items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={editEmpForm.active}
+                  onChange={(e) => setEditEmpForm((f) => ({ ...f, active: e.target.checked }))}
+                />
+                Active Account
+              </label>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setEditEmpTarget(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit">Save Changes</Button>
+              </div>
+            </form>
+          </Card>
         </div>
-      </Card>
+      )}
 
       <ConfirmDialog
-        open={Boolean(deleteTarget)}
-        title="Delete user?"
-        description={`Remove ${deleteTarget?.name} (${deleteTarget?.email}) from Solvance?`}
-        confirmLabel="Delete"
-        onCancel={() => setDeleteTarget(null)}
-        onConfirm={() => void handleDelete()}
+        open={Boolean(deleteAgencyTarget)}
+        title="Delete Recovery Agency?"
+        description={`Remove "${deleteAgencyTarget?.agencyName}" and all its sub-accounts and DID mappings?`}
+        confirmLabel="Delete Agency"
+        onCancel={() => setDeleteAgencyTarget(null)}
+        onConfirm={() => void handleDeleteAgency()}
+      />
+
+      <ConfirmDialog
+        open={Boolean(deleteEmpTarget)}
+        title="Remove Employee?"
+        description={`Remove ${deleteEmpTarget?.name} (${deleteEmpTarget?.email}) and release their assigned DID back to the agency pool?`}
+        confirmLabel="Remove"
+        onCancel={() => setDeleteEmpTarget(null)}
+        onConfirm={() => void handleDeleteEmployee()}
       />
     </div>
   );
