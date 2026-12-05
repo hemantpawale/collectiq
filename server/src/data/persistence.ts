@@ -9,7 +9,9 @@ import { generateDefaultSubscriptionPlans } from './seedGenerator.ts';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export const DB_FILE_PATH = path.resolve(__dirname, '../../data/collectiq-db.json');
+export const DB_FILE_PATH = process.env.DB_FILE_PATH
+  ? path.resolve(process.env.DB_FILE_PATH)
+  : path.resolve(__dirname, '../../data/collectiq-db.json');
 
 export interface PersistedDatabase {
   version: number;
