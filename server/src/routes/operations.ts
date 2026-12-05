@@ -344,6 +344,16 @@ function buildAgencySubscriptionSummary(agencyId: string) {
   };
 }
 
+function countEmployeeSeatsUsed(agencyId: string): number {
+  return mockDb.users.filter(
+    (u) =>
+      u.agencyId === agencyId &&
+      u.active &&
+      u.role !== 'Agency Admin' &&
+      u.role !== 'Admin',
+  ).length;
+}
+
 router.get('/admin/agencies', authenticate, requireRole('Super Admin', 'Agency Admin', 'Admin', 'Manager'), (req: AuthedRequest, res) => {
   const isSuper = isSuperAdminRole(req.user?.role);
   const currentUser = mockDb.users.find((u) => u.id === req.user?.sub);
@@ -371,7 +381,7 @@ router.get('/admin/agencies', authenticate, requireRole('Super Admin', 'Agency A
     );
     return {
       ...a,
-      usedSeats: mockDb.users.filter((u) => u.agencyId === a.id && u.active).length,
+      usedSeats: countEmployeeSeatsUsed(a.id),
       assignedNumbersCount: mockDb.assignedNumbers.filter((n) => n.agencyId === a.id && n.status === 'active').length,
       totalCalls: agencyCalls.length,
       totalCreditsUsed: subSummary?.creditsUsed ?? Number(agencyCalls.reduce((s, c) => s + (c.callCost ?? c.costInr ?? 0), 0).toFixed(2)),
@@ -532,7 +542,7 @@ router.patch('/admin/agencies/:id', authenticate, requireRole('Super Admin'), as
   res.json({
     agency: {
       ...agency,
-      usedSeats: mockDb.users.filter((u) => u.agencyId === agency.id && u.active).length,
+      usedSeats: countEmployeeSeatsUsed(agency.id),
       assignedNumbersCount: mockDb.assignedNumbers.filter((n) => n.agencyId === agency.id && n.status === 'active').length,
     },
   });
@@ -723,7 +733,7 @@ router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), as
   res.status(201).json({
     agency: {
       ...agency,
-      usedSeats: primaryAdmin ? 1 : 0,
+      usedSeats: 0,
       assignedNumbersCount: mockDb.assignedNumbers.filter((n) => n.agencyId === agency.id && n.status === 'active').length,
       primaryAdmin,
       subscription: buildAgencySubscriptionSummary(agency.id),
@@ -932,10 +942,12 @@ router.post('/superadmin/agencies/onboard-full', authenticate, requireRole('Supe
     return;
   }
 
-  const totalSeatsRequested = 1 + prepRes.employees.length;
-  if (totalSeatsRequested > effectiveSeats) {
+  const employeeSeatsRequested = prepRes.employees.filter(
+    (e) => e.role !== 'Agency Admin',
+  ).length;
+  if (employeeSeatsRequested > effectiveSeats) {
     res.status(409).json({
-      error: `Selected plan allows max ${effectiveSeats} seats, but ${totalSeatsRequested} accounts (1 Admin + ${prepRes.employees.length} Employees) were requested.`,
+      error: `Selected plan allows max ${effectiveSeats} employee seats, but ${employeeSeatsRequested} employees were requested.`,
     });
     return;
   }
@@ -1037,7 +1049,7 @@ router.post('/superadmin/agencies/onboard-full', authenticate, requireRole('Supe
   res.status(201).json({
     agency: {
       ...agency,
-      usedSeats: mockDb.users.filter((u) => u.agencyId === agency.id && u.active).length,
+      usedSeats: countEmployeeSeatsUsed(agency.id),
       assignedNumbersCount: mockDb.assignedNumbers.filter((n) => n.agencyId === agency.id && n.status === 'active').length,
       primaryAdmin: {
         id: adminUser.id,
@@ -1064,10 +1076,13 @@ router.post('/superadmin/agencies/:id/employees/bulk', authenticate, requireRole
     return;
   }
 
-  const currentSeats = mockDb.users.filter((u) => u.agencyId === agency.id && u.active).length;
-  if (currentSeats + req.body.employees.length > agency.maxSeats) {
+  const currentSeats = countEmployeeSeatsUsed(agency.id);
+  const incomingEmployeeCount = req.body.employees.filter(
+    (e: { role?: string }) => e?.role !== 'Agency Admin' && e?.role !== 'Admin',
+  ).length;
+  if (currentSeats + incomingEmployeeCount > agency.maxSeats) {
     res.status(409).json({
-      error: `Seat limit (${agency.maxSeats}) exceeded: ${currentSeats} used + ${req.body.employees.length} new = ${currentSeats + req.body.employees.length}.`,
+      error: `Seat limit (${agency.maxSeats}) exceeded: ${currentSeats} used + ${incomingEmployeeCount} new = ${currentSeats + incomingEmployeeCount}.`,
     });
     return;
   }
@@ -1588,12 +1603,14 @@ router.post('/admin/users', authenticate, requireRole('Super Admin'), async (req
       res.status(404).json({ error: 'Target agency not found' });
       return;
     }
-    const currentSeats = mockDb.users.filter((u) => u.agencyId === agency.id && u.active).length;
-    if (currentSeats >= agency.maxSeats) {
-      res.status(409).json({
-        error: `Agency seat limit (${agency.maxSeats}) reached for ${agency.agencyName}. Increase max_seats first.`,
-      });
-      return;
+    if (parsed.data.role !== 'Agency Admin' && parsed.data.role !== 'Admin') {
+      const currentSeats = countEmployeeSeatsUsed(agency.id);
+      if (currentSeats >= agency.maxSeats) {
+        res.status(409).json({
+          error: `Agency seat limit (${agency.maxSeats}) reached for ${agency.agencyName}. Increase max_seats first.`,
+        });
+        return;
+      }
     }
   }
 

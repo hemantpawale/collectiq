@@ -1450,21 +1450,20 @@ export function AdministrationPage() {
                 rows={onboardEmployees}
                 onChange={setOnboardEmployees}
                 inheritedDid={onboardForm.assignedDid}
-                maxAdditionalSeats={Math.max(
-                  0,
-                  (plans.find((p) => p.id === onboardForm.planId)?.maxEmployeeSeats ?? 5) - 1,
-                )}
+                maxAdditionalSeats={
+                  plans.find((p) => p.id === onboardForm.planId)?.maxEmployeeSeats ?? 5
+                }
                 defaultDomain={onboardForm.adminEmail.split('@')[1] || 'agency.com'}
                 onError={(msg) =>
                   addToast({ title: 'Employee Setup', description: msg, variant: 'error' })
                 }
               />
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="sticky bottom-0 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-bg-surface/95 pt-3 pb-1">
                 <Button type="button" variant="outline" onClick={() => setShowOnboardModal(false)}>
                   Cancel
                 </Button>
-                <Button type="submit">
+                <Button type="submit" className="shrink-0 whitespace-nowrap">
                   Create Agency
                   {onboardEmployees.length > 0 ? ` (+${onboardEmployees.length} Employees)` : ''}
                 </Button>
@@ -1724,7 +1723,10 @@ export function AdministrationPage() {
                 maxAdditionalSeats={Math.max(
                   0,
                   selectedAgency.maxSeats -
-                    (selectedAgency.usedSeats ?? agencyUsers.filter((e) => e.active).length),
+                    (selectedAgency.usedSeats ??
+                      agencyUsers.filter(
+                        (e) => e.active && e.role !== 'Agency Admin' && e.role !== 'Admin',
+                      ).length),
                 )}
                 defaultDomain={selectedAgency.contactEmail.split('@')[1] || 'agency.com'}
                 onError={(msg) =>

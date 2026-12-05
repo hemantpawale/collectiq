@@ -288,7 +288,9 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
         agencyCalls.reduce((s, c) => s + (c.callCost ?? c.costInr ?? 0), 0).toFixed(2),
       );
       const avgCostPerCallInr = totalCalls ? Number((totalCreditsUsedInr / totalCalls).toFixed(2)) : 0;
-      const usedSeats = mockDb.users.filter((u) => u.agencyId === agency.id && u.active).length;
+      const usedSeats = mockDb.users.filter(
+        (u) => u.agencyId === agency.id && u.active && u.role !== 'Agency Admin' && u.role !== 'Admin',
+      ).length;
       const assignedNumbersCount = mockDb.assignedNumbers.filter(
         (n) => n.agencyId === agency.id && n.status !== 'released',
       ).length;
