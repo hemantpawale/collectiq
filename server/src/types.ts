@@ -92,6 +92,7 @@ export type DispositionCode = 'PTP' | 'CBK' | 'BPTP' | 'LPTP' | 'PAID' | 'NC' | 
 
 export interface User {
   id: string;
+  employeeCode?: string;
   agencyId: string | null;
   name: string;
   email: string;
@@ -114,6 +115,7 @@ export interface User {
 
 export interface SafeUser {
   id: string;
+  employeeCode?: string;
   agencyId: string | null;
   name: string;
   email: string;

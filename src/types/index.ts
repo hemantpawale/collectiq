@@ -98,6 +98,7 @@ export interface AssignedNumber {
 
 export interface SafeUser {
   id: string;
+  employeeCode?: string;
   agencyId: string | null;
   name: string;
   email: string;

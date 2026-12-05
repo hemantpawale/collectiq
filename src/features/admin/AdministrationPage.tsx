@@ -16,6 +16,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { BulkEmployeeDraft, BulkEmployeeGrid } from './BulkEmployeeGrid';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge, Button, Card, ConfirmDialog, EmptyState } from '@/components/ui/Primitives';
 import { apiFetch } from '@/services/api';
@@ -90,6 +91,9 @@ export function AdministrationPage() {
 
   const [credModalUser, setCredModalUser] = useState<SafeUser | null>(null);
   const [showAddEmpModal, setShowAddEmpModal] = useState(false);
+  const [showBulkAddEmpModal, setShowBulkAddEmpModal] = useState(false);
+  const [onboardEmployees, setOnboardEmployees] = useState<BulkEmployeeDraft[]>([]);
+  const [bulkAddRows, setBulkAddRows] = useState<BulkEmployeeDraft[]>([]);
   const [editEmpTarget, setEditEmpTarget] = useState<SafeUser | null>(null);
   const [deleteEmpTarget, setDeleteEmpTarget] = useState<SafeUser | null>(null);
 
@@ -271,8 +275,20 @@ export function AdministrationPage() {
         return;
       }
     }
+    for (let i = 0; i < onboardEmployees.length; i += 1) {
+      const emp = onboardEmployees[i];
+      const err = validatePasswordClient(emp.password);
+      if (err) {
+        addToast({
+          title: `Employee #${i + 1} Password Error`,
+          description: `${emp.email || emp.employeeCode}: ${err}`,
+          variant: 'error',
+        });
+        return;
+      }
+    }
     try {
-      await apiFetch('/superadmin/agencies', {
+      const res = await apiFetch<{ createdEmployeesCount?: number }>('/superadmin/agencies/onboard-full', {
         method: 'POST',
         body: JSON.stringify({
           agencyName: onboardForm.agencyName,
@@ -283,9 +299,17 @@ export function AdministrationPage() {
           planId: onboardForm.planId || undefined,
           billingCycle: onboardForm.billingCycle,
           customPrice: onboardForm.customPrice ? Number(onboardForm.customPrice) : undefined,
+          employees: onboardEmployees.map((emp) => ({
+            employeeCode: emp.employeeCode,
+            name: emp.name,
+            email: emp.email,
+            password: emp.password,
+            role: emp.role,
+          })),
         }),
       });
       setShowOnboardModal(false);
+      setOnboardEmployees([]);
       setOnboardForm({
         agencyName: '',
         adminName: '',
@@ -296,11 +320,64 @@ export function AdministrationPage() {
         billingCycle: 'monthly',
         customPrice: '',
       });
-      addToast({ title: 'Recovery Agency onboarded', variant: 'success' });
+      addToast({
+        title: 'Recovery Agency onboarded',
+        description: res.createdEmployeesCount
+          ? `Created agency, Primary Admin, and ${res.createdEmployeesCount} employee(s).`
+          : undefined,
+        variant: 'success',
+      });
       await loadAgencies();
     } catch (err) {
       addToast({
         title: 'Onboarding failed',
+        description: err instanceof Error ? err.message : 'Error',
+        variant: 'error',
+      });
+    }
+  };
+
+  const handleBulkAddEmployees = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAgencyId || bulkAddRows.length === 0) return;
+    for (let i = 0; i < bulkAddRows.length; i += 1) {
+      const emp = bulkAddRows[i];
+      const err = validatePasswordClient(emp.password);
+      if (err) {
+        addToast({
+          title: `Employee #${i + 1} Password Error`,
+          description: `${emp.email || emp.employeeCode}: ${err}`,
+          variant: 'error',
+        });
+        return;
+      }
+    }
+    try {
+      const res = await apiFetch<{ createdCount: number }>(
+        `/superadmin/agencies/${selectedAgencyId}/employees/bulk`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            employees: bulkAddRows.map((emp) => ({
+              employeeCode: emp.employeeCode,
+              name: emp.name,
+              email: emp.email,
+              password: emp.password,
+              role: emp.role,
+            })),
+          }),
+        },
+      );
+      setShowBulkAddEmpModal(false);
+      setBulkAddRows([]);
+      addToast({
+        title: `${res.createdCount} employee(s) added`,
+        variant: 'success',
+      });
+      await Promise.all([loadAgencies(), loadAgencyDetail(selectedAgencyId)]);
+    } catch (err) {
+      addToast({
+        title: 'Bulk import failed',
         description: err instanceof Error ? err.message : 'Error',
         variant: 'error',
       });
@@ -1060,19 +1137,31 @@ export function AdministrationPage() {
                     className="min-h-[36px] w-full rounded-control border border-border bg-bg-surface pl-8 pr-3 text-xs"
                   />
                 </div>
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    setAddEmpForm((f) => ({
-                      ...f,
-                      assignedMobileNumber:
-                        selectedAgency.defaultDid || selectedAgency.primaryAdmin?.assignedDid || '',
-                    }));
-                    setShowAddEmpModal(true);
-                  }}
-                >
-                  <Plus className="h-4 w-4" /> Add Employee / Sub-Account
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setBulkAddRows([]);
+                      setShowBulkAddEmpModal(true);
+                    }}
+                  >
+                    <Users className="h-4 w-4" /> Bulk Add / Import Employees
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setAddEmpForm((f) => ({
+                        ...f,
+                        assignedMobileNumber:
+                          selectedAgency.defaultDid || selectedAgency.primaryAdmin?.assignedDid || '',
+                      }));
+                      setShowAddEmpModal(true);
+                    }}
+                  >
+                    <Plus className="h-4 w-4" /> Add Employee / Sub-Account
+                  </Button>
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
@@ -1090,7 +1179,9 @@ export function AdministrationPage() {
                   <tbody className="divide-y divide-border">
                     {filteredEmployees.map((emp) => (
                       <tr key={emp.id}>
-                        <td className="py-3 pr-3 font-mono text-[11px] text-text-muted">{emp.id}</td>
+                        <td className="py-3 pr-3 font-mono text-[11px] text-text-muted">
+                          {emp.employeeCode || emp.id}
+                        </td>
                         <td className="py-3 pr-3 font-semibold text-text">{emp.name}</td>
                         <td className="py-3 pr-3 text-text-secondary">{emp.email}</td>
                         <td className="py-3 pr-3">
@@ -1197,14 +1288,14 @@ export function AdministrationPage() {
       {/* ── MODAL: ONBOARD NEW AGENCY ── */}
       {showOnboardModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <Card className="w-full max-w-lg p-6">
+          <Card className="max-h-[90vh] w-full max-w-4xl overflow-y-auto p-6">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-base font-semibold text-text">Onboard New Recovery Agency</h2>
               <button type="button" onClick={() => setShowOnboardModal(false)}>
                 <X className="h-4 w-4 text-text-muted" />
               </button>
             </div>
-            <form onSubmit={handleOnboardAgency} className="space-y-3 text-xs">
+            <form onSubmit={handleOnboardAgency} autoComplete="off" className="space-y-3 text-xs">
               <div>
                 <label className="mb-1 block font-medium text-text-muted">Agency Name *</label>
                 <input
@@ -1223,6 +1314,7 @@ export function AdministrationPage() {
                   </label>
                   <input
                     required
+                    autoComplete="off"
                     placeholder="Full Name"
                     value={onboardForm.adminName}
                     onChange={(e) => setOnboardForm((f) => ({ ...f, adminName: e.target.value }))}
@@ -1236,6 +1328,8 @@ export function AdministrationPage() {
                   <input
                     required
                     type="email"
+                    name="new-agency-admin-email"
+                    autoComplete="off"
                     placeholder="admin@agency.com"
                     value={onboardForm.adminEmail}
                     onChange={(e) => setOnboardForm((f) => ({ ...f, adminEmail: e.target.value }))}
@@ -1249,6 +1343,8 @@ export function AdministrationPage() {
                 <input
                   required
                   type="password"
+                  name="new-agency-admin-password"
+                  autoComplete="new-password"
                   placeholder="Strong password"
                   value={onboardForm.adminPassword}
                   onChange={(e) => setOnboardForm((f) => ({ ...f, adminPassword: e.target.value }))}
@@ -1350,11 +1446,28 @@ export function AdministrationPage() {
                 </div>
               </div>
 
+              <BulkEmployeeGrid
+                rows={onboardEmployees}
+                onChange={setOnboardEmployees}
+                inheritedDid={onboardForm.assignedDid}
+                maxAdditionalSeats={Math.max(
+                  0,
+                  (plans.find((p) => p.id === onboardForm.planId)?.maxEmployeeSeats ?? 5) - 1,
+                )}
+                defaultDomain={onboardForm.adminEmail.split('@')[1] || 'agency.com'}
+                onError={(msg) =>
+                  addToast({ title: 'Employee Setup', description: msg, variant: 'error' })
+                }
+              />
+
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="outline" onClick={() => setShowOnboardModal(false)}>
                   Cancel
                 </Button>
-                <Button type="submit">Create Agency</Button>
+                <Button type="submit">
+                  Create Agency
+                  {onboardEmployees.length > 0 ? ` (+${onboardEmployees.length} Employees)` : ''}
+                </Button>
               </div>
             </form>
           </Card>
@@ -1583,6 +1696,52 @@ export function AdministrationPage() {
                   Cancel
                 </Button>
                 <Button type="submit">Create Employee</Button>
+              </div>
+            </form>
+          </Card>
+        </div>
+      )}
+
+      {/* ── MODAL: BULK ADD / IMPORT EMPLOYEES ── */}
+      {showBulkAddEmpModal && selectedAgency && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <Card className="max-h-[90vh] w-full max-w-4xl overflow-y-auto p-6">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-base font-semibold text-text">
+                Bulk Add / Import Employees — {selectedAgency.agencyName}
+              </h2>
+              <button type="button" onClick={() => setShowBulkAddEmpModal(false)}>
+                <X className="h-4 w-4 text-text-muted" />
+              </button>
+            </div>
+            <form onSubmit={handleBulkAddEmployees} className="space-y-4 text-xs">
+              <BulkEmployeeGrid
+                rows={bulkAddRows}
+                onChange={setBulkAddRows}
+                inheritedDid={
+                  selectedAgency.defaultDid || selectedAgency.primaryAdmin?.assignedDid || ''
+                }
+                maxAdditionalSeats={Math.max(
+                  0,
+                  selectedAgency.maxSeats -
+                    (selectedAgency.usedSeats ?? agencyUsers.filter((e) => e.active).length),
+                )}
+                defaultDomain={selectedAgency.contactEmail.split('@')[1] || 'agency.com'}
+                onError={(msg) =>
+                  addToast({ title: 'Bulk Import', description: msg, variant: 'error' })
+                }
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setShowBulkAddEmpModal(false)}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={bulkAddRows.length === 0}>
+                  Create {bulkAddRows.length} Employee{bulkAddRows.length === 1 ? '' : 's'}
+                </Button>
               </div>
             </form>
           </Card>

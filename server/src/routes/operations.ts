@@ -731,6 +731,363 @@ router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), as
   });
 });
 
+const bulkEmployeeItemSchema = z.object({
+  employeeCode: z.string().optional(),
+  name: z.string().min(2),
+  email: z.string().email(),
+  password: z.string().min(1),
+  role: z.enum(['Agency Admin', 'Employee', 'Manager', 'Agent', 'FOS']).default('Employee'),
+  team: z.string().optional(),
+  assignedMobileNumber: z.string().optional(),
+});
+
+interface PreparedEmployee {
+  employeeCode?: string;
+  name: string;
+  email: string;
+  password: string;
+  role: 'Agency Admin' | 'Employee' | 'Manager' | 'Agent' | 'FOS';
+  team: string;
+  assignedMobileNumber?: string;
+}
+
+async function prepareBulkEmployees(
+  rawList: unknown,
+  defaultDid: string | undefined,
+  reservedEmails: Set<string>,
+): Promise<{ ok: true; employees: PreparedEmployee[] } | { ok: false; status: number; error: string }> {
+  if (!Array.isArray(rawList)) {
+    return { ok: true, employees: [] };
+  }
+  const existingEmails = new Set(mockDb.users.map((u) => u.email.toLowerCase()));
+  const batchEmails = new Set<string>();
+  const prepared: PreparedEmployee[] = [];
+
+  for (let i = 0; i < rawList.length; i += 1) {
+    const parsed = bulkEmployeeItemSchema.safeParse(rawList[i]);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        status: 400,
+        error: `Employee row #${i + 1} has invalid name, email, role, or password`,
+      };
+    }
+    const cleanEmail = sanitizeString(parsed.data.email).toLowerCase();
+    if (existingEmails.has(cleanEmail) || reservedEmails.has(cleanEmail) || batchEmails.has(cleanEmail)) {
+      return {
+        ok: false,
+        status: 409,
+        error: `Employee row #${i + 1} email (${parsed.data.email}) is already in use or duplicated`,
+      };
+    }
+    const policyErr = validatePasswordPolicy(parsed.data.password);
+    if (policyErr) {
+      return {
+        ok: false,
+        status: 400,
+        error: `Employee row #${i + 1} (${parsed.data.email}): ${policyErr}`,
+      };
+    }
+    let empDid = defaultDid;
+    if (parsed.data.assignedMobileNumber && parsed.data.assignedMobileNumber.trim()) {
+      const norm = normalizeToE164(parsed.data.assignedMobileNumber);
+      if (!norm) {
+        return {
+          ok: false,
+          status: 400,
+          error: `Employee row #${i + 1} has an invalid Calling DID`,
+        };
+      }
+      const ownErr = await assertVobizOwnership(norm);
+      if (ownErr) {
+        return { ok: false, status: 400, error: ownErr };
+      }
+      empDid = norm;
+    }
+    batchEmails.add(cleanEmail);
+    prepared.push({
+      employeeCode: parsed.data.employeeCode ? sanitizeString(parsed.data.employeeCode) : undefined,
+      name: sanitizeString(parsed.data.name),
+      email: sanitizeString(parsed.data.email),
+      password: parsed.data.password,
+      role: parsed.data.role,
+      team: parsed.data.team ? sanitizeString(parsed.data.team) : 'Operations',
+      assignedMobileNumber: empDid,
+    });
+  }
+  return { ok: true, employees: prepared };
+}
+
+function commitBulkEmployees(
+  agencyId: string,
+  prepared: PreparedEmployee[],
+  actorId: string,
+  now: string,
+) {
+  const created = [];
+  const baseTs = Date.now();
+  for (let i = 0; i < prepared.length; i += 1) {
+    const item = prepared[i];
+    const initials = item.name
+      .split(' ')
+      .filter(Boolean)
+      .map((p) => p[0])
+      .join('')
+      .toUpperCase()
+      .slice(0, 2) || 'EM';
+    const empUser = {
+      id: `usr-${baseTs}-${i + 1}`,
+      employeeCode: item.employeeCode || `EMP-${String(i + 1).padStart(3, '0')}`,
+      agencyId,
+      name: item.name,
+      email: item.email,
+      passwordHash: bcrypt.hashSync(item.password, 12),
+      role: item.role,
+      status: 'Available' as const,
+      appearance: 'light' as const,
+      team: item.team,
+      assignedMobileNumber: item.assignedMobileNumber,
+      avatarInitials: initials,
+      active: true,
+      lastLogin: now,
+      hasCompletedOnboarding: false,
+      credentialsUpdatedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    };
+    mockDb.users.push(empUser);
+    if (item.assignedMobileNumber) {
+      syncUserAssignedNumber(empUser.id, agencyId, item.assignedMobileNumber, actorId);
+    }
+    const { passwordHash: _ph, ...safeEmp } = empUser;
+    created.push(safeEmp);
+  }
+  return created;
+}
+
+// ── Atomic Full Onboarding: Agency + Primary Admin + Bulk Employees + Subscription + Shared DID ──
+router.post('/superadmin/agencies/onboard-full', authenticate, requireRole('Super Admin'), async (req: AuthedRequest, res) => {
+  const parsed = onboardAgencySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid agency details' });
+    return;
+  }
+  const cleanName = sanitizeString(parsed.data.agencyName);
+  if (mockDb.agencies.some((a) => a.agencyName.toLowerCase() === cleanName.toLowerCase())) {
+    res.status(409).json({ error: 'Agency name already exists' });
+    return;
+  }
+
+  const adminName = typeof req.body.adminName === 'string' ? sanitizeString(req.body.adminName) : '';
+  const adminEmail = typeof req.body.adminEmail === 'string' ? sanitizeString(req.body.adminEmail) : '';
+  const adminPassword = typeof req.body.adminPassword === 'string' ? req.body.adminPassword : '';
+
+  if (!adminName || adminName.length < 2 || !adminEmail.includes('@')) {
+    res.status(400).json({ error: 'Primary Agency Admin name and valid email are required' });
+    return;
+  }
+  if (mockDb.users.some((u) => u.email.toLowerCase() === adminEmail.toLowerCase())) {
+    res.status(409).json({ error: 'Primary Agency Admin email is already in use' });
+    return;
+  }
+  const adminPolicyErr = validatePasswordPolicy(adminPassword);
+  if (adminPolicyErr) {
+    res.status(400).json({ error: adminPolicyErr });
+    return;
+  }
+
+  const rawDid = String(req.body.assignedDid || req.body.assignedMobileNumber || '').trim();
+  let normalizedDid: string | undefined;
+  if (rawDid) {
+    const norm = normalizeToE164(rawDid);
+    if (!norm) {
+      res.status(400).json({ error: 'Invalid VOBIZ Calling DID (use 10-digit or E.164 format)' });
+      return;
+    }
+    const ownErr = await assertVobizOwnership(norm);
+    if (ownErr) {
+      res.status(400).json({ error: ownErr });
+      return;
+    }
+    normalizedDid = norm;
+  }
+
+  const selectedPlanId = typeof req.body.planId === 'string' && req.body.planId ? req.body.planId : '';
+  const selectedPlan = selectedPlanId
+    ? mockDb.subscriptionPlans.find((p) => p.id === selectedPlanId)
+    : undefined;
+  if (selectedPlanId && !selectedPlan) {
+    res.status(404).json({ error: 'Selected subscription plan not found' });
+    return;
+  }
+  const effectiveSeats = selectedPlan ? selectedPlan.maxEmployeeSeats : parsed.data.maxSeats;
+
+  const prepRes = await prepareBulkEmployees(
+    req.body.employees,
+    normalizedDid,
+    new Set([adminEmail.toLowerCase()]),
+  );
+  if (!prepRes.ok) {
+    res.status(prepRes.status).json({ error: prepRes.error });
+    return;
+  }
+
+  const totalSeatsRequested = 1 + prepRes.employees.length;
+  if (totalSeatsRequested > effectiveSeats) {
+    res.status(409).json({
+      error: `Selected plan allows max ${effectiveSeats} seats, but ${totalSeatsRequested} accounts (1 Admin + ${prepRes.employees.length} Employees) were requested.`,
+    });
+    return;
+  }
+
+  const billingCycle = req.body.billingCycle === 'annual' ? 'annual' : 'monthly';
+  const contactEmail = parsed.data.contactEmail || adminEmail;
+  const contactPhone =
+    (parsed.data.contactPhone ? normalizeToE164(parsed.data.contactPhone) || sanitizeString(parsed.data.contactPhone) : null) ||
+    normalizedDid ||
+    '+910000000000';
+  const now = new Date().toISOString();
+  const actorId = req.user?.sub || 'usr-0';
+
+  const agency = {
+    id: `ag-${Date.now()}`,
+    agencyName: cleanName,
+    registrationNumber: parsed.data.registrationNumber ? sanitizeString(parsed.data.registrationNumber) : undefined,
+    contactEmail: sanitizeString(contactEmail),
+    contactPhone,
+    defaultDid: normalizedDid || null,
+    maxSeats: effectiveSeats,
+    status: parsed.data.status,
+    createdAt: now,
+    updatedAt: now,
+  };
+  mockDb.agencies.push(agency);
+
+  if (selectedPlan) {
+    const defaultPrice =
+      billingCycle === 'annual'
+        ? selectedPlan.annualPrice ?? selectedPlan.monthlyPrice * 12
+        : selectedPlan.monthlyPrice;
+    const customPriceRaw = Number(req.body.customPrice);
+    const customPrice = Number.isFinite(customPriceRaw) && customPriceRaw >= 0 ? customPriceRaw : defaultPrice;
+    const startDate = now.slice(0, 10);
+    const endDate = new Date(Date.now() + (billingCycle === 'annual' ? 365 : 30) * 86400000)
+      .toISOString()
+      .slice(0, 10);
+    mockDb.agencySubscriptions.push({
+      id: `sub-${Date.now()}`,
+      agencyId: agency.id,
+      planId: selectedPlan.id,
+      billingCycle,
+      customPrice,
+      customMaxSeats: selectedPlan.maxEmployeeSeats,
+      startDate,
+      endDate,
+      creditsAllocated: selectedPlan.includedVoiceCredits,
+      creditsUsed: 0,
+      paymentStatus: 'paid',
+      subscriptionStatus: 'active',
+      updatedBy: actorId,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  const initials = adminName
+    .split(' ')
+    .filter(Boolean)
+    .map((p) => p[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, 2) || 'AA';
+  const adminUser = {
+    id: `usr-${Date.now()}`,
+    agencyId: agency.id,
+    name: adminName,
+    email: adminEmail,
+    passwordHash: bcrypt.hashSync(adminPassword, 12),
+    role: 'Agency Admin' as const,
+    status: 'Available' as const,
+    appearance: 'light' as const,
+    team: 'Operations HQ',
+    assignedMobileNumber: normalizedDid,
+    avatarInitials: initials,
+    active: true,
+    lastLogin: now,
+    hasCompletedOnboarding: false,
+    credentialsUpdatedAt: now,
+    createdAt: now,
+    updatedAt: now,
+  };
+  mockDb.users.push(adminUser);
+  if (normalizedDid) {
+    syncUserAssignedNumber(adminUser.id, agency.id, normalizedDid, actorId);
+  }
+  recordCredentialAudit({
+    req,
+    targetUserId: adminUser.id,
+    agencyId: agency.id,
+    actionType: 'admin_created',
+    newEmail: adminUser.email,
+  });
+
+  const createdEmployees = commitBulkEmployees(agency.id, prepRes.employees, actorId, now);
+
+  saveDatabase();
+  res.status(201).json({
+    agency: {
+      ...agency,
+      usedSeats: mockDb.users.filter((u) => u.agencyId === agency.id && u.active).length,
+      assignedNumbersCount: mockDb.assignedNumbers.filter((n) => n.agencyId === agency.id && n.status === 'active').length,
+      primaryAdmin: {
+        id: adminUser.id,
+        name: adminUser.name,
+        email: adminUser.email,
+        assignedDid: normalizedDid || null,
+      },
+      subscription: buildAgencySubscriptionSummary(agency.id),
+    },
+    createdEmployeesCount: createdEmployees.length,
+    employees: createdEmployees,
+  });
+});
+
+// ── Post-Onboarding Bulk Add / Import Employees ──
+router.post('/superadmin/agencies/:id/employees/bulk', authenticate, requireRole('Super Admin'), async (req: AuthedRequest, res) => {
+  const agency = mockDb.agencies.find((a) => a.id === req.params.id);
+  if (!agency) {
+    res.status(404).json({ error: 'Agency not found' });
+    return;
+  }
+  if (!Array.isArray(req.body.employees) || req.body.employees.length === 0) {
+    res.status(400).json({ error: 'Provide at least one employee row' });
+    return;
+  }
+
+  const currentSeats = mockDb.users.filter((u) => u.agencyId === agency.id && u.active).length;
+  if (currentSeats + req.body.employees.length > agency.maxSeats) {
+    res.status(409).json({
+      error: `Seat limit (${agency.maxSeats}) exceeded: ${currentSeats} used + ${req.body.employees.length} new = ${currentSeats + req.body.employees.length}.`,
+    });
+    return;
+  }
+
+  const defaultDid = agency.defaultDid || undefined;
+  const prepRes = await prepareBulkEmployees(req.body.employees, defaultDid, new Set());
+  if (!prepRes.ok) {
+    res.status(prepRes.status).json({ error: prepRes.error });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const created = commitBulkEmployees(agency.id, prepRes.employees, req.user?.sub || 'usr-0', now);
+  saveDatabase();
+  res.status(201).json({
+    createdCount: created.length,
+    employees: created,
+  });
+});
+
 // ── Subscription Plans CRUD & Agency Subscription Assignment (Super Admin Exclusive) ──
 const planSchema = z.object({
   planName: z.string().min(2),
