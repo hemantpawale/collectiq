@@ -103,6 +103,7 @@ export function startSipRegistration(params: {
       useVobizStunServer: true,
       useDefaultAudioDevice: false,
       permOnClick: true,
+      enableTracking: false,
       allowMultipleIncomingCalls: false,
       audioConstraints: {
         echoCancellation: true,
@@ -117,6 +118,9 @@ export function startSipRegistration(params: {
 
     vobizClient.setRingTone(true);
     vobizClient.setRingToneBack(true);
+    for (const d of ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '#']) {
+      vobizClient.setDtmfTone(d, false);
+    }
 
     // Enforce 15s SIP registration timeout so widget never gets stuck in yellow "Connecting"
     regTimeoutTimer = setTimeout(() => {
