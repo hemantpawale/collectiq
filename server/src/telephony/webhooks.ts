@@ -84,13 +84,17 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
     let responseXml = routed.xml;
     if (direction === 'outbound') {
       const normalizedTo = normalizeToE164(to) || to;
-      const agentBridgePhone = process.env.TEST_PHONE_1 ? normalizeToE164(process.env.TEST_PHONE_1) || '' : '';
-      const callerDid = normalizeToE164(from) || process.env.VOBIZ_CALLER_ID || '+918064272029';
       const activeOutbound = telephonyStore.calls.find(
         (c) =>
           c.direction === 'outbound' &&
           (c.callUuid === callUuid || c.vobizCallUuid === callUuid || normalizeToE164(c.to) === normalizedTo),
       );
+      const callerDid =
+        normalizeToE164(String(req.query.callerId || '')) ||
+        normalizeToE164(activeOutbound?.from || activeOutbound?.callerId || '') ||
+        normalizeToE164(from) ||
+        process.env.VOBIZ_CALLER_ID ||
+        '';
       const realSipEp = telephonyStore.endpoints.find(
         (ep) =>
           ep.registered &&
@@ -100,13 +104,10 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
       );
 
       if (realSipEp) {
-        // Direct two-way human audio bridge to agent's registered WebRTC/SIP softphone
+        // Direct two-way WebRTC/SIP audio bridge to the agent's browser softphone
         responseXml = `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Dial timeout="30" callerId="${callerDid}">\n    <User>${realSipEp.sipUri}</User>\n  </Dial>\n</Response>`;
-      } else if (agentBridgePhone && agentBridgePhone !== normalizedTo) {
-        // Direct two-way human audio bridge without AI/TTS greeting
-        responseXml = `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Dial timeout="30" callerId="${callerDid}">\n    <Number>${agentBridgePhone}</Number>\n  </Dial>\n</Response>`;
       } else {
-        // Direct open channel without AI/TTS announcement
+        // Direct open channel using the selected Caller ID (never bridge back to a hardcoded agent phone)
         responseXml = `<?xml version="1.0" encoding="UTF-8"?>\n<Response>\n  <Wait length="30"/>\n</Response>`;
       }
     }

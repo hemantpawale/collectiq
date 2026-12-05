@@ -81,6 +81,16 @@ interface TelephonyState {
   rejectIncomingCall: () => Promise<void>;
 }
 
+function normalizePhoneToE164(raw: string): string | null {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return null;
+  const digits = cleaned.replace(/\D/g, '');
+  if (digits.length === 10) return `+91${digits}`;
+  if (digits.length === 12 && digits.startsWith('91')) return `+${digits}`;
+  if (cleaned.startsWith('+') && digits.length >= 8 && digits.length <= 15) return `+${digits}`;
+  return null;
+}
+
 export const useTelephonyStore = create<TelephonyState>((set, get) => ({
   providerMode: 'mock',
   sipStatus: 'registered',
@@ -104,15 +114,18 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
   setSipStatus: (sipStatus, sipError = null) => set({ sipStatus, sipError }),
   setMicPermission: (micPermission) => set({ micPermission }),
   setConfig: ({ providerMode, numbers, assignedMobileNumber, canEditCallerId, walletBalanceInr, lowWalletWarningInr }) =>
-    set((s) => ({
-      providerMode,
-      numbers,
-      assignedMobileNumber: assignedMobileNumber ?? null,
-      canEditCallerId: canEditCallerId ?? true,
-      callerId: numbers[0]?.number || assignedMobileNumber || '',
-      walletBalanceInr: walletBalanceInr ?? s.walletBalanceInr,
-      lowWalletWarningInr: lowWalletWarningInr ?? s.lowWalletWarningInr,
-    })),
+    set((s) => {
+      const stillValid = s.callerId && numbers.some((n) => n.number === s.callerId);
+      return {
+        providerMode,
+        numbers,
+        assignedMobileNumber: assignedMobileNumber ?? null,
+        canEditCallerId: canEditCallerId ?? true,
+        callerId: stillValid ? s.callerId : assignedMobileNumber || numbers[0]?.number || '',
+        walletBalanceInr: walletBalanceInr ?? s.walletBalanceInr,
+        lowWalletWarningInr: lowWalletWarningInr ?? s.lowWalletWarningInr,
+      };
+    }),
   setCallerId: (callerId) => set({ callerId }),
   setActiveCall: (activeCall) => set({ activeCall }),
   setIncomingCall: (incomingCall) => set({ incomingCall }),
@@ -122,13 +135,29 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
   setCallStatusOverride: (callStatusOverride) => set({ callStatusOverride }),
 
   dialOutbound: async ({ to, accountId }) => {
-    const { callerId, sipStatus, micPermission } = get();
+    const { callerId, assignedMobileNumber, sipStatus, micPermission } = get();
+    const normFrom = normalizePhoneToE164(callerId || assignedMobileNumber || '');
+    if (!normFrom) {
+      const msg = 'Please select a valid VOBIZ Caller ID in the dropdown before placing a call.';
+      useUIStore.getState().addToast({ title: 'Caller ID Required', description: msg, variant: 'error' });
+      set({ softphoneOpen: true });
+      throw new Error(msg);
+    }
+    const normTo = normalizePhoneToE164(to);
+    if (!normTo) {
+      const msg = 'Enter a valid 10-digit or E.164 destination phone number.';
+      useUIStore.getState().addToast({ title: 'Invalid Number', description: msg, variant: 'error' });
+      set({ softphoneOpen: true });
+      throw new Error(msg);
+    }
     try {
       const res = await apiFetch<{ call: TelephonyCall }>('/telephony/calls/outbound', {
         method: 'POST',
         body: JSON.stringify({
-          to,
-          from: callerId,
+          to: normTo,
+          from: normFrom,
+          callerId: normFrom,
+          source: 'softphone',
           accountId,
           sipRegistered: sipStatus === 'registered',
           micGranted: micPermission !== 'denied',

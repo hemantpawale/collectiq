@@ -733,9 +733,10 @@ export function SoftphoneWidget() {
                       onChange={(e) => setCallerId(e.target.value)}
                       className="min-h-[36px] w-full rounded-lg border border-border bg-bg-muted px-2.5 text-xs text-text"
                     >
+                      <option value="">Select Caller ID...</option>
                       {numbers.map((n) => (
                         <option key={n.id} value={n.number}>
-                          {n.number}
+                          {n.label || n.number}
                         </option>
                       ))}
                     </select>

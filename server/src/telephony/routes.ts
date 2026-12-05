@@ -41,33 +41,27 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
   const router = Router();
 
   // Softphone config for logged-in agent (never exposes VOBIZ_AUTH_ID / VOBIZ_AUTH_TOKEN)
-  router.get('/softphone-config', authenticate, (req: AuthedRequest, res) => {
+  router.get('/softphone-config', authenticate, async (req: AuthedRequest, res) => {
     const user = mockDb.users.find((u) => u.id === req.user?.sub);
     const endpoint =
       telephonyStore.endpoints.find((e) => e.agentId === user?.id || e.agentName === user?.name) ||
       telephonyStore.endpoints[0];
 
-    const configuredNumbers: typeof telephonyStore.numbers = [];
-    const vobizCaller = process.env.VOBIZ_CALLER_ID ? normalizeToE164(process.env.VOBIZ_CALLER_ID) || '' : '';
-    if (vobizCaller) {
-      configuredNumbers.push({
-        id: 'env-vobiz-1',
-        number: vobizCaller,
-        label: vobizCaller,
+    const isSuperAdmin = user?.role === 'Super Admin';
+    let liveSuperNumbers: typeof telephonyStore.numbers = [];
+    if (isSuperAdmin) {
+      const purchased = await provider.getPurchasedNumbers().catch(() => []);
+      liveSuperNumbers = purchased.map((p, idx) => ({
+        id: `vobiz-live-${idx + 1}`,
+        number: p.number,
+        label: p.region ? `${p.number} (${p.region})` : p.number,
         campaignDefault: 'Default',
         groupDefault: 'HQ',
         applicationId: telephonyStore.applicationId,
-        active: true,
-      });
+        active: p.active,
+      }));
     }
-    const activeStored = telephonyStore.numbers.filter(
-      (n) =>
-        n.active &&
-        n.number !== vobizCaller &&
-        !['+918045681001', '+918045681002', '+912248902200', '+919096878708'].includes(n.number),
-    );
 
-    const isSuperAdmin = user?.role === 'Super Admin';
     const assignedRecord = mockDb.assignedNumbers.find(
       (n) =>
         n.assignedUserId === user?.id &&
@@ -79,7 +73,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       : null;
 
     const finalNumbers = isSuperAdmin
-      ? [...configuredNumbers, ...activeStored]
+      ? liveSuperNumbers
       : assignedNumber
         ? [
             {
@@ -463,15 +457,20 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       return;
     }
 
+    const requestedCallerId = normalizeToE164(
+      String(parsed.data.from || req.body.callerId || ''),
+    );
     const callerId =
       user?.role !== 'Super Admin' && userAssignedNumber
-        ? userAssignedNumber
-        : parsed.data.from ||
-          telephonyStore.numbers.find((n) => n.campaignDefault === account?.campaign)?.number ||
-          process.env.VOBIZ_CALLER_ID ||
-          telephonyStore.numbers[0]?.number ||
-          '+918045681001';
+        ? normalizeToE164(userAssignedNumber)
+        : requestedCallerId;
 
+    if (!callerId) {
+      res.status(400).json({ error: 'Please select a valid VOBIZ Caller ID before placing a call.' });
+      return;
+    }
+
+    const source = req.body.source === 'softphone' ? 'softphone' : 'api';
     const publicBase = process.env.PUBLIC_BASE_URL || 'http://localhost:3000';
     const secret = process.env.VOBIZ_WEBHOOK_SECRET ? `/${process.env.VOBIZ_WEBHOOK_SECRET}` : '';
 
@@ -479,8 +478,8 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       const record = await provider.placeCall({
         from: callerId,
         to: check.e164,
-        answerUrl: `${publicBase}/webhooks/vobiz${secret}/answer?dir=outbound`,
-        hangupUrl: `${publicBase}/webhooks/vobiz${secret}/hangup?dir=outbound`,
+        answerUrl: `${publicBase}/webhooks/vobiz${secret}/answer?dir=outbound&source=${source}&callerId=${encodeURIComponent(callerId)}`,
+        hangupUrl: `${publicBase}/webhooks/vobiz${secret}/hangup?dir=outbound&source=${source}`,
         accountId: account?.id,
         accountNumber: account?.accountNumber,
         customerName: account?.customerName,
