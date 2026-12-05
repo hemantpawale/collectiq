@@ -367,6 +367,11 @@ export function CreatePortfolioPage() {
                     onChange={(e) => setExistingPortfolioId(e.target.value)}
                     className="min-h-[38px] w-full rounded-control border border-border bg-bg-surface px-3"
                   >
+                    <option value="">
+                      {portfolios.length === 0
+                        ? 'No portfolios yet — choose "Create New Portfolio" above'
+                        : 'Select Target Portfolio...'}
+                    </option>
                     {portfolios.map((p) => (
                       <option key={p.id} value={p.id}>{p.name} ({p.code})</option>
                     ))}

@@ -506,12 +506,33 @@ export function PortfolioSettingsPage() {
                 onChange={(e) => setExcelPortfolioId(e.target.value)}
                 className="min-h-[44px] w-full rounded-control border border-border bg-bg-surface px-3 text-sm"
               >
+                <option value="">
+                  {data?.portfolios.length
+                    ? 'Select Target Portfolio...'
+                    : 'No portfolios yet — create one in Portfolios & Value Set first'}
+                </option>
                 {data?.portfolios.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name} ({p.code}) — {formatCurrency(p.minOverdueAmount)} to {formatCurrency(p.maxOverdueAmount)}
                   </option>
                 ))}
               </select>
+              {!data?.portfolios.length && (
+                <p className="mt-1.5 text-[11px] text-warning-fg">
+                  No portfolios exist yet. Switch to{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('portfolios');
+                      setShowCreate(true);
+                    }}
+                    className="font-semibold underline"
+                  >
+                    Portfolios &amp; Value Set
+                  </button>{' '}
+                  to create a portfolio first.
+                </p>
+              )}
               {activeExcelPortfolio && (
                 <p className="mt-1.5 text-[11px] text-text-muted">
                   Value Set: Overdue {formatCurrency(activeExcelPortfolio.minOverdueAmount)}–
