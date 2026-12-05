@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import {
   ArrowRight,
+  Check,
   Download,
   FileSpreadsheet,
   GripVertical,
@@ -462,6 +463,13 @@ export function ExcelToCsvPage() {
   const [dateFormat, setDateFormat] = useState<'YYYY-MM-DD' | 'DD/MM/YYYY'>('YYYY-MM-DD');
   const [delimiter, setDelimiter] = useState<',' | ';' | '\t'>(',');
 
+  const [rowsState, setRowsState] = useState<Record<string, unknown>[]>([]);
+  const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [editDraft, setEditDraft] = useState<Record<string, string>>({});
+  const [page, setPage] = useState(1);
+  const pageSize = 50;
+
   const handleFile = async (file: File) => {
     if (file.size > 25 * 1024 * 1024) {
       addToast({ title: 'File too large', description: 'Maximum upload size is 25 MB.', variant: 'error' });
@@ -474,9 +482,22 @@ export function ExcelToCsvPage() {
       setSheets(wb.SheetNames);
       setActiveSheet(wb.SheetNames[0] || '');
       setFileName(file.name);
+      setPage(1);
     } catch (err) {
       addToast({ title: 'Could not read file', description: err instanceof Error ? err.message : 'Error', variant: 'error' });
     }
+  };
+
+  const clearUploadedFile = () => {
+    setWorkbook(null);
+    setSheets([]);
+    setActiveSheet('');
+    setFileName('');
+    setRowsState([]);
+    setSelectedIndices(new Set());
+    setEditingIndex(null);
+    setPage(1);
+    addToast({ title: 'Uploaded file removed', variant: 'success' });
   };
 
   const processedRows = useMemo(() => {
@@ -514,14 +535,91 @@ export function ExcelToCsvPage() {
     return out;
   }, [workbook, activeSheet, trimSpaces, removeEmptyRows, normalizeMobile, dateFormat]);
 
+  useEffect(() => {
+    setRowsState(processedRows);
+    setSelectedIndices(new Set());
+    setEditingIndex(null);
+    setPage(1);
+  }, [processedRows]);
+
   const headers = useMemo(
-    () => (processedRows.length > 0 ? Object.keys(processedRows[0]) : []),
-    [processedRows],
+    () => (rowsState.length > 0 ? Object.keys(rowsState[0]) : []),
+    [rowsState],
   );
 
+  const totalPages = Math.max(1, Math.ceil(rowsState.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const startIdx = (safePage - 1) * pageSize;
+  const pageRows = rowsState.slice(startIdx, startIdx + pageSize);
+
+  const allOnPageSelected =
+    pageRows.length > 0 && pageRows.every((_, i) => selectedIndices.has(startIdx + i));
+
+  const toggleSelectAllPage = () => {
+    setSelectedIndices((prev) => {
+      const next = new Set(prev);
+      if (allOnPageSelected) {
+        pageRows.forEach((_, i) => next.delete(startIdx + i));
+      } else {
+        pageRows.forEach((_, i) => next.add(startIdx + i));
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectRow = (absIdx: number) => {
+    setSelectedIndices((prev) => {
+      const next = new Set(prev);
+      if (next.has(absIdx)) next.delete(absIdx);
+      else next.add(absIdx);
+      return next;
+    });
+  };
+
+  const handleDeleteSelected = () => {
+    if (selectedIndices.size === 0) return;
+    const count = selectedIndices.size;
+    setRowsState((prev) => prev.filter((_, idx) => !selectedIndices.has(idx)));
+    setSelectedIndices(new Set());
+    setEditingIndex(null);
+    addToast({ title: `Deleted ${count} selected row(s)`, variant: 'success' });
+  };
+
+  const handleDeleteRow = (absIdx: number) => {
+    setRowsState((prev) => prev.filter((_, idx) => idx !== absIdx));
+    setSelectedIndices((prev) => {
+      const next = new Set<number>();
+      prev.forEach((i) => {
+        if (i < absIdx) next.add(i);
+        else if (i > absIdx) next.add(i - 1);
+      });
+      return next;
+    });
+    if (editingIndex === absIdx) setEditingIndex(null);
+  };
+
+  const startEditRow = (absIdx: number) => {
+    const row = rowsState[absIdx];
+    const draft: Record<string, string> = {};
+    headers.forEach((h) => {
+      draft[h] = String(row[h] ?? '');
+    });
+    setEditingIndex(absIdx);
+    setEditDraft(draft);
+  };
+
+  const saveEditRow = () => {
+    if (editingIndex === null) return;
+    setRowsState((prev) =>
+      prev.map((r, idx) => (idx === editingIndex ? { ...r, ...editDraft } : r)),
+    );
+    setEditingIndex(null);
+    addToast({ title: 'Row updated', variant: 'success' });
+  };
+
   const downloadCsv = () => {
-    if (processedRows.length === 0) return;
-    const ws = XLSX.utils.json_to_sheet(processedRows);
+    if (rowsState.length === 0) return;
+    const ws = XLSX.utils.json_to_sheet(rowsState);
     const csv = XLSX.utils.sheet_to_csv(ws, { FS: delimiter });
     const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -533,8 +631,8 @@ export function ExcelToCsvPage() {
   };
 
   const downloadExcel = () => {
-    if (processedRows.length === 0) return;
-    const ws = XLSX.utils.json_to_sheet(processedRows);
+    if (rowsState.length === 0) return;
+    const ws = XLSX.utils.json_to_sheet(rowsState);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Converted');
     XLSX.writeFile(wb, `${fileName.replace(/\.[^.]+$/, '') || 'converted'}.xlsx`);
@@ -544,7 +642,7 @@ export function ExcelToCsvPage() {
     try {
       sessionStorage.setItem(
         'solvance_converted_portfolio_rows',
-        JSON.stringify({ fileName, rows: processedRows }),
+        JSON.stringify({ fileName, rows: rowsState }),
       );
       navigate('/portfolio-settings/create');
     } catch {
@@ -556,7 +654,7 @@ export function ExcelToCsvPage() {
     <div className="space-y-5">
       <PageHeader
         title="Excel to CSV Tool"
-        description="Convert, clean, normalize mobile numbers, and preview Excel/CSV sheets."
+        description="Convert, clean, edit or delete rows, normalize mobile numbers, and preview Excel/CSV sheets."
         breadcrumbs={['Portfolio Settings', 'Excel to CSV Tool']}
       />
 
@@ -571,20 +669,28 @@ export function ExcelToCsvPage() {
       >
         <FileSpreadsheet className="mx-auto mb-2 h-8 w-8 text-primary" />
         <p className="text-sm font-medium text-text">
-          {fileName ? `Loaded: ${fileName} (${processedRows.length} rows)` : 'Drag and drop .xlsx, .xls, or .csv here'}
+          {fileName ? `Loaded: ${fileName} (${rowsState.length} rows)` : 'Drag and drop .xlsx, .xls, or .csv here'}
         </p>
-        <label className="mt-3 inline-flex cursor-pointer items-center gap-2 rounded-control bg-primary px-4 py-2 text-xs font-medium text-white hover:opacity-95">
-          <Upload className="h-3.5 w-3.5" /> Choose File
-          <input
-            type="file"
-            accept=".xlsx,.xls,.csv"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) handleFile(f);
-            }}
-          />
-        </label>
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-control bg-primary px-4 py-2 text-xs font-medium text-white hover:opacity-95">
+            <Upload className="h-3.5 w-3.5" /> {fileName ? 'Replace File' : 'Choose File'}
+            <input
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) handleFile(f);
+              }}
+            />
+          </label>
+          {workbook && (
+            <Button type="button" size="sm" variant="danger" onClick={clearUploadedFile}>
+              <Trash2 className="h-3.5 w-3.5" /> Delete File
+            </Button>
+          )}
+        </div>
       </Card>
 
       {workbook && (
@@ -639,38 +745,157 @@ export function ExcelToCsvPage() {
             </label>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" onClick={downloadCsv}>
-              <Download className="h-3.5 w-3.5" /> Download CSV (UTF-8)
-            </Button>
-            <Button size="sm" variant="outline" onClick={downloadExcel}>
-              <Download className="h-3.5 w-3.5" /> Download Excel (.xlsx)
-            </Button>
-            <Button size="sm" variant="secondary" onClick={useInCreatePortfolio}>
-              Use in Create Portfolio <ArrowRight className="h-3.5 w-3.5" />
-            </Button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" onClick={downloadCsv} disabled={rowsState.length === 0}>
+                <Download className="h-3.5 w-3.5" /> Download CSV (UTF-8)
+              </Button>
+              <Button size="sm" variant="outline" onClick={downloadExcel} disabled={rowsState.length === 0}>
+                <Download className="h-3.5 w-3.5" /> Download Excel (.xlsx)
+              </Button>
+              <Button size="sm" variant="secondary" onClick={useInCreatePortfolio} disabled={rowsState.length === 0}>
+                Use in Create Portfolio <ArrowRight className="h-3.5 w-3.5" />
+              </Button>
+              {selectedIndices.size > 0 && (
+                <Button size="sm" variant="danger" onClick={handleDeleteSelected}>
+                  <Trash2 className="h-3.5 w-3.5" /> Delete Selected ({selectedIndices.size})
+                </Button>
+              )}
+            </div>
+            <span className="text-xs text-text-muted">
+              Showing {rowsState.length === 0 ? 0 : startIdx + 1}–{Math.min(startIdx + pageSize, rowsState.length)} of {rowsState.length} rows
+            </span>
           </div>
 
-          <div className="max-h-96 overflow-auto rounded-control border border-border">
+          <div className="max-h-[460px] overflow-auto rounded-control border border-border">
             <table className="w-full text-left text-xs">
-              <thead className="sticky top-0 bg-bg-subtle text-text-muted">
+              <thead className="sticky top-0 z-10 bg-bg-subtle text-text-muted">
                 <tr>
+                  <th className="w-9 px-2.5 py-2">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all rows on page"
+                      checked={allOnPageSelected}
+                      onChange={toggleSelectAllPage}
+                    />
+                  </th>
+                  <th className="whitespace-nowrap px-2.5 py-2 font-medium">Sr. No</th>
                   {headers.map((h) => (
                     <th key={h} className="whitespace-nowrap px-3 py-2 font-medium">{h}</th>
                   ))}
+                  <th className="whitespace-nowrap px-3 py-2 text-right font-medium">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {processedRows.slice(0, 50).map((r, idx) => (
-                  <tr key={idx}>
-                    {headers.map((h) => (
-                      <td key={h} className="whitespace-nowrap px-3 py-1.5">{String(r[h] ?? '')}</td>
-                    ))}
-                  </tr>
-                ))}
+                {pageRows.map((r, i) => {
+                  const absIdx = startIdx + i;
+                  const isEditing = editingIndex === absIdx;
+                  const isChecked = selectedIndices.has(absIdx);
+                  return (
+                    <tr key={absIdx} className={isChecked ? 'bg-primary/5' : 'hover:bg-bg-subtle/40'}>
+                      <td className="px-2.5 py-1.5">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select row ${absIdx + 1}`}
+                          checked={isChecked}
+                          onChange={() => toggleSelectRow(absIdx)}
+                        />
+                      </td>
+                      <td className="whitespace-nowrap px-2.5 py-1.5 font-mono text-text-muted">
+                        {absIdx + 1}
+                      </td>
+                      {headers.map((h) => (
+                        <td key={h} className="whitespace-nowrap px-3 py-1.5">
+                          {isEditing ? (
+                            <input
+                              value={editDraft[h] ?? ''}
+                              onChange={(e) =>
+                                setEditDraft((d) => ({ ...d, [h]: e.target.value }))
+                              }
+                              className="min-w-[110px] rounded border border-primary bg-bg-surface px-1.5 py-0.5 text-xs"
+                            />
+                          ) : (
+                            String(r[h] ?? '')
+                          )}
+                        </td>
+                      ))}
+                      <td className="whitespace-nowrap px-3 py-1.5 text-right">
+                        {isEditing ? (
+                          <div className="inline-flex items-center gap-1">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`Save row ${absIdx + 1}`}
+                              onClick={saveEditRow}
+                            >
+                              <Check className="h-3.5 w-3.5 text-success" />
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`Cancel edit row ${absIdx + 1}`}
+                              onClick={() => setEditingIndex(null)}
+                            >
+                              <X className="h-3.5 w-3.5 text-text-muted" />
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="inline-flex items-center gap-1">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`Edit row ${absIdx + 1}`}
+                              onClick={() => startEditRow(absIdx)}
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`Delete row ${absIdx + 1}`}
+                              onClick={() => handleDeleteRow(absIdx)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5 text-danger" />
+                            </Button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-end gap-2 text-xs">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                Prev
+              </Button>
+              <span className="text-text-muted">
+                Page {safePage} of {totalPages}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                Next
+              </Button>
+            </div>
+          )}
         </Card>
       )}
     </div>
