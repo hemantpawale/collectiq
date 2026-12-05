@@ -39,6 +39,17 @@ describe('telephony utilities', () => {
   });
 
   it('builds VobizXML with Dial User during business hours and Record after hours', () => {
+    telephonyStore.endpoints.push({
+      id: 'ep-test-1',
+      endpointId: 'test-ep-1',
+      username: 'agent_test',
+      password: 'encrypted',
+      sipUri: 'sip:agent_test@registrar.vobiz.ai',
+      agentId: 'usr-test',
+      agentName: 'Test Agent',
+      registered: true,
+      lastRegisteredAt: new Date().toISOString(),
+    });
     const duringHours = buildInboundAnswerXml({
       from: '+919820112233',
       to: telephonyStore.numbers[0].number,
@@ -47,6 +58,7 @@ describe('telephony utilities', () => {
     });
     expect(duringHours.xml).toContain('<Dial');
     expect(duringHours.xml).toContain('<User>sip:');
+    telephonyStore.endpoints.pop();
 
     const afterHours = buildInboundAnswerXml({
       from: '+919820112233',

@@ -19,11 +19,6 @@ export function SmartObdPage() {
   const [quickPhone, setQuickPhone] = useState('');
   const [dialIndex, setDialIndex] = useState(0);
 
-  // Open the dialer directly when entering Smart OBD
-  useEffect(() => {
-    setSoftphoneOpen(true);
-  }, [setSoftphoneOpen]);
-
   const loadQueue = useCallback(async () => {
     setLoading(true);
     try {

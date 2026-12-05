@@ -8,34 +8,10 @@ import { canAccessCallRecord } from './access.ts';
 import { decryptSecret } from './crypto.ts';
 import { maskPhoneNumber, normalizeToE164 } from './phone.ts';
 import { TelephonyProvider } from './provider.ts';
+import { detectAudioContainer, readStoredRecording } from './recordingService.ts';
 import { runPreCallChecks } from './routing.ts';
 import { telephonyStore } from './store.ts';
-import { TelephonyCallRecord } from './types.ts';
-
-function generateSilentWavBuffer(durationSec = 2): Buffer {
-  const sampleRate = 8000;
-  const numSamples = sampleRate * durationSec;
-  const buffer = Buffer.alloc(44 + numSamples * 2);
-  buffer.write('RIFF', 0);
-  buffer.writeUInt32LE(36 + numSamples * 2, 4);
-  buffer.write('WAVE', 8);
-  buffer.write('fmt ', 12);
-  buffer.writeUInt32LE(16, 16);
-  buffer.writeUInt16LE(1, 20);
-  buffer.writeUInt16LE(1, 22);
-  buffer.writeUInt32LE(sampleRate, 24);
-  buffer.writeUInt32LE(sampleRate * 2, 28);
-  buffer.writeUInt16LE(2, 32);
-  buffer.writeUInt16LE(16, 34);
-  buffer.write('data', 36);
-  buffer.writeUInt32LE(numSamples * 2, 40);
-  // Subtle audible tone so in-app audio player has real waveform duration
-  for (let i = 0; i < numSamples; i++) {
-    const val = Math.round(Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 1200);
-    buffer.writeInt16LE(val, 44 + i * 2);
-  }
-  return buffer;
-}
+import { CallLifecycleStatus, TelephonyCallRecord } from './types.ts';
 
 export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOServer): Router {
   const router = Router();
@@ -43,9 +19,19 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
   // Softphone config for logged-in agent (never exposes VOBIZ_AUTH_ID / VOBIZ_AUTH_TOKEN)
   router.get('/softphone-config', authenticate, async (req: AuthedRequest, res) => {
     const user = mockDb.users.find((u) => u.id === req.user?.sub);
+    let realEndpoints = telephonyStore.endpoints.filter(
+      (e) => e.endpointId !== 'vobiz-ep-01' && !e.endpointId?.startsWith('mock-'),
+    );
+    if (realEndpoints.length === 0 && provider.ensureVobizProvisioned && process.env.PUBLIC_BASE_URL) {
+      await provider.ensureVobizProvisioned(process.env.PUBLIC_BASE_URL).catch(() => undefined);
+      realEndpoints = telephonyStore.endpoints.filter(
+        (e) => e.endpointId !== 'vobiz-ep-01' && !e.endpointId?.startsWith('mock-'),
+      );
+    }
     const endpoint =
-      telephonyStore.endpoints.find((e) => e.agentId === user?.id || e.agentName === user?.name) ||
-      telephonyStore.endpoints[0];
+      realEndpoints.find((e) => e.agentId === user?.id || e.agentName === user?.name) ||
+      realEndpoints[0] ||
+      null;
 
     const isSuperAdmin = user?.role === 'Super Admin';
     let liveSuperNumbers: typeof telephonyStore.numbers = [];
@@ -88,9 +74,21 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
           ]
         : [];
 
+    const iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }> = [
+      { urls: process.env.STUN_URL || 'stun:stun.l.google.com:19302' },
+    ];
+    if (process.env.TURN_URL) {
+      iceServers.push({
+        urls: process.env.TURN_URL,
+        ...(process.env.TURN_USERNAME ? { username: process.env.TURN_USERNAME } : {}),
+        ...(process.env.TURN_CREDENTIAL ? { credential: process.env.TURN_CREDENTIAL } : {}),
+      });
+    }
+
     res.json({
       providerMode: provider.mode,
-      wssUrl: process.env.VOBIZ_WSS_URL || 'wss://registrar.vobiz.ai:8089/ws',
+      wssUrl: process.env.VOBIZ_WSS_URL || 'wss://registrar.vobiz.ai:5063',
+      iceServers,
       endpoint: endpoint
         ? {
             username: endpoint.username,
@@ -108,6 +106,183 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
         lowWalletWarningInr: isSuperAdmin ? telephonyStore.compliance.lowWalletWarningInr : 0,
       },
     });
+  });
+
+  // Update real browser SIP registration state (no fake endpoint registration)
+  router.post('/softphone/registration', authenticate, (req: AuthedRequest, res) => {
+    const registered = Boolean(req.body?.registered);
+    const username = sanitizeString(req.body?.username || '');
+    const ep =
+      telephonyStore.endpoints.find((e) => (username && e.username === username) || e.agentId === req.user?.sub) ||
+      telephonyStore.endpoints[0];
+    if (ep) {
+      ep.registered = registered;
+      ep.lastRegisteredAt = new Date().toISOString();
+      io.emit('softphone:registration', { username: ep.username, registered });
+    }
+    res.json({ ok: true, registered });
+  });
+
+  // Track real browser WebRTC call lifecycle events (vobiz-webrtc-sdk)
+  const webrtcSessionSchema = z.object({
+    action: z.enum(['start', 'ringing', 'connected', 'ended', 'failed']),
+    callUuid: z.string().min(3),
+    sipCallId: z.string().optional(),
+    vobizCallUuid: z.string().optional(),
+    from: z.string().optional(),
+    to: z.string().optional(),
+    accountId: z.string().optional(),
+    hangupCause: z.string().optional(),
+    statusReason: z.string().optional(),
+  });
+
+  router.post('/calls/webrtc-session', authenticate, (req: AuthedRequest, res) => {
+    const parsed = webrtcSessionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid WebRTC session payload' });
+      return;
+    }
+    const { action, callUuid, sipCallId, vobizCallUuid, from, to, accountId, hangupCause, statusReason } = parsed.data;
+    const user = mockDb.users.find((u) => u.id === req.user?.sub);
+
+    if (action === 'start') {
+      const check = runPreCallChecks({
+        phone: to || '',
+        accountId,
+        agentId: user?.id,
+        agentStatus: user?.status || 'Available',
+        sipRegistered: true,
+        micGranted: true,
+      });
+      if (!check.allowed || !check.e164) {
+        res.status(400).json({ error: check.reason || 'Pre-call check failed' });
+        return;
+      }
+
+      const assignedRecord = mockDb.assignedNumbers.find(
+        (n) => n.assignedUserId === user?.id && n.agencyId === user?.agencyId && n.status === 'active',
+      );
+      const enforcedCaller =
+        user?.role !== 'Super Admin' && assignedRecord?.phoneNumber
+          ? normalizeToE164(assignedRecord.phoneNumber)
+          : normalizeToE164(from || '');
+      if (!enforcedCaller) {
+        res.status(400).json({ error: 'Select a valid VOBIZ Caller ID before placing a call.' });
+        return;
+      }
+
+      const account = accountId
+        ? mockDb.accounts.find((a) => a.id === accountId || a.accountNumber === accountId)
+        : mockDb.accounts.find((a) => normalizeToE164(a.phone) === check.e164);
+
+      telephonyStore.recentCallTimestamps.push(Date.now());
+      const record: TelephonyCallRecord = {
+        id: `tcall-${Date.now()}`,
+        callUuid,
+        sipCallId: sipCallId || callUuid,
+        vobizCallUuid,
+        source: 'webrtc',
+        agencyId: user?.agencyId ?? null,
+        userId: user?.id,
+        assignedNumberId: assignedRecord?.id,
+        callerId: enforcedCaller,
+        recipientNumber: check.e164,
+        direction: 'outbound',
+        from: enforcedCaller,
+        to: check.e164,
+        maskedFrom: enforcedCaller,
+        maskedTo: maskPhoneNumber(check.e164),
+        accountId: account?.id,
+        accountNumber: account?.accountNumber,
+        customerName: account?.customerName || 'Dialed Customer',
+        overdueAmount: account?.overdueAmount,
+        agentId: user?.id,
+        agentName: user?.name,
+        campaign: account?.campaign,
+        status: 'dialing',
+        startedAt: new Date().toISOString(),
+        durationSec: 0,
+        durationSeconds: 0,
+        talkSeconds: 0,
+        billsec: 0,
+        costInr: 0,
+        recordingReady: false,
+        recordingStatus: 'none',
+      };
+      telephonyStore.calls.unshift(record);
+      telephonyStore.recordAudit(user?.name || 'Agent', 'WEBRTC_OUTBOUND_CALL', record.callUuid);
+      io.emit('call:updated', record);
+      saveDatabase();
+      res.status(201).json({ call: record });
+      return;
+    }
+
+    const call = telephonyStore.calls.find(
+      (c) =>
+        c.callUuid === callUuid ||
+        c.vobizCallUuid === callUuid ||
+        (sipCallId && (c.sipCallId === sipCallId || c.callUuid === sipCallId)),
+    );
+    if (!call) {
+      res.status(404).json({ error: 'WebRTC call session not found' });
+      return;
+    }
+
+    if (sipCallId && !call.sipCallId) call.sipCallId = sipCallId;
+    if (vobizCallUuid && !call.vobizCallUuid) call.vobizCallUuid = vobizCallUuid;
+
+    if (action === 'ringing') {
+      if (['initiating', 'dialing', 'ready'].includes(call.status)) {
+        call.status = 'ringing';
+      }
+      io.emit('call:updated', call);
+      res.json({ call });
+      return;
+    }
+
+    if (action === 'connected') {
+      call.status = 'in-progress';
+      if (!call.answeredAt) {
+        call.answeredAt = new Date().toISOString();
+      }
+      io.emit('call:updated', call);
+      saveDatabase();
+      res.json({ call });
+      return;
+    }
+
+    // ended / failed
+    const nowIso = new Date().toISOString();
+    call.endedAt = call.endedAt || nowIso;
+    if (hangupCause) call.hangupCause = sanitizeString(hangupCause);
+
+    if (call.answeredAt) {
+      const talkSeconds = Math.max(0, Math.round((Date.parse(call.endedAt) - Date.parse(call.answeredAt)) / 1000));
+      call.talkSeconds = talkSeconds;
+      call.durationSec = talkSeconds;
+      call.durationSeconds = talkSeconds;
+      call.billsec = talkSeconds;
+      call.status = 'completed';
+      if (talkSeconds > 0 && telephonyStore.compliance.recordingEnabled && call.recordingStatus !== 'ready' && call.recordingStatus !== 'invalid') {
+        call.recordingStatus = 'processing';
+      }
+    } else {
+      call.talkSeconds = 0;
+      call.durationSec = 0;
+      call.durationSeconds = 0;
+      call.billsec = 0;
+      const reasonLower = (statusReason || hangupCause || '').toLowerCase();
+      let terminal: CallLifecycleStatus = call.direction === 'inbound' ? 'missed' : 'no_answer';
+      if (reasonLower.includes('busy')) terminal = 'busy';
+      else if (reasonLower.includes('reject') || reasonLower.includes('declin')) terminal = 'rejected';
+      else if (action === 'failed' || reasonLower.includes('fail') || reasonLower.includes('error')) terminal = 'failed';
+      call.status = terminal;
+      call.recordingStatus = 'none';
+      call.recordingReady = false;
+    }
+    io.emit('call:ended', call);
+    saveDatabase();
+    res.json({ call });
   });
 
   // Strict 1-to-1 Caller ID endpoint for Softphone
@@ -587,27 +762,29 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     res.json({ ok: true });
   });
 
-  // Required After-Call Wrap-Up
+  // After-Call Wrap-Up (disposition & optional remark)
   const wrapupSchema = z.object({
     disposition: z.string().min(2),
-    notes: z.string().trim().min(5, 'Call remark is compulsory after call (minimum 5 characters)'),
+    notes: z.string().trim().optional().default(''),
     nextActionDate: z.string().optional(),
   });
 
   router.post('/calls/:callUuid/wrapup', authenticate, (req: AuthedRequest, res) => {
     const parsed = wrapupSchema.safeParse(req.body);
-    const call = telephonyStore.calls.find((c) => c.callUuid === req.params.callUuid);
+    const call = telephonyStore.calls.find(
+      (c) => c.callUuid === req.params.callUuid || c.vobizCallUuid === req.params.callUuid,
+    );
     if (!call) {
       res.status(404).json({ error: 'Call not found' });
       return;
     }
     if (!parsed.success) {
-      res.status(400).json({ error: 'Call remark is compulsory after every call (minimum 5 characters)' });
+      res.status(400).json({ error: 'Please select a valid call disposition.' });
       return;
     }
 
     call.disposition = parsed.data.disposition as TelephonyCallRecord['disposition'];
-    call.wrapUpNotes = sanitizeString(parsed.data.notes);
+    call.wrapUpNotes = sanitizeString(parsed.data.notes || '');
     call.nextActionDate = parsed.data.nextActionDate;
 
     const actor = req.user?.name || call.agentName || 'Agent';
@@ -628,8 +805,8 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
           accountId: account.id,
           agentName: actor,
           disposition: account.disposition,
-          durationSec: call.durationSec,
-          notes: call.wrapUpNotes,
+          durationSec: call.talkSeconds ?? call.durationSec,
+          notes: call.wrapUpNotes || '',
           calledAt: now,
         });
         mockDb.history.unshift({
@@ -639,88 +816,36 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
           actor,
           actorRole: req.user?.role || 'Agent',
           type: 'Call',
-          summary: `Call (${call.direction}, ${call.durationSec}s) wrapped up as ${parsed.data.disposition}: ${call.wrapUpNotes}`,
+          summary: `Call (${call.direction}, ${call.talkSeconds ?? call.durationSec}s) wrapped up as ${parsed.data.disposition}${call.wrapUpNotes ? `: ${call.wrapUpNotes}` : ''}`,
           timestamp: now,
         });
       }
     }
 
-    const activity = {
-      id: `act-${Date.now()}`,
-      type: (parsed.data.disposition === 'CBK' ? 'CBK' : 'PTP') as 'PTP' | 'CBK',
-      message: `${actor} completed ${call.direction} call on ${call.accountNumber || call.maskedTo} (${parsed.data.disposition})`,
-      agentName: actor,
-      accountNumber: call.accountNumber || 'LEAD',
-      timestamp: now,
+    const activityTypeMap: Record<string, 'PTP' | 'CBK' | 'BPTP' | 'LPTP' | 'PAYMENT'> = {
+      PTP: 'PTP',
+      CBK: 'CBK',
+      BPTP: 'BPTP',
+      LPTP: 'LPTP',
+      PAID: 'PAYMENT',
     };
-    mockDb.liveActivity.unshift(activity);
-    io.emit('activity:new', activity);
+    const actType = activityTypeMap[parsed.data.disposition];
+    if (actType) {
+      const activity = {
+        id: `act-${Date.now()}`,
+        type: actType,
+        message: `${actor} logged ${parsed.data.disposition} on ${call.direction} call to ${call.customerName || call.accountNumber || call.maskedTo}`,
+        agentName: actor,
+        accountNumber: call.accountNumber || 'LEAD',
+        timestamp: now,
+      };
+      mockDb.liveActivity.unshift(activity);
+      io.emit('activity:new', activity);
+    }
     io.emit('call:updated', call);
+    saveDatabase();
 
     res.json({ call });
-  });
-
-  // Simulate incoming call (mock/dev)
-  router.post('/calls/simulate-incoming', authenticate, (req: AuthedRequest, res) => {
-    const unknown = Boolean(req.body?.unknown);
-    const missed = Boolean(req.body?.missed);
-    const acc = unknown ? undefined : mockDb.accounts[Math.floor(Math.random() * 15)];
-    const callerPhone = acc ? acc.phone : `+919820${Math.floor(100000 + Math.random() * 899999)}`;
-    const callUuid = `sim-in-${Date.now()}`;
-
-    const record: TelephonyCallRecord = {
-      id: `tcall-${Date.now()}`,
-      callUuid,
-      direction: 'inbound',
-      from: callerPhone,
-      to: telephonyStore.numbers[0].number,
-      maskedFrom: maskPhoneNumber(callerPhone),
-      maskedTo: telephonyStore.numbers[0].number,
-      accountId: acc?.id,
-      accountNumber: acc?.accountNumber,
-      customerName: acc?.customerName || 'Unknown Caller',
-      overdueAmount: acc?.overdueAmount,
-      agentId: req.user?.sub,
-      agentName: req.user?.name,
-      campaign: acc?.campaign,
-      status: missed ? 'missed' : 'ringing',
-      startedAt: new Date().toISOString(),
-      durationSec: 0,
-      billsec: 0,
-      costInr: 0,
-      recordingReady: false,
-      conferenceRoom: `conf-${callUuid}`,
-    };
-    telephonyStore.calls.unshift(record);
-
-    if (missed) {
-      mockDb.tasks.unshift({
-        id: `tsk-sim-${Date.now()}`,
-        title: `Missed call callback: ${record.customerName}`,
-        description: `Simulated missed inbound call (${record.maskedFrom}).`,
-        column: 'todo',
-        priority: 'High',
-        assignee: req.user?.name || 'Rohan Verma',
-        accountNumber: record.accountNumber || 'NEW-LEAD',
-        dueDate: new Date().toISOString().slice(0, 10),
-        tags: ['Missed Call', 'Callback'],
-      });
-      mockDb.notifications.unshift({
-        id: `ntf-sim-${Date.now()}`,
-        title: 'Missed Inbound Call',
-        message: `Missed call from ${record.customerName}. Callback task created.`,
-        accountNumber: record.accountNumber,
-        severity: 'warning',
-        read: false,
-        createdAt: new Date().toISOString(),
-      });
-      io.emit('badge:counts', mockDb.getBadgeCounts());
-      io.emit('call:missed', record);
-    } else {
-      io.emit('call:incoming', record);
-    }
-
-    res.status(201).json({ call: record });
   });
 
   // Call history & live calls (scoped by RBAC)
@@ -747,46 +872,73 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     res.json({ calls: items });
   });
 
-  // Secure recording playback (permission-checked + immutable audit log)
+  // Secure recording playback (real validated VOBIZ/disk recording + HTTP 206 Range seeking)
   router.get('/recordings/:callUuid/stream', authenticate, async (req: AuthedRequest, res) => {
     const call = telephonyStore.calls.find(
-      (c) => c.callUuid === req.params.callUuid || c.vobizCallUuid === req.params.callUuid,
+      (c) => c.callUuid === req.params.callUuid || c.vobizCallUuid === req.params.callUuid || c.sipCallId === req.params.callUuid,
     );
-    if (!call || !call.recordingReady) {
-      res.status(404).json({ error: 'Recording not found' });
+    if (!call) {
+      res.status(404).json({ error: 'Call record not found' });
       return;
     }
     if (!canAccessCallRecord(req.user, call)) {
       res.status(403).json({ error: 'You can only access recordings for your own assigned number and account' });
       return;
     }
+    if (call.recordingStatus === 'invalid') {
+      res.status(422).json({
+        error: call.recordingValidationError || 'Call recording failed audio quality validation',
+      });
+      return;
+    }
     telephonyStore.recordAudit(req.user?.name || 'User', 'PLAY_RECORDING', call.callUuid);
 
-    if (provider.mode === 'vobiz' && provider.fetchRecordingAudio) {
-      const audio = await provider.fetchRecordingAudio(call);
-      if (!audio) {
-        res.status(404).json({
-          error:
-            'Real call recording is not available from VOBIZ for this call yet (it may still be processing or recording was not captured).',
-        });
-        return;
-      }
-      const disposition = req.query.download === '1' ? 'attachment' : 'inline';
-      res.setHeader('Content-Type', audio.contentType);
-      res.setHeader('Content-Length', String(audio.buffer.length));
-      res.setHeader('Accept-Ranges', 'bytes');
-      res.setHeader('Content-Disposition', `${disposition}; filename="${call.callUuid}.${audio.ext}"`);
-      res.send(audio.buffer);
+    let audioPayload: { buffer: Buffer; contentType: string; ext: string } | null = null;
+    const diskBuf = readStoredRecording(call.recordingPath);
+    if (diskBuf) {
+      const detected = detectAudioContainer(diskBuf);
+      audioPayload = { buffer: diskBuf, contentType: detected.contentType, ext: detected.ext };
+    } else if (provider.fetchRecordingAudio) {
+      audioPayload = await provider.fetchRecordingAudio(call);
+    }
+
+    if (!audioPayload) {
+      const latestStatus = String(call.recordingStatus || '');
+      const msg =
+        latestStatus === 'invalid'
+          ? call.recordingValidationError || 'Recording failed quality validation'
+          : 'Real call recording is not available from VOBIZ for this call yet (processing or not captured).';
+      res.status(latestStatus === 'invalid' ? 422 : 404).json({ error: msg });
       return;
     }
 
-    const wav = generateSilentWavBuffer(Math.max(2, Math.min(30, call.durationSec || 5)));
+    const total = audioPayload.buffer.length;
     const disposition = req.query.download === '1' ? 'attachment' : 'inline';
-    res.setHeader('Content-Type', 'audio/wav');
-    res.setHeader('Content-Length', String(wav.length));
+    res.setHeader('Content-Type', audioPayload.contentType);
     res.setHeader('Accept-Ranges', 'bytes');
-    res.setHeader('Content-Disposition', `${disposition}; filename="${call.callUuid}.wav"`);
-    res.send(wav);
+    res.setHeader('Content-Disposition', `${disposition}; filename="${call.callUuid}.${audioPayload.ext}"`);
+
+    const rangeHeader = req.headers.range;
+    if (rangeHeader) {
+      const match = /bytes=(\d+)-(\d*)/.exec(rangeHeader);
+      if (match) {
+        const start = Number(match[1]);
+        const end = match[2] ? Math.min(total - 1, Number(match[2])) : total - 1;
+        if (start >= total || start > end) {
+          res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+          return;
+        }
+        const chunk = audioPayload.buffer.subarray(start, end + 1);
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+        res.setHeader('Content-Length', String(chunk.length));
+        res.send(chunk);
+        return;
+      }
+    }
+
+    res.setHeader('Content-Length', String(total));
+    res.send(audioPayload.buffer);
   });
 
   // Supervisor Live Board
@@ -943,6 +1095,121 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
   router.post('/cdr/sync', authenticate, requireRole('Admin', 'Manager'), async (_req, res) => {
     const result = await provider.syncCdrs();
     res.json(result);
+  });
+
+  // Call Doctor Diagnostics (End-to-End Telephony Readiness & Last 10 Calls Audit)
+  router.get('/call-doctor', authenticate, requireRole('Super Admin', 'Admin', 'Manager'), async (_req, res) => {
+    const checks: Array<{ id: string; label: string; status: 'pass' | 'warn' | 'fail'; detail: string; fixHint?: string }> = [];
+
+    const hasCreds = Boolean(process.env.VOBIZ_AUTH_ID && process.env.VOBIZ_AUTH_TOKEN);
+    const conn = await provider.testConnection();
+    checks.push({
+      id: 'vobiz_api',
+      label: 'VOBIZ REST API & Credentials',
+      status: hasCreds && conn.ok ? 'pass' : 'fail',
+      detail: hasCreds ? `${conn.message} (${conn.latencyMs}ms)` : 'VOBIZ_AUTH_ID / VOBIZ_AUTH_TOKEN missing',
+      fixHint: hasCreds && conn.ok ? undefined : 'Set valid VOBIZ_AUTH_ID and VOBIZ_AUTH_TOKEN in server environment.',
+    });
+
+    const balance = await provider.getAccountBalance('INR').catch(() => null);
+    checks.push({
+      id: 'wallet_balance',
+      label: 'VOBIZ Prepaid Balance',
+      status: balance && balance.availableBalance >= telephonyStore.compliance.minWalletBalanceInr ? 'pass' : 'warn',
+      detail: balance ? `₹${balance.availableBalance.toFixed(2)} ${balance.currency} (min ₹${telephonyStore.compliance.minWalletBalanceInr})` : 'Unable to fetch balance',
+      fixHint: balance && balance.availableBalance < telephonyStore.compliance.minWalletBalanceInr ? 'Top up your VOBIZ wallet in console.vobiz.ai.' : undefined,
+    });
+
+    const publicBase = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
+    let webhookReachable = false;
+    let webhookProbeDetail = 'PUBLIC_BASE_URL not configured';
+    if (publicBase) {
+      try {
+        const probe = await fetch(`${publicBase}/healthz`, { signal: AbortSignal.timeout(4000) });
+        webhookReachable = probe.ok;
+        webhookProbeDetail = `${publicBase} responded HTTP ${probe.status}`;
+      } catch (err) {
+        webhookProbeDetail = `${publicBase} probe failed: ${err instanceof Error ? err.message : 'unreachable'}`;
+      }
+    }
+    checks.push({
+      id: 'webhook_public_url',
+      label: 'Public HTTPS Webhook Base URL',
+      status: publicBase.startsWith('https://') && webhookReachable ? 'pass' : 'fail',
+      detail: webhookProbeDetail,
+      fixHint: !publicBase.startsWith('https://') || !webhookReachable ? 'Set PUBLIC_BASE_URL to your deployed HTTPS Render URL and ensure /healthz returns 200.' : undefined,
+    });
+
+    const [remoteApps, remoteEps, purchasedNums] = await Promise.all([
+      provider.listRemoteApplications?.().catch(() => []) ?? Promise.resolve([]),
+      provider.listRemoteEndpoints?.().catch(() => []) ?? Promise.resolve([]),
+      provider.getPurchasedNumbers().catch(() => []),
+    ]);
+
+    const solvanceApp = remoteApps.find((a) => a.appName === 'Solvance-Voice-App') || remoteApps.find((a) => a.appId === telephonyStore.applicationId);
+    const appPointsToUs = Boolean(solvanceApp && publicBase && solvanceApp.answerUrl.startsWith(publicBase));
+    checks.push({
+      id: 'vobiz_app',
+      label: 'VOBIZ Voice Application Attachment',
+      status: appPointsToUs ? 'pass' : solvanceApp ? 'warn' : 'fail',
+      detail: solvanceApp
+        ? `App "${solvanceApp.appName}" (${solvanceApp.appId}) answer_url=${solvanceApp.answerUrl}`
+        : 'No Solvance-Voice-App found on VOBIZ account',
+      fixHint: !appPointsToUs ? 'Click "Auto-Configure Vobiz App" in Telephony Settings to link VOBIZ webhooks to this server.' : undefined,
+    });
+
+    const localEps = telephonyStore.endpoints.filter((e) => e.endpointId !== 'vobiz-ep-01');
+    const attachedEps = remoteEps.filter((e) => e.applicationId === solvanceApp?.appId);
+    checks.push({
+      id: 'sip_wss_endpoint',
+      label: 'WebRTC SIP WSS Endpoint & Registration',
+      status: localEps.length > 0 && attachedEps.length > 0 ? (localEps.some((e) => e.registered) ? 'pass' : 'warn') : 'fail',
+      detail: `Local credentials: ${localEps.length}, Registered in browser: ${localEps.filter((e) => e.registered).length}, Remote endpoints linked to app: ${attachedEps.length}/${remoteEps.length}`,
+      fixHint: localEps.length === 0 ? 'Create a real VOBIZ SIP endpoint in Telephony Settings (without mock passwords).' : attachedEps.length === 0 ? 'Run Auto-Configure Vobiz App so endpoints route through Solvance-Voice-App.' : undefined,
+    });
+
+    const turnConfigured = Boolean(process.env.TURN_URL && process.env.TURN_USERNAME);
+    checks.push({
+      id: 'ice_stun_turn',
+      label: 'STUN / TURN NAT Traversal',
+      status: turnConfigured ? 'pass' : 'warn',
+      detail: turnConfigured
+        ? `STUN (${process.env.STUN_URL || 'stun.l.google.com:19302'}) + TURN (${process.env.TURN_URL}) configured`
+        : `STUN configured (${process.env.STUN_URL || 'stun.l.google.com:19302'}); TURN server optional for strict NAT`,
+      fixHint: !turnConfigured ? 'Configure TURN_URL, TURN_USERNAME, TURN_CREDENTIAL if users behind corporate NAT get one-way audio.' : undefined,
+    });
+
+    checks.push({
+      id: 'dids',
+      label: 'Purchased VOBIZ DIDs',
+      status: purchasedNums.length > 0 ? 'pass' : 'fail',
+      detail: `${purchasedNums.length} DID(s) available: ${purchasedNums.map((n) => n.number).join(', ') || 'none'}`,
+      fixHint: purchasedNums.length === 0 ? 'Purchase or sync a Voice DID in console.vobiz.ai.' : undefined,
+    });
+
+    res.json({
+      providerMode: provider.mode,
+      wssUrl: process.env.VOBIZ_WSS_URL || 'wss://registrar.vobiz.ai:5063',
+      publicBaseUrl: publicBase,
+      applicationId: solvanceApp?.appId || telephonyStore.applicationId,
+      turnConfigured,
+      checks,
+      last10Calls: telephonyStore.calls.slice(0, 10).map((c) => ({
+        callUuid: c.callUuid,
+        direction: c.direction,
+        from: c.from,
+        maskedTo: c.maskedTo,
+        customerName: c.customerName,
+        status: c.status,
+        hangupCause: c.hangupCause,
+        talkSeconds: c.talkSeconds ?? c.durationSec,
+        costInr: c.costInr,
+        recordingStatus: c.recordingStatus || (c.recordingReady ? 'ready' : 'none'),
+        recordingValidationError: c.recordingValidationError,
+        source: c.source || 'api',
+        startedAt: c.startedAt,
+      })),
+    });
   });
 
   // Telephony Reports (scoped by RBAC)

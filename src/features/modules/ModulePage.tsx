@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { Badge, Button, Card, Drawer, FloatingInput, Skeleton } from '@/components/ui/Primitives';
+import { Badge, Button, Card, Drawer, EmptyState, FloatingInput, Skeleton } from '@/components/ui/Primitives';
 import { apiFetch } from '@/services/api';
 import { useUIStore } from '@/store/useUIStore';
 import { ModuleItem } from '@/types';
@@ -102,6 +102,18 @@ export function ModulePage({ moduleKey, title, group }: ModulePageProps) {
             <Skeleton key={i} className="h-44 w-full rounded-card" />
           ))}
         </div>
+      ) : items.length === 0 ? (
+        <Card className="p-6">
+          <EmptyState
+            title={`No ${title} configurations yet`}
+            description={`Click "New ${title}" above to create and activate your first rule or workflow.`}
+            action={
+              <Button size="sm" onClick={() => setCreating(true)}>
+                <Plus className="h-4 w-4" /> New {title}
+              </Button>
+            }
+          />
+        </Card>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {items.map((item) => (

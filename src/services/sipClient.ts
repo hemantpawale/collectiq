@@ -1,23 +1,37 @@
-import { Registerer, RegistererState, UserAgent } from 'sip.js';
+import Vobiz, { Client } from 'vobiz-webrtc-sdk';
 
-let activeUa: UserAgent | null = null;
-let activeRegisterer: Registerer | null = null;
-let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let vobizInstance: Vobiz | null = null;
+let vobizClient: Client | null = null;
 let activeLocalStream: MediaStream | null = null;
+
+export interface SipCallbacks {
+  onState: (state: 'unregistered' | 'registering' | 'registered' | 'error', error?: string) => void;
+  onIncomingCall?: (info: { callUuid: string; callerId?: string; callerName?: string }) => void;
+  onCallRinging?: () => void;
+  onCallConnected?: (info?: { callUuid?: string }) => void;
+  onCallTerminated?: (info?: { callUuid?: string; reason?: string }) => void;
+  onCallFailed?: (reason?: string) => void;
+}
 
 export async function acquireSelectedMicStream(deviceId?: string): Promise<MediaStream | null> {
   if (!navigator.mediaDevices?.getUserMedia) return null;
   stopLocalMediaStream();
   try {
     const constraints: MediaStreamConstraints = {
-      audio: deviceId ? { deviceId: { exact: deviceId } } : true,
+      audio: {
+        ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
     };
     activeLocalStream = await navigator.mediaDevices.getUserMedia(constraints);
     return activeLocalStream;
   } catch {
-    // Fallback to default audio input if saved device was unplugged (OverconstrainedError)
     try {
-      activeLocalStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      activeLocalStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
       return activeLocalStream;
     } catch {
       return null;
@@ -45,99 +59,181 @@ export async function applyAudioOutputDevice(
       // Safe fallback if browser blocks or does not support selected sinkId
     }
   }
+  if (vobizClient && deviceId) {
+    try {
+      vobizClient.audio?.speakerDevices?.set?.(deviceId);
+    } catch {
+      // ignore if audio device API unavailable
+    }
+  }
 }
 
-export async function startSipRegistration(params: {
-  wssUrl: string;
-  sipUri: string;
+export function setVobizMicDevice(deviceId?: string): void {
+  if (!vobizClient || !deviceId) return;
+  try {
+    vobizClient.audio?.microphoneDevices?.set?.(deviceId);
+  } catch {
+    // ignore device switch error
+  }
+}
+
+export function startSipRegistration(params: {
   username: string;
   password: string;
-  onState: (state: 'registering' | 'registered' | 'error', error?: string) => void;
-}): Promise<void> {
+} & SipCallbacks): void {
   stopSipRegistration();
-  const uri = UserAgent.makeURI(params.sipUri);
-  if (!uri) {
-    params.onState('error', 'Invalid SIP URI');
+
+  if (!params.username || !params.password) {
+    params.onState('error', 'No VOBIZ SIP endpoint configured for this user');
     return;
   }
 
-  let backoffMs = 2000;
+  try {
+    params.onState('registering');
+    const sdk = new Vobiz({
+      codecs: ['OPUS', 'PCMU'],
+      useVobizStunServer: true,
+      useDefaultAudioDevice: false,
+      permOnClick: true,
+      allowMultipleIncomingCalls: false,
+      audioConstraints: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+      debug: 'ERROR',
+    });
 
-  const connect = async () => {
-    try {
-      params.onState('registering');
-      const ua = new UserAgent({
-        uri,
-        authorizationUsername: params.username,
-        authorizationPassword: params.password,
-        transportOptions: {
-          server: params.wssUrl,
-        },
+    vobizInstance = sdk;
+    vobizClient = sdk.client;
+
+    vobizClient.setRingTone(true);
+    vobizClient.setRingToneBack(true);
+
+    vobizClient.on('onLogin', () => {
+      params.onState('registered');
+    });
+
+    vobizClient.on('onLoginFailed', (reason: unknown) => {
+      const msg = typeof reason === 'string' ? reason : 'SIP login rejected by VOBIZ registrar';
+      params.onState('error', msg);
+    });
+
+    vobizClient.on('onLogout', () => {
+      params.onState('unregistered');
+    });
+
+    vobizClient.on('onPermissionDenied', () => {
+      params.onState('error', 'Microphone permission denied');
+    });
+
+    vobizClient.on('onIncomingCall', (_callerName: string, _extraHeaders: Record<string, string>, callInfo: { callUUID?: string; src?: string; callerName?: string }) => {
+      params.onIncomingCall?.({
+        callUuid: callInfo?.callUUID || vobizClient?.getCallUUID() || `inc-${Date.now()}`,
+        callerId: callInfo?.src,
+        callerName: callInfo?.callerName || _callerName,
       });
-      activeUa = ua;
-      await ua.start();
-      const registerer = new Registerer(ua);
-      activeRegisterer = registerer;
+    });
 
-      registerer.stateChange.addListener((st) => {
-        if (st === RegistererState.Registered) {
-          backoffMs = 2000;
-          params.onState('registered');
-        } else if (st === RegistererState.Terminated || st === RegistererState.Unregistered) {
-          params.onState('error', 'SIP registration dropped — reconnecting...');
-          reconnectTimer = setTimeout(() => {
-            backoffMs = Math.min(30000, backoffMs * 2);
-            void connect();
-          }, backoffMs);
-        }
+    vobizClient.on('onCallRemoteRinging', () => {
+      params.onCallRinging?.();
+    });
+
+    vobizClient.on('onCallConnected', (callInfo?: { callUUID?: string }) => {
+      params.onCallConnected?.({ callUuid: callInfo?.callUUID || vobizClient?.getCallUUID() || undefined });
+    });
+
+    vobizClient.on('onCallTerminated', (_evt: unknown, callInfo?: { callUUID?: string; reason?: string }) => {
+      params.onCallTerminated?.({
+        callUuid: callInfo?.callUUID || undefined,
+        reason: typeof callInfo?.reason === 'string' ? callInfo.reason : undefined,
       });
+    });
 
-      await registerer.register();
-    } catch (err) {
-      params.onState('error', err instanceof Error ? err.message : 'SIP WSS connection failed');
-      reconnectTimer = setTimeout(() => {
-        backoffMs = Math.min(30000, backoffMs * 2);
-        void connect();
-      }, backoffMs);
-    }
-  };
+    vobizClient.on('onCallFailed', (reason: unknown) => {
+      const msg = typeof reason === 'string' ? reason : 'Call failed';
+      params.onCallFailed?.(msg);
+    });
 
-  await connect();
+    vobizClient.login(params.username, params.password);
+  } catch (err) {
+    params.onState('error', err instanceof Error ? err.message : 'VOBIZ WebRTC init failed');
+  }
 }
 
 export function stopSipRegistration(): void {
-  if (reconnectTimer) {
-    clearTimeout(reconnectTimer);
-    reconnectTimer = null;
-  }
   try {
-    void activeRegisterer?.unregister();
-    void activeUa?.stop();
+    vobizClient?.logout?.();
   } catch {
-    // ignore cleanup errors
+    // ignore cleanup error
   }
   stopLocalMediaStream();
-  activeRegisterer = null;
-  activeUa = null;
+  vobizClient = null;
+  vobizInstance = null;
 }
 
-export function playRingtoneBeep(): void {
+export function isWebRtcReady(): boolean {
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = 520;
-    gain.gain.value = 0.08;
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    setTimeout(() => {
-      osc.stop();
-      void ctx.close();
-    }, 350);
+    return Boolean(vobizClient?.isRegistered?.());
   } catch {
-    // Autoplay policy may block audio before user gesture
+    return false;
   }
+}
+
+export function placeWebRtcCall(params: {
+  to: string;
+  callerId: string;
+  callRef: string;
+  accountId?: string;
+}): boolean {
+  if (!vobizClient || !vobizClient.isRegistered()) {
+    return false;
+  }
+  const extraHeaders: Record<string, string> = {
+    'X-VH-CallerId': params.callerId,
+    'X-VH-CallRef': params.callRef,
+  };
+  if (params.accountId) {
+    extraHeaders['X-VH-AccountId'] = params.accountId;
+  }
+  return vobizClient.call(params.to, extraHeaders);
+}
+
+export function answerWebRtcCall(callUuid?: string): boolean {
+  if (!vobizClient) return false;
+  return vobizClient.answer(callUuid || '', 'reject');
+}
+
+export function rejectWebRtcCall(callUuid?: string): boolean {
+  if (!vobizClient) return false;
+  return vobizClient.reject(callUuid || '');
+}
+
+export function hangupWebRtcCall(): boolean {
+  if (!vobizClient) return false;
+  try {
+    return vobizClient.hangup();
+  } catch {
+    return false;
+  }
+}
+
+export function muteWebRtcCall(muted: boolean): void {
+  if (!vobizClient) return;
+  if (muted) vobizClient.mute();
+  else vobizClient.unmute();
+}
+
+export function holdWebRtcCall(onHold: boolean): void {
+  if (!vobizClient) return;
+  if (onHold) vobizClient.hold();
+  else vobizClient.unhold();
+}
+
+export function sendWebRtcDtmf(digit: string): void {
+  vobizClient?.sendDtmf(digit);
+}
+
+export function getVobizDebugInstance(): Vobiz | null {
+  return vobizInstance;
 }

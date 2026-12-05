@@ -1,24 +1,38 @@
 import { AgentStatus, DispositionCode } from '../types.ts';
 
-export type TelephonyProviderMode = 'mock' | 'vobiz';
+export type TelephonyProviderMode = 'vobiz' | 'unconfigured';
 
 export type CallDirection = 'outbound' | 'inbound';
 
 export type CallLifecycleStatus =
+  | 'idle'
+  | 'registering'
+  | 'ready'
   | 'initiating'
+  | 'dialing'
   | 'ringing'
+  | 'answered'
   | 'in-progress'
+  | 'connected'
   | 'on-hold'
+  | 'on_hold'
+  | 'ended'
   | 'completed'
   | 'missed'
   | 'busy'
   | 'failed'
-  | 'no-answer';
+  | 'no-answer'
+  | 'no_answer'
+  | 'rejected';
+
+export type RecordingStatus = 'none' | 'processing' | 'ready' | 'invalid' | 'failed';
 
 export interface TelephonyCallRecord {
   id: string;
   callUuid: string;
   vobizCallUuid?: string;
+  sipCallId?: string;
+  source?: 'webrtc' | 'softphone' | 'api' | 'inbound';
   agencyId?: string | null;
   userId?: string;
   assignedNumberId?: string;
@@ -45,11 +59,15 @@ export interface TelephonyCallRecord {
   endedAt?: string;
   durationSec: number;
   durationSeconds?: number;
+  talkSeconds?: number;
   billsec: number;
   costInr: number;
   callCost?: number;
   recordingUrl?: string;
   remoteRecordingUrl?: string;
+  recordingPath?: string;
+  recordingStatus?: RecordingStatus;
+  recordingValidationError?: string;
   recordingReady: boolean;
   hangupCause?: string;
   conferenceRoom?: string;

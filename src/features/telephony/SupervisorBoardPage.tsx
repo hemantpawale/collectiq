@@ -101,7 +101,7 @@ export function SupervisorBoardPage() {
         ) : activeCalls.length === 0 ? (
           <EmptyState
             title="No active calls right now"
-            description="Place an outbound call or simulate an incoming call from Telephony Settings to monitor live."
+            description="Place an outbound call or receive a live VOBIZ inbound call from the softphone to monitor live."
           />
         ) : (
           <div className="space-y-3">

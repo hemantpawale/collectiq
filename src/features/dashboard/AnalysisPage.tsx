@@ -12,7 +12,7 @@ import {
   YAxis,
 } from 'recharts';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { Card, ErrorState, Skeleton } from '@/components/ui/Primitives';
+import { Card, EmptyState, ErrorState, Skeleton } from '@/components/ui/Primitives';
 import { apiFetch } from '@/services/api';
 
 interface AnalysisData {
@@ -59,6 +59,13 @@ export function AnalysisPage() {
           <p className="mb-4 text-xs text-text-muted">Comparison across delinquency buckets</p>
           {loading || !data ? (
             <Skeleton className="h-72 w-full" />
+          ) : data.bucketRecovery.length === 0 ? (
+            <div className="flex h-72 items-center justify-center">
+              <EmptyState
+                title="No delinquency bucket data"
+                description="Upload a portfolio CSV/Excel sheet to analyze bucket-wise overdue vs PTP commitments."
+              />
+            </div>
           ) : (
             <div className="h-72 w-full">
               <ResponsiveContainer width="100%" height="100%">
@@ -88,6 +95,13 @@ export function AnalysisPage() {
           <p className="mb-4 text-xs text-text-muted">Contact-center hourly conversion trend</p>
           {loading || !data ? (
             <Skeleton className="h-72 w-full" />
+          ) : data.hourlyTrend.length === 0 ? (
+            <div className="flex h-72 items-center justify-center">
+              <EmptyState
+                title="No hourly velocity data yet"
+                description="Call volume and PTP conversions per hour will chart once calls are logged."
+              />
+            </div>
           ) : (
             <div className="h-72 w-full">
               <ResponsiveContainer width="100%" height="100%">

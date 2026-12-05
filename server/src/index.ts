@@ -142,4 +142,7 @@ process.on('SIGTERM', () => {
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Solvance (${NODE_ENV}) listening on http://0.0.0.0:${PORT}`);
+  if (NODE_ENV !== 'test' && process.env.PUBLIC_BASE_URL) {
+    void telephonyProvider.ensureVobizProvisioned?.(process.env.PUBLIC_BASE_URL);
+  }
 });

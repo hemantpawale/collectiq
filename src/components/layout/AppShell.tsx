@@ -41,7 +41,7 @@ export function AppShell() {
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar />
-        <main className="flex-1 p-4 lg:p-7">
+        <main className="flex-1 p-4 pb-24 lg:p-7 lg:pb-12">
           <div className="mx-auto max-w-[1600px] space-y-6">
             {showLowCreditBanner && (
               <div

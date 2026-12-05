@@ -23,13 +23,95 @@ const TARGET_FIELDS = [
   { key: 'dpd', label: 'dpd *', required: true },
   { key: 'outstanding_amount', label: 'outstanding_amount *', required: true },
   { key: 'due_amount', label: 'due_amount *', required: true },
-  { key: 'due_date', label: 'due_date *', required: true },
+  { key: 'due_date', label: 'due_date (optional)', required: false },
   { key: 'alt_mobile', label: 'alt_mobile', required: false },
   { key: 'email', label: 'email', required: false },
   { key: 'state', label: 'state', required: false },
   { key: 'city', label: 'city', required: false },
   { key: 'pincode', label: 'pincode', required: false },
 ];
+
+const MAPPING_STORAGE_KEY = 'solvance_portfolio_col_mapping_v2';
+
+const FIELD_SYNONYMS: Record<string, string[]> = {
+  account_no: ['accountno', 'accountnumber', 'acno', 'loannumber', 'loanno', 'loanid', 'lan', 'agreementno', 'contractno', 'account'],
+  customer_name: ['customername', 'borrowername', 'applicantname', 'partyname', 'custname', 'clientname', 'name'],
+  mobile: ['mobilenumber', 'mobileno', 'mobile', 'phonenumber', 'phoneno', 'phone', 'contactno', 'contactnumber', 'primarymobile'],
+  alt_mobile: ['altmobile', 'alternatemobile', 'alternatephone', 'secondarymobile', 'altphone', 'altno'],
+  dpd: ['dpd', 'dayspastdue', 'overduedays', 'daysdue'],
+  outstanding_amount: ['outstandingamount', 'principaloutstanding', 'closingpos', 'pos', 'totaloutstanding', 'principalamount', 'netreceivable', 'totaldue', 'loanamount'],
+  due_amount: ['emiamount', 'dueamount', 'overdueamount', 'installmentamount', 'totalemidue', 'emidue', 'currentdue', 'overdue', 'otherchargesdue'],
+  due_date: ['duedate', 'emidate', 'nextduedate', 'paymentduedate', 'emiduedate'],
+  email: ['email', 'emailid', 'emailaddress', 'mailid'],
+  state: ['state', 'statename', 'region'],
+  city: ['city', 'cityname', 'branchname', 'location', 'district', 'town'],
+  pincode: ['pincode', 'pin', 'postalcode', 'zipcode', 'zip'],
+};
+
+function normColName(h: string): string {
+  return h.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function isHeaderSemanticallyAllowed(targetKey: string, header: string): boolean {
+  const nh = normColName(header);
+  if (targetKey === 'due_date') return /date|dt$/.test(nh) && !/code|amount|id|dealer|branch|emi(?!date)/.test(nh);
+  if (targetKey === 'email') return /email|mail/.test(nh) && !/emi/.test(nh);
+  if (targetKey === 'mobile') return !/alt|alternate|secondary|dealer|branch|code/.test(nh);
+  if (targetKey === 'state') return /state|region|zone/.test(nh) && !/charge|due|amount|emi/.test(nh);
+  return true;
+}
+
+function findBestHeaderForField(targetKey: string, hdrs: string[], used: Set<string>): string {
+  const synonyms = FIELD_SYNONYMS[targetKey] || [normColName(targetKey)];
+  // 1. Exact priority match against synonym table
+  for (const syn of synonyms) {
+    const exact = hdrs.find((h) => !used.has(h) && normColName(h) === syn && isHeaderSemanticallyAllowed(targetKey, h));
+    if (exact) return exact;
+  }
+  // 2. Fallback safe substring match (excluding semantic mismatches)
+  if (targetKey === 'outstanding_amount') {
+    const sub = hdrs.find((h) => !used.has(h) && /outstanding|principal|\bpos\b/i.test(h) && !/charge/i.test(h));
+    if (sub) return sub;
+  }
+  if (targetKey === 'due_amount') {
+    const sub = hdrs.find((h) => !used.has(h) && /emi|overdue|due/i.test(h) && !/date/i.test(h));
+    if (sub) return sub;
+  }
+  return '';
+}
+
+function parseNumericAmount(raw: unknown): number {
+  if (typeof raw === 'number') return raw;
+  const cleaned = String(raw ?? '').replace(/[₹$,\s]/g, '').trim();
+  if (!cleaned) return 0;
+  return Number(cleaned);
+}
+
+function parseFlexibleDate(raw: unknown): string | null {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return '';
+  if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? null : raw.toISOString().slice(0, 10);
+  if (typeof raw === 'number') {
+    // Valid Excel serial dates (approx 1982–2064)
+    if (raw >= 30000 && raw <= 60000) {
+      const utc = new Date(Date.UTC(1899, 11, 30 + Math.floor(raw)));
+      return Number.isNaN(utc.getTime()) ? null : utc.toISOString().slice(0, 10);
+    }
+    return null;
+  }
+  const str = String(raw).trim();
+  if (/^\d{7,}$/.test(str)) return null; // numeric IDs/codes are never valid dates
+  const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(str);
+  if (dmy) {
+    const iso = `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+    const dt = new Date(`${iso}T00:00:00Z`);
+    return Number.isNaN(dt.getTime()) ? null : iso;
+  }
+  const ts = Date.parse(str);
+  if (Number.isNaN(ts)) return null;
+  const yr = new Date(ts).getUTCFullYear();
+  if (yr < 1990 || yr > 2100) return null;
+  return new Date(ts).toISOString().slice(0, 10);
+}
 
 interface ValidationErrorRow {
   row: number;
@@ -109,26 +191,36 @@ export function CreatePortfolioPage() {
     }
   }, []);
 
-  const autoDetectMapping = (hdrs: string[]) => {
+  const autoDetectMapping = (hdrs: string[], skipSaved = false) => {
     let saved: Record<string, string> = {};
-    try {
-      const raw = localStorage.getItem('solvance_portfolio_col_mapping');
-      if (raw) saved = JSON.parse(raw) as Record<string, string>;
-    } catch {
-      // ignore
+    if (!skipSaved) {
+      try {
+        const raw = localStorage.getItem(MAPPING_STORAGE_KEY);
+        if (raw) saved = JSON.parse(raw) as Record<string, string>;
+      } catch {
+        // ignore
+      }
     }
+    const used = new Set<string>();
     const next: Record<string, string> = {};
     for (const tf of TARGET_FIELDS) {
-      if (saved[tf.key] && hdrs.includes(saved[tf.key])) {
-        next[tf.key] = saved[tf.key];
+      const savedHeader = saved[tf.key];
+      if (
+        !skipSaved &&
+        savedHeader &&
+        hdrs.includes(savedHeader) &&
+        !used.has(savedHeader) &&
+        isHeaderSemanticallyAllowed(tf.key, savedHeader)
+      ) {
+        next[tf.key] = savedHeader;
+        used.add(savedHeader);
         continue;
       }
-      const normTarget = tf.key.replace(/[^a-z0-9]/g, '');
-      const match = hdrs.find((h) => {
-        const nh = h.toLowerCase().replace(/[^a-z0-9]/g, '');
-        return nh === normTarget || (tf.key === 'mobile' && (nh === 'phone' || nh === 'mobileno')) || (tf.key === 'account_no' && (nh === 'accountnumber' || nh === 'acno'));
-      });
-      if (match) next[tf.key] = match;
+      const match = findBestHeaderForField(tf.key, hdrs, used);
+      if (match) {
+        next[tf.key] = match;
+        used.add(match);
+      }
     }
     setMapping(next);
   };
@@ -189,7 +281,15 @@ export function CreatePortfolioPage() {
       for (const tf of TARGET_FIELDS) {
         const srcCol = mapping[tf.key];
         let val = srcCol ? r[srcCol] : '';
-        if (val instanceof Date) val = val.toISOString().slice(0, 10);
+        if (tf.key === 'due_date') {
+          const parsedDate = parseFlexibleDate(val);
+          val = parsedDate === null ? String(val ?? '') : parsedDate;
+        } else if (tf.key === 'outstanding_amount' || tf.key === 'due_amount' || tf.key === 'dpd') {
+          const num = parseNumericAmount(val);
+          val = Number.isFinite(num) ? num : val;
+        } else if (val instanceof Date) {
+          val = val.toISOString().slice(0, 10);
+        }
         out[tf.key] = val;
       }
       return out;
@@ -206,9 +306,10 @@ export function CreatePortfolioPage() {
       const ac = String(r.account_no ?? '').trim();
       const name = String(r.customer_name ?? '').trim();
       const mob = normalizePhone10(r.mobile);
-      const outAmt = Number(r.outstanding_amount ?? 0);
-      const dueAmt = Number(r.due_amount ?? 0);
-      const dueDate = String(r.due_date ?? '').trim();
+      const outAmt = parseNumericAmount(r.outstanding_amount);
+      const dueAmt = parseNumericAmount(r.due_amount);
+      const rawDueDate = r.due_date;
+      const parsedDueDate = parseFlexibleDate(rawDueDate);
 
       let rowBad = false;
       if (!ac) {
@@ -232,8 +333,8 @@ export function CreatePortfolioPage() {
         errs.push({ row: rowNum, accountNo: ac, field: 'amount', message: 'Negative or invalid amount' });
         rowBad = true;
       }
-      if (dueDate && Number.isNaN(Date.parse(dueDate))) {
-        errs.push({ row: rowNum, accountNo: ac, field: 'due_date', message: `Invalid date (${dueDate})` });
+      if (parsedDueDate === null) {
+        errs.push({ row: rowNum, accountNo: ac, field: 'due_date', message: `Invalid date (${String(rawDueDate ?? '')})` });
         rowBad = true;
       }
       if (!rowBad) validCount += 1;
@@ -251,7 +352,7 @@ export function CreatePortfolioPage() {
 
   const handleConfirm = async () => {
     try {
-      localStorage.setItem('solvance_portfolio_col_mapping', JSON.stringify(mapping));
+      localStorage.setItem(MAPPING_STORAGE_KEY, JSON.stringify(mapping));
     } catch {
       // ignore
     }
@@ -456,6 +557,10 @@ export function CreatePortfolioPage() {
                       addToast({ title: 'Portfolio name is required', variant: 'error' });
                       return;
                     }
+                    if (mode !== 'create_portfolio' && !existingPortfolioId) {
+                      addToast({ title: 'Select a target portfolio first', variant: 'error' });
+                      return;
+                    }
                     setStep(2);
                   }}
                 >
@@ -494,27 +599,86 @@ export function CreatePortfolioPage() {
 
           {step === 3 && (
             <div className="space-y-3">
-              <p className="text-text-muted">Map your file columns to Solvance account fields (auto-detected & saved).</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-text-muted">Map your file columns to Solvance account fields (auto-detected &amp; saved).</p>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      autoDetectMapping(sourceHeaders, true);
+                      addToast({ title: 'Columns re-detected cleanly', variant: 'success' });
+                    }}
+                  >
+                    Auto-Detect Columns
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      setMapping((prev) => {
+                        const cleaned: Record<string, string> = {};
+                        TARGET_FIELDS.filter((f) => f.required).forEach((f) => {
+                          if (prev[f.key]) cleaned[f.key] = prev[f.key];
+                        });
+                        return cleaned;
+                      })
+                    }
+                  >
+                    Clear Optional
+                  </Button>
+                </div>
+              </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {TARGET_FIELDS.map((tf) => (
-                  <div key={tf.key} className="rounded-control border border-border p-2.5">
-                    <label className="mb-1 block font-medium text-text">{tf.label}</label>
-                    <select
-                      value={mapping[tf.key] || ''}
-                      onChange={(e) => setMapping((m) => ({ ...m, [tf.key]: e.target.value }))}
-                      className="min-h-[34px] w-full rounded-control border border-border bg-bg-surface px-2"
-                    >
-                      <option value="">-- Not Mapped --</option>
-                      {sourceHeaders.map((h) => (
-                        <option key={h} value={h}>{h}</option>
-                      ))}
-                    </select>
-                  </div>
-                ))}
+                {TARGET_FIELDS.map((tf) => {
+                  const chosen = mapping[tf.key] || '';
+                  const samples = chosen
+                    ? rawRows
+                        .slice(0, 3)
+                        .map((r) => String(r[chosen] ?? '').trim())
+                        .filter(Boolean)
+                        .slice(0, 2)
+                    : [];
+                  return (
+                    <div key={tf.key} className="rounded-control border border-border p-2.5">
+                      <label className="mb-1 block font-medium text-text">{tf.label}</label>
+                      <select
+                        aria-label={tf.label}
+                        value={chosen}
+                        onChange={(e) => setMapping((m) => ({ ...m, [tf.key]: e.target.value }))}
+                        className="min-h-[34px] w-full rounded-control border border-border bg-bg-surface px-2"
+                      >
+                        <option value="">-- Not Mapped --</option>
+                        {sourceHeaders.map((h) => (
+                          <option key={h} value={h}>{h}</option>
+                        ))}
+                      </select>
+                      <p className="mt-1 truncate text-[10px] text-text-muted">
+                        {samples.length > 0 ? `Sample: ${samples.join(' | ')}` : 'Optional / unmapped'}
+                      </p>
+                    </div>
+                  );
+                })}
               </div>
               <div className="flex justify-between">
                 <Button size="sm" variant="outline" onClick={() => setStep(2)}>Back</Button>
-                <Button size="sm" onClick={() => setStep(4)}>Next: Validate Rows</Button>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    const missingReq = TARGET_FIELDS.filter((f) => f.required && !mapping[f.key]).map((f) => f.key);
+                    if (missingReq.length > 0) {
+                      addToast({
+                        title: 'Map required columns first',
+                        description: `Missing: ${missingReq.join(', ')}`,
+                        variant: 'error',
+                      });
+                      return;
+                    }
+                    setStep(4);
+                  }}
+                >
+                  Next: Validate Rows
+                </Button>
               </div>
             </div>
           )}

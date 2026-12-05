@@ -191,20 +191,88 @@ router.delete('/tasks/:id', authenticate, (req, res) => {
   res.json({ deleted: true });
 });
 
-// Payments
+// Payments (computed dynamically from real payment receipts & portfolio targets)
 router.get('/payments', authenticate, (req: AuthedRequest, res) => {
   const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
   const payments = !userAgencyId
     ? mockDb.payments
     : mockDb.payments.filter((p) => (p.agencyId || 'ag-1') === userAgencyId);
-  const collectionVsTarget = [
-    { label: 'Week 1', collected: 18.4, target: 22.0 },
-    { label: 'Week 2', collected: 24.1, target: 24.0 },
-    { label: 'Week 3', collected: 21.8, target: 25.0 },
-    { label: 'Week 4', collected: 29.6, target: 28.0 },
-    { label: 'Week 5', collected: 32.2, target: 30.0 },
-  ];
+
+  let collectionVsTarget: Array<{ label: string; collected: number; target: number }> = [];
+  if (payments.length > 0) {
+    const nowMs = Date.now();
+    const totalOverdueLakhs =
+      mockDb.accounts
+        .filter((a) => !userAgencyId || (a.agencyId || 'ag-1') === userAgencyId)
+        .reduce((s, a) => s + (a.overdueAmount || 0), 0) / 100000;
+    const weeklyTarget = Number(Math.max(1, totalOverdueLakhs / 4).toFixed(2));
+    collectionVsTarget = [0, 1, 2, 3].map((wkIdx) => {
+      const startMs = nowMs - (4 - wkIdx) * 7 * 86400000;
+      const endMs = nowMs - (3 - wkIdx) * 7 * 86400000;
+      const collectedLakhs =
+        payments
+          .filter((p) => {
+            const t = Date.parse(p.paidAt || '');
+            return !Number.isNaN(t) && t >= startMs && t < endMs;
+          })
+          .reduce((s, p) => s + p.amount, 0) / 100000;
+      return {
+        label: `Week ${wkIdx + 1}`,
+        collected: Number(collectedLakhs.toFixed(2)),
+        target: weeklyTarget,
+      };
+    });
+  }
+
   res.json({ payments, collectionVsTarget });
+});
+
+router.post('/payments', authenticate, (req: AuthedRequest, res) => {
+  const schema = z.object({
+    accountNumber: z.string().min(2),
+    customerName: z.string().min(2),
+    amount: z.number().positive(),
+    mode: z.enum(['UPI', 'NEFT', 'Cash', 'Cheque']),
+    receiptNo: z.string().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid payment receipt payload' });
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  const accNum = sanitizeString(parsed.data.accountNumber);
+  const acc = mockDb.accounts.find((a) => a.accountNumber === accNum);
+  const receipt = {
+    id: `pay-${Date.now()}`,
+    receiptNo: sanitizeString(parsed.data.receiptNo || `RCPT-${Date.now().toString().slice(-6)}`),
+    accountNumber: accNum,
+    customerName: sanitizeString(parsed.data.customerName),
+    amount: Number(parsed.data.amount),
+    mode: parsed.data.mode,
+    status: 'Cleared' as const,
+    collectedBy: req.user?.name || 'Agent',
+    paidAt: nowIso.slice(0, 10),
+    campaign: acc?.campaign || 'Direct Recovery',
+    agencyId: req.user?.agencyId || 'ag-1',
+  };
+  mockDb.payments.unshift(receipt);
+  if (acc) {
+    acc.overdueAmount = Math.max(0, (acc.overdueAmount || 0) - receipt.amount);
+    if (acc.overdueAmount === 0) acc.disposition = 'PAID';
+  }
+  mockDb.history.unshift({
+    id: `his-pay-${Date.now()}`,
+    accountNumber: receipt.accountNumber,
+    customerName: receipt.customerName,
+    actor: req.user?.name || 'Agent',
+    actorRole: req.user?.role || 'Agent',
+    type: 'Payment',
+    summary: `Recorded ${receipt.mode} payment of ₹${receipt.amount.toLocaleString('en-IN')} (${receipt.receiptNo})`,
+    timestamp: nowIso,
+  });
+  saveDatabase();
+  res.status(201).json({ payment: receipt });
 });
 
 // Reports

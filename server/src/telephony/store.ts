@@ -24,19 +24,26 @@ const seededNumbers: VobizNumber[] = [
   },
 ];
 
-const seededEndpoints: SipEndpoint[] = [
-  {
-    id: 'ep-1',
-    endpointId: 'vobiz-ep-01',
-    username: 'agent_superadmin',
-    password: encryptSecret('mock-sip-pass-superadmin'),
-    sipUri: 'sip:agent_superadmin@registrar.vobiz.ai',
-    agentId: 'usr-0',
-    agentName: 'Super Admin',
-    registered: true,
-    lastRegisteredAt: new Date().toISOString(),
-  },
-];
+const envSipUser = (process.env.VOBIZ_SIP_USERNAME || '').trim();
+const envSipPass = (process.env.VOBIZ_SIP_PASSWORD || '').trim();
+const envSipEndpointId = (process.env.VOBIZ_SIP_ENDPOINT_ID || '').trim();
+
+const seededEndpoints: SipEndpoint[] =
+  envSipUser && envSipPass
+    ? [
+        {
+          id: 'ep-env-1',
+          endpointId: envSipEndpointId || envSipUser,
+          username: envSipUser,
+          password: encryptSecret(envSipPass),
+          sipUri: `sip:${envSipUser}@registrar.vobiz.ai`,
+          agentId: 'usr-0',
+          agentName: 'Super Admin',
+          registered: false,
+          lastRegisteredAt: new Date().toISOString(),
+        },
+      ]
+    : [];
 
 const seededDndList = new Set<string>([]);
 

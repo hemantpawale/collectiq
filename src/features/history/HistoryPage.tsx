@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Clock, Search } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { Badge, Card, Skeleton } from '@/components/ui/Primitives';
+import { Badge, Card, EmptyState, Skeleton } from '@/components/ui/Primitives';
 import { AccountDetailDrawer } from '@/components/drawers/AccountDetailDrawer';
 import { apiFetch } from '@/services/api';
 import { HistoryEvent } from '@/types';
@@ -81,6 +81,11 @@ export function HistoryPage() {
               <Skeleton key={i} className="h-16 w-full" />
             ))}
           </div>
+        ) : events.length === 0 ? (
+          <EmptyState
+            title="No audit activity found"
+            description="Calls, PTP updates, payment receipts, allocations, and escalations will appear chronologically here."
+          />
         ) : (
           <ol className="relative space-y-4 border-l border-border pl-6">
             {events.map((ev) => (

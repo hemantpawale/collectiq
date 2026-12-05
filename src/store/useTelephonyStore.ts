@@ -1,10 +1,23 @@
 import { create } from 'zustand';
 import { apiFetch } from '@/services/api';
+import {
+  answerWebRtcCall,
+  hangupWebRtcCall,
+  holdWebRtcCall,
+  isWebRtcReady,
+  muteWebRtcCall,
+  placeWebRtcCall,
+  rejectWebRtcCall,
+  sendWebRtcDtmf,
+} from '@/services/sipClient';
 import { useUIStore } from './useUIStore';
 
 export interface TelephonyCall {
   id: string;
   callUuid: string;
+  vobizCallUuid?: string;
+  sipCallId?: string;
+  source?: 'webrtc' | 'softphone' | 'api' | 'inbound';
   direction: 'outbound' | 'inbound';
   from: string;
   to: string;
@@ -24,10 +37,14 @@ export interface TelephonyCall {
   answeredAt?: string;
   endedAt?: string;
   durationSec: number;
+  talkSeconds?: number;
   billsec: number;
   costInr: number;
   recordingUrl?: string;
+  recordingStatus?: 'none' | 'processing' | 'ready' | 'invalid' | 'failed';
+  recordingValidationError?: string;
   recordingReady: boolean;
+  hangupCause?: string;
   supervisorMode?: string;
   mosScore?: number;
 }
@@ -40,7 +57,7 @@ export interface VobizNumberOption {
 }
 
 interface TelephonyState {
-  providerMode: 'mock' | 'vobiz';
+  providerMode: 'vobiz' | 'unconfigured';
   sipStatus: 'unregistered' | 'registering' | 'registered' | 'error';
   sipError: string | null;
   micPermission: 'granted' | 'denied' | 'prompt';
@@ -61,7 +78,7 @@ interface TelephonyState {
   setSipStatus: (s: TelephonyState['sipStatus'], err?: string | null) => void;
   setMicPermission: (p: TelephonyState['micPermission']) => void;
   setConfig: (cfg: {
-    providerMode: 'mock' | 'vobiz';
+    providerMode: 'vobiz' | 'unconfigured';
     numbers: VobizNumberOption[];
     assignedMobileNumber?: string | null;
     canEditCallerId?: boolean;
@@ -92,10 +109,10 @@ function normalizePhoneToE164(raw: string): string | null {
 }
 
 export const useTelephonyStore = create<TelephonyState>((set, get) => ({
-  providerMode: 'mock',
-  sipStatus: 'registered',
+  providerMode: 'vobiz',
+  sipStatus: 'unregistered',
   sipError: null,
-  micPermission: 'granted',
+  micPermission: 'prompt',
   softphoneOpen: false,
   activeCall: null,
   incomingCall: null,
@@ -130,12 +147,18 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
   setActiveCall: (activeCall) => set({ activeCall }),
   setIncomingCall: (incomingCall) => set({ incomingCall }),
   setWrapUpCall: (wrapUpCall) => set({ wrapUpCall }),
-  setMuted: (muted) => set({ muted }),
-  setOnHold: (onHold) => set({ onHold }),
+  setMuted: (muted) => {
+    muteWebRtcCall(muted);
+    set({ muted });
+  },
+  setOnHold: (onHold) => {
+    holdWebRtcCall(onHold);
+    set({ onHold });
+  },
   setCallStatusOverride: (callStatusOverride) => set({ callStatusOverride }),
 
   dialOutbound: async ({ to, accountId }) => {
-    const { callerId, assignedMobileNumber, sipStatus, micPermission } = get();
+    const { callerId, assignedMobileNumber, sipStatus, sipError } = get();
     const normFrom = normalizePhoneToE164(callerId || assignedMobileNumber || '');
     if (!normFrom) {
       const msg = 'Please select a valid VOBIZ Caller ID in the dropdown before placing a call.';
@@ -150,19 +173,47 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
       set({ softphoneOpen: true });
       throw new Error(msg);
     }
+
+    if (!isWebRtcReady() || sipStatus !== 'registered') {
+      const msg =
+        sipError ||
+        'Browser softphone is not registered on VOBIZ WSS (registrar.vobiz.ai:5063). Open Telephony Settings → Call Doctor to verify your SIP endpoint.';
+      useUIStore.getState().addToast({ title: 'Softphone Not Connected', description: msg, variant: 'error' });
+      set({ softphoneOpen: true });
+      throw new Error(msg);
+    }
+
+    const callRef = `webrtc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     try {
-      const res = await apiFetch<{ call: TelephonyCall }>('/telephony/calls/outbound', {
+      const res = await apiFetch<{ call: TelephonyCall }>('/telephony/calls/webrtc-session', {
         method: 'POST',
         body: JSON.stringify({
-          to: normTo,
+          action: 'start',
+          callUuid: callRef,
           from: normFrom,
-          callerId: normFrom,
-          source: 'softphone',
+          to: normTo,
           accountId,
-          sipRegistered: sipStatus === 'registered',
-          micGranted: micPermission !== 'denied',
         }),
       });
+
+      const started = placeWebRtcCall({
+        to: normTo,
+        callerId: normFrom,
+        callRef,
+        accountId,
+      });
+      if (!started) {
+        await apiFetch('/telephony/calls/webrtc-session', {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'failed',
+            callUuid: callRef,
+            statusReason: 'WebRTC client failed to send INVITE',
+          }),
+        }).catch(() => undefined);
+        throw new Error('Failed to start browser WebRTC call.');
+      }
+
       set({
         activeCall: res.call,
         softphoneOpen: true,
@@ -181,15 +232,24 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
   hangupActiveCall: async () => {
     const { activeCall } = get();
     if (!activeCall) return;
+    hangupWebRtcCall();
     let finalCall = activeCall;
     try {
-      const res = await apiFetch<{ call: TelephonyCall }>(
-        `/telephony/calls/${encodeURIComponent(activeCall.callUuid)}/hangup`,
-        { method: 'POST' },
-      );
-      if (res.call) finalCall = res.call;
+      if (activeCall.source === 'webrtc' || activeCall.callUuid.startsWith('webrtc-')) {
+        const res = await apiFetch<{ call: TelephonyCall }>('/telephony/calls/webrtc-session', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'ended', callUuid: activeCall.callUuid }),
+        });
+        if (res.call) finalCall = res.call;
+      } else {
+        const res = await apiFetch<{ call: TelephonyCall }>(
+          `/telephony/calls/${encodeURIComponent(activeCall.callUuid)}/hangup`,
+          { method: 'POST' },
+        );
+        if (res.call) finalCall = res.call;
+      }
     } catch {
-      // Even if remote call already ended or server restarted, transition to wrap-up cleanly
+      // Transition cleanly even if remote already terminated
     } finally {
       set({
         activeCall: null,
@@ -204,6 +264,7 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
   answerIncomingCall: async () => {
     const { incomingCall } = get();
     if (!incomingCall) return;
+    answerWebRtcCall(incomingCall.callUuid);
     const res = await apiFetch<{ call: TelephonyCall }>(
       `/telephony/calls/${encodeURIComponent(incomingCall.callUuid)}/answer`,
       { method: 'POST' },
@@ -219,6 +280,7 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
   rejectIncomingCall: async () => {
     const { incomingCall } = get();
     if (!incomingCall) return;
+    rejectWebRtcCall(incomingCall.callUuid);
     await apiFetch(`/telephony/calls/${encodeURIComponent(incomingCall.callUuid)}/reject`, {
       method: 'POST',
     });
@@ -230,3 +292,5 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
     });
   },
 }));
+
+export { sendWebRtcDtmf };

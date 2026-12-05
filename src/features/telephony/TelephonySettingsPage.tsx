@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
-  PhoneIncoming,
   Play,
   Plus,
   RefreshCw,
   ShieldAlert,
+  Stethoscope,
   Trash2,
   Wifi,
 } from 'lucide-react';
@@ -14,6 +14,7 @@ import { Badge, Button, Card, FloatingInput } from '@/components/ui/Primitives';
 import { apiFetch } from '@/services/api';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useUIStore } from '@/store/useUIStore';
+import { CallDoctorPanel } from './CallDoctorPanel';
 
 interface EndpointItem {
   id: string;
@@ -58,6 +59,7 @@ interface CampaignItem {
 export function TelephonySettingsPage() {
   const currentUser = useAuthStore((s) => s.user);
   const isSuperAdmin = currentUser?.role === 'Super Admin';
+  const [activeTab, setActiveTab] = useState<'settings' | 'doctor'>('settings');
   const addToast = useUIStore((s) => s.addToast);
   const [health, setHealth] = useState<{
     providerMode: string;
@@ -125,17 +127,6 @@ export function TelephonySettingsPage() {
       title: 'CDR Sync Complete',
       description: `Synced ${res.synced} CDRs (${res.updated} updated).`,
       variant: 'success',
-    });
-  };
-
-  const handleSimulateIncoming = async (missed = false, unknown = false) => {
-    await apiFetch('/telephony/calls/simulate-incoming', {
-      method: 'POST',
-      body: JSON.stringify({ missed, unknown }),
-    });
-    addToast({
-      title: missed ? 'Simulated missed call' : 'Simulated incoming call',
-      variant: 'default',
     });
   };
 
@@ -210,7 +201,34 @@ export function TelephonySettingsPage() {
         title="Telephony Settings, Compliance & Campaigns"
         breadcrumbs={['Telephony', 'Settings']}
         onRefresh={() => void load()}
+        actions={
+          <div className="flex rounded-control border border-border bg-bg-surface p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setActiveTab('settings')}
+              className={`rounded-md px-3 py-1.5 font-medium transition-colors ${
+                activeTab === 'settings' ? 'bg-primary text-white' : 'text-text-muted hover:text-text'
+              }`}
+            >
+              Settings &amp; Compliance
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('doctor')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors ${
+                activeTab === 'doctor' ? 'bg-primary text-white' : 'text-text-muted hover:text-text'
+              }`}
+            >
+              <Stethoscope className="h-3.5 w-3.5" /> Call Doctor
+            </button>
+          </div>
+        }
       />
+
+      {activeTab === 'doctor' ? (
+        <CallDoctorPanel />
+      ) : (
+        <>
 
       {!isSuperAdmin && (
         <Card className="flex flex-wrap items-center justify-between gap-3 border-primary/20 bg-primary-soft p-4">
@@ -229,11 +247,11 @@ export function TelephonySettingsPage() {
         </Card>
       )}
 
-      {/* Health & Dev Simulator */}
+      {/* Health & Quick Actions */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
         <Card className="p-4">
           <p className="text-xs text-text-muted">Provider Mode</p>
-          <p className="mt-1 text-lg font-bold uppercase text-primary">{health?.providerMode || 'mock'}</p>
+          <p className="mt-1 text-lg font-bold uppercase text-primary">{health?.providerMode || 'vobiz'}</p>
         </Card>
         <Card className="p-4">
           <p className="text-xs text-text-muted">SIP Registered Agents</p>
@@ -252,11 +270,8 @@ export function TelephonySettingsPage() {
           <Button size="sm" variant="outline" onClick={() => void handleSyncCdr()}>
             <RefreshCw className="h-3.5 w-3.5" /> Sync CDRs
           </Button>
-          <Button size="sm" onClick={() => void handleSimulateIncoming(false, false)}>
-            <PhoneIncoming className="h-3.5 w-3.5" /> Simulate Incoming
-          </Button>
-          <Button size="sm" variant="secondary" onClick={() => void handleSimulateIncoming(true, false)}>
-            Simulate Missed
+          <Button size="sm" onClick={() => setActiveTab('doctor')}>
+            <Stethoscope className="h-3.5 w-3.5" /> Call Doctor
           </Button>
         </Card>
       </div>
@@ -566,6 +581,8 @@ export function TelephonySettingsPage() {
           </Card>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

@@ -29,6 +29,38 @@ function normalizePhone10(raw: unknown): string {
   return digits;
 }
 
+function parseNumericAmount(raw: unknown): number {
+  if (typeof raw === 'number') return raw;
+  const cleaned = String(raw ?? '').replace(/[₹$,\s]/g, '').trim();
+  if (!cleaned) return 0;
+  return Number(cleaned);
+}
+
+function parseFlexibleDate(raw: unknown): string | null {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return '';
+  if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? null : raw.toISOString().slice(0, 10);
+  if (typeof raw === 'number') {
+    if (raw >= 30000 && raw <= 60000) {
+      const utc = new Date(Date.UTC(1899, 11, 30 + Math.floor(raw)));
+      return Number.isNaN(utc.getTime()) ? null : utc.toISOString().slice(0, 10);
+    }
+    return null;
+  }
+  const str = String(raw).trim();
+  if (/^\d{7,}$/.test(str)) return null;
+  const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(str);
+  if (dmy) {
+    const iso = `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+    const dt = new Date(`${iso}T00:00:00Z`);
+    return Number.isNaN(dt.getTime()) ? null : iso;
+  }
+  const ts = Date.parse(str);
+  if (Number.isNaN(ts)) return null;
+  const yr = new Date(ts).getUTCFullYear();
+  if (yr < 1990 || yr > 2100) return null;
+  return new Date(ts).toISOString().slice(0, 10);
+}
+
 function isValidPhone10(raw: unknown): boolean {
   const n = normalizePhone10(raw);
   return /^[6-9]\d{9}$/.test(n) || /^\d{10}$/.test(n);
@@ -451,9 +483,9 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
       const acNo = sanitizeString(r.account_no || r.accountNumber || '');
       const custName = sanitizeString(r.customer_name || r.customerName || '');
       const mobileRaw = String(r.mobile || r.phone || '').trim();
-      const outAmt = Number(r.outstanding_amount ?? r.principalAmount ?? 0);
-      const dueAmt = Number(r.due_amount ?? r.overdueAmount ?? 0);
-      const dueDate = String(r.due_date ?? r.dueDate ?? '').trim();
+      const outAmt = parseNumericAmount(r.outstanding_amount ?? r.principalAmount ?? 0);
+      const dueAmt = parseNumericAmount(r.due_amount ?? r.overdueAmount ?? 0);
+      const parsedDueDate = parseFlexibleDate(r.due_date ?? r.dueDate);
 
       if (!acNo) {
         errors.push({ row: rowNum, field: 'account_no', message: 'Missing account_no' });
@@ -471,8 +503,8 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
         errors.push({ row: rowNum, accountNo: acNo, field: 'amount', message: 'Negative or invalid amount' });
         continue;
       }
-      if (dueDate && Number.isNaN(Date.parse(dueDate))) {
-        errors.push({ row: rowNum, accountNo: acNo, field: 'due_date', message: `Invalid date: ${dueDate}` });
+      if (parsedDueDate === null) {
+        errors.push({ row: rowNum, accountNo: acNo, field: 'due_date', message: `Invalid date: ${String(r.due_date ?? r.dueDate ?? '')}` });
         continue;
       }
       if (seenInFile.has(acNo.toLowerCase())) {
@@ -526,8 +558,9 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
         const existing = existingAccountNos.get(acNo.toLowerCase());
         const dpdNum = Math.max(0, Math.round(Number(r.dpd ?? 0) || 0));
         const phone10 = normalizePhone10(r.mobile || r.phone);
-        const outAmt = Number(r.outstanding_amount ?? r.principalAmount ?? 0) || 0;
-        const dueAmt = Number(r.due_amount ?? r.overdueAmount ?? 0) || 0;
+        const outAmt = parseNumericAmount(r.outstanding_amount ?? r.principalAmount ?? 0) || 0;
+        const dueAmt = parseNumericAmount(r.due_amount ?? r.overdueAmount ?? 0) || 0;
+        const parsedDate = parseFlexibleDate(r.due_date ?? r.dueDate) || '';
 
         if (existing && mode === 'update_accounts') {
           existing.customerName = sanitizeString(r.customer_name || r.customerName) || existing.customerName;
@@ -539,7 +572,7 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
           existing.city = sanitizeString(r.city) || existing.city;
           existing.state = sanitizeString(r.state) || existing.state;
           existing.pincode = sanitizeString(r.pincode) || existing.pincode;
-          existing.dueDate = String(r.due_date || existing.dueDate || '');
+          existing.dueDate = parsedDate || existing.dueDate || '';
         } else {
           const newAcc: Account = {
             id: `acc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -554,7 +587,7 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
             city: sanitizeString(r.city || 'Mumbai'),
             state: sanitizeString(r.state || ''),
             pincode: sanitizeString(r.pincode || ''),
-            dueDate: String(r.due_date || ''),
+            dueDate: parsedDate,
             source: 'Portfolio Upload',
             campaign: portfolioRef.name,
             group: portfolioRef.productType,

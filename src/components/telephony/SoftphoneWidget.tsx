@@ -21,7 +21,8 @@ import { getSocket } from '@/services/socket';
 import {
   acquireSelectedMicStream,
   applyAudioOutputDevice,
-  playRingtoneBeep,
+  sendWebRtcDtmf,
+  setVobizMicDevice,
   startSipRegistration,
   stopLocalMediaStream,
   stopSipRegistration,
@@ -120,23 +121,62 @@ export function SoftphoneWidget() {
     }
   }, []);
 
-  // Wrap-up state
-  const [wrapDisp, setWrapDisp] = useState('PTP');
+  // Wrap-up state (disposition starts blank — never defaulted to PTP; remarks optional)
+  const [wrapDisp, setWrapDisp] = useState('');
   const [wrapNotes, setWrapNotes] = useState('');
   const [wrapError, setWrapError] = useState<string | null>(null);
   const [wrapNextDate, setWrapNextDate] = useState(
     new Date(Date.now() + 86400000).toISOString().slice(0, 10),
   );
 
-  // Initialize softphone config, SIP registration & recover active calls on refresh
+  useEffect(() => {
+    if (!wrapUpCall) return;
+    if (wrapUpCall.disposition) {
+      setWrapDisp(wrapUpCall.disposition);
+    } else if (wrapUpCall.status === 'busy') {
+      setWrapDisp('BUSY');
+    } else if (wrapUpCall.status === 'no_answer' || wrapUpCall.status === 'no-answer' || wrapUpCall.status === 'missed') {
+      setWrapDisp('NO_ANSWER');
+    } else {
+      setWrapDisp('');
+    }
+    setWrapNotes('');
+    setWrapError(null);
+  }, [wrapUpCall]);
+
+  // Initialize softphone config, vobiz-webrtc-sdk registration & recover active calls on refresh
   useEffect(() => {
     if (!token) return;
     let mounted = true;
 
+    const syncWebRtcState = (action: 'ringing' | 'connected' | 'ended' | 'failed', statusReason?: string) => {
+      const current = useTelephonyStore.getState().activeCall;
+      if (!current) return;
+      void apiFetch<{ call: TelephonyCall }>('/telephony/calls/webrtc-session', {
+        method: 'POST',
+        body: JSON.stringify({
+          action,
+          callUuid: current.callUuid,
+          statusReason,
+        }),
+      })
+        .then((res) => {
+          if (!res.call) return;
+          if (action === 'ringing' || action === 'connected') {
+            setActiveCall(res.call);
+          } else {
+            setActiveCall(null);
+            setWrapUpCall(res.call);
+            setCallStatusOverride('Wrap-up');
+          }
+        })
+        .catch(() => undefined);
+    };
+
     const init = async () => {
       try {
         const cfg = await apiFetch<{
-          providerMode: 'mock' | 'vobiz';
+          providerMode: 'vobiz' | 'unconfigured';
           wssUrl: string;
           endpoint: { username: string; password: string; sipUri: string } | null;
           numbers: VobizNumberOption[];
@@ -155,16 +195,58 @@ export function SoftphoneWidget() {
           lowWalletWarningInr: cfg.compliance?.lowWalletWarningInr,
         });
 
-        if (cfg.providerMode === 'vobiz' && cfg.endpoint) {
-          void startSipRegistration({
-            wssUrl: cfg.wssUrl,
-            sipUri: cfg.endpoint.sipUri,
+        if (cfg.endpoint?.username && cfg.endpoint?.password) {
+          startSipRegistration({
             username: cfg.endpoint.username,
             password: cfg.endpoint.password,
-            onState: (st, err) => setSipStatus(st, err || null),
+            onState: (st, err) => {
+              setSipStatus(st, err || null);
+              if (st === 'registered' || st === 'unregistered' || st === 'error') {
+                void apiFetch('/telephony/softphone/registration', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    registered: st === 'registered',
+                    username: cfg.endpoint?.username,
+                  }),
+                }).catch(() => undefined);
+              }
+            },
+            onIncomingCall: (inc) => {
+              setIncomingCall({
+                id: `inc-${Date.now()}`,
+                callUuid: inc.callUuid,
+                source: 'inbound',
+                direction: 'inbound',
+                from: inc.callerId || 'Unknown',
+                to: useTelephonyStore.getState().callerId || '',
+                maskedFrom: inc.callerId || 'Unknown',
+                maskedTo: useTelephonyStore.getState().callerId || '',
+                customerName: inc.callerName || 'Incoming Caller',
+                status: 'ringing',
+                startedAt: new Date().toISOString(),
+                durationSec: 0,
+                billsec: 0,
+                costInr: 0,
+                recordingReady: false,
+              });
+            },
+            onCallRinging: () => syncWebRtcState('ringing'),
+            onCallConnected: () => {
+              void applyAudioOutputDevice(
+                remoteAudioRef.current,
+                localStorage.getItem(SPEAKER_STORAGE_KEY) || undefined,
+              );
+              syncWebRtcState('connected');
+            },
+            onCallTerminated: (info) => {
+              syncWebRtcState('ended', info?.reason);
+            },
+            onCallFailed: (reason) => {
+              syncWebRtcState('failed', reason);
+            },
           });
         } else {
-          setSipStatus('registered', null);
+          setSipStatus('unregistered', 'No VOBIZ SIP endpoint assigned');
         }
 
         // Recover active call across tab refresh
@@ -175,7 +257,7 @@ export function SoftphoneWidget() {
           setCallStatusOverride('On Call');
         }
       } catch {
-        // ignore init failure
+        setSipStatus('error', 'Failed to load softphone configuration');
       }
 
       await refreshAudioDevices();
@@ -221,7 +303,6 @@ export function SoftphoneWidget() {
 
     const onIncoming = (call: TelephonyCall) => {
       setIncomingCall(call);
-      playRingtoneBeep();
       if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
         new Notification('Incoming Call — Solvance', {
           body: `${call.customerName || 'Unknown Caller'} (${call.maskedFrom})`,
@@ -303,10 +384,14 @@ export function SoftphoneWidget() {
 
   const handleSendDtmf = async (digit: string) => {
     if (activeCall) {
-      await apiFetch(`/telephony/calls/${encodeURIComponent(activeCall.callUuid)}/dtmf`, {
-        method: 'POST',
-        body: JSON.stringify({ digits: digit }),
-      });
+      if (activeCall.source === 'webrtc' || activeCall.callUuid.startsWith('webrtc-')) {
+        sendWebRtcDtmf(digit);
+      } else {
+        await apiFetch(`/telephony/calls/${encodeURIComponent(activeCall.callUuid)}/dtmf`, {
+          method: 'POST',
+          body: JSON.stringify({ digits: digit }),
+        });
+      }
     } else {
       setDialInput((prev) => `${prev}${digit}`);
     }
@@ -340,8 +425,8 @@ export function SoftphoneWidget() {
   const handleSaveWrapUp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!wrapUpCall) return;
-    if (wrapNotes.trim().length < 5) {
-      setWrapError('Call remark is compulsory after every call (minimum 5 characters).');
+    if (!wrapDisp) {
+      setWrapError('Please select a call disposition.');
       return;
     }
     setWrapError(null);
@@ -451,9 +536,13 @@ export function SoftphoneWidget() {
                 <select
                   aria-label="Wrap-up disposition"
                   value={wrapDisp}
-                  onChange={(e) => setWrapDisp(e.target.value)}
+                  onChange={(e) => {
+                    setWrapDisp(e.target.value);
+                    if (wrapError) setWrapError(null);
+                  }}
                   className="min-h-[42px] w-full rounded-control border border-border bg-bg-surface px-3 text-sm"
                 >
+                  <option value="">Select Disposition...</option>
                   <option value="PTP">PTP — Promise to Pay</option>
                   <option value="CBK">CBK — Callback Scheduled</option>
                   <option value="PAID">PAID — Payment Confirmed</option>
@@ -477,13 +566,11 @@ export function SoftphoneWidget() {
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-text-muted">
-                  Call Remarks (Compulsory) <span className="text-danger">*</span>
+                  Call Remarks <span className="text-text-placeholder">(Optional)</span>
                 </label>
                 <textarea
                   rows={3}
-                  required
-                  minLength={5}
-                  placeholder="Enter compulsory call remark (minimum 5 characters)..."
+                  placeholder="Optional call remark..."
                   value={wrapNotes}
                   onChange={(e) => {
                     setWrapNotes(e.target.value);
@@ -500,9 +587,21 @@ export function SoftphoneWidget() {
                 )}
               </div>
 
-              <Button type="submit" className="w-full">
-                Save Wrap-Up &amp; Return Available
-              </Button>
+              <div className="flex gap-2">
+                <Button type="submit" className="flex-1">
+                  Save Wrap-Up &amp; Return Available
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setWrapUpCall(null);
+                    setCallStatusOverride(null);
+                  }}
+                >
+                  Skip
+                </Button>
+              </div>
             </form>
           </Card>
         </div>
@@ -809,6 +908,7 @@ export function SoftphoneWidget() {
                         const val = e.target.value;
                         setSelectedMic(val);
                         localStorage.setItem(MIC_STORAGE_KEY, val);
+                        setVobizMicDevice(val || undefined);
                         if (activeCall) {
                           void acquireSelectedMicStream(val || undefined);
                         }
@@ -865,7 +965,7 @@ export function SoftphoneWidget() {
           </div>
         </Card>
       )}
-      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+      <audio id="remoteAudio" ref={remoteAudioRef} autoPlay playsInline className="hidden" />
     </>
   );
 }

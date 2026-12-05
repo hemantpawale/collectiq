@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { Battery, MapPin, Phone } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { Badge, Button, Card, Skeleton } from '@/components/ui/Primitives';
+import { Badge, Button, Card, EmptyState, Skeleton } from '@/components/ui/Primitives';
 import { FosDetailDrawer } from '@/components/drawers/FosDetailDrawer';
 import { AccountDetailDrawer } from '@/components/drawers/AccountDetailDrawer';
 import { apiFetch } from '@/services/api';
@@ -45,8 +45,9 @@ export function FieldWorkPage() {
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
     const map = L.map(mapContainerRef.current).setView([19.08, 72.9], 11);
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19,
     }).addTo(map);
     mapRef.current = map;
 
@@ -111,9 +112,17 @@ export function FieldWorkPage() {
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="space-y-3">
-          {loading && officers.length === 0
-            ? Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-28 w-full" />)
-            : officers.map((fos) => (
+          {loading && officers.length === 0 ? (
+            Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-28 w-full" />)
+          ) : officers.length === 0 ? (
+            <Card className="p-5">
+              <EmptyState
+                title="No active FOS officers tracked"
+                description="Field officers assigned to agency accounts will appear on this live map and route list."
+              />
+            </Card>
+          ) : (
+            officers.map((fos) => (
                 <Card
                   key={fos.id}
                   className={`cursor-pointer p-4 transition-all hover:border-primary ${
@@ -182,7 +191,8 @@ export function FieldWorkPage() {
                     </div>
                   </div>
                 </Card>
-              ))}
+              ))
+          )}
         </div>
 
         <Card className="overflow-hidden p-2 lg:col-span-2">

@@ -182,6 +182,10 @@ export function CallLogPage() {
             >
               <option value="all">All Statuses</option>
               <option value="completed">Completed</option>
+              <option value="no_answer">No Answer</option>
+              <option value="busy">Busy</option>
+              <option value="failed">Failed</option>
+              <option value="rejected">Rejected</option>
               <option value="missed">Missed</option>
               <option value="in-progress">In Progress</option>
               <option value="ringing">Ringing</option>
@@ -264,8 +268,12 @@ export function CallLogPage() {
                       {c.direction === 'inbound' ? c.maskedFrom : c.maskedTo}
                     </td>
                     <td className="py-3 pr-3">
-                      <p className="font-semibold text-text">{c.accountNumber || 'Unknown Lead'}</p>
-                      <p className="text-[11px] text-text-muted">{c.customerName || '-'}</p>
+                      <p className="font-semibold text-text">
+                        {c.customerName || (c.direction === 'inbound' ? c.maskedFrom : c.maskedTo)}
+                      </p>
+                      <p className="text-[11px] text-text-muted">
+                        {c.accountNumber || (c.direction === 'inbound' ? c.from : c.to)}
+                      </p>
                     </td>
                     <td className="py-3 pr-3">{c.agentName || '-'}</td>
                     <td className="py-3 pr-3">
@@ -273,7 +281,7 @@ export function CallLogPage() {
                         variant={
                           c.status === 'completed'
                             ? 'success'
-                            : c.status === 'missed'
+                            : c.status === 'missed' || c.status === 'failed' || c.status === 'rejected'
                               ? 'danger'
                               : 'warning'
                         }
@@ -282,7 +290,7 @@ export function CallLogPage() {
                       </Badge>
                     </td>
                     <td className="py-3 pr-3">{c.disposition || '-'}</td>
-                    <td className="py-3 pr-3 tabular-nums">{c.durationSec}s</td>
+                    <td className="py-3 pr-3 tabular-nums">{c.talkSeconds ?? c.durationSec}s</td>
                     <td className="py-3 text-right">
                       {c.recordingReady ? (
                         <div className="inline-flex gap-1">
@@ -309,8 +317,14 @@ export function CallLogPage() {
                             </Button>
                           )}
                         </div>
+                      ) : c.recordingStatus === 'invalid' ? (
+                        <span title={c.recordingValidationError || 'Invalid recording'}>
+                          <Badge variant="danger">Invalid</Badge>
+                        </span>
+                      ) : c.recordingStatus === 'processing' ? (
+                        <Badge variant="warning">Processing...</Badge>
                       ) : (
-                        <span className="text-text-muted">—</span>
+                        <span className="text-[11px] text-text-muted">Not recorded</span>
                       )}
                     </td>
                   </tr>

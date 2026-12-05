@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell,
   CheckCheck,
@@ -50,6 +50,8 @@ interface PanelsPayload {
 
 export function TopBar() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const headerRef = useRef<HTMLElement>(null);
   const { user, updateStatus, logout } = useAuthStore();
   const {
     sidebarCollapsed,
@@ -68,7 +70,36 @@ export function TopBar() {
   const [activePanel, setActivePanel] = useState<PanelKey>(null);
   const [panelsData, setPanelsData] = useState<PanelsPayload | null>(null);
 
+  const closeAllMenus = () => {
+    setStatusOpen(false);
+    setProfileOpen(false);
+    setActivePanel(null);
+  };
+
+  useEffect(() => {
+    closeAllMenus();
+  }, [location.pathname]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeAllMenus();
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
+        closeAllMenus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onPointerDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onPointerDown);
+    };
+  }, []);
+
   const openPanel = async (key: Exclude<PanelKey, null>) => {
+    setStatusOpen(false);
+    setProfileOpen(false);
     if (activePanel === key) {
       setActivePanel(null);
       return;
@@ -128,7 +159,7 @@ export function TopBar() {
   const isAgencyAdmin = user?.role === 'Agency Admin' || user?.role === 'Admin';
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-border bg-topbar px-3 sm:px-4 lg:px-6">
+    <header ref={headerRef} className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-border bg-topbar px-3 sm:px-4 lg:px-6">
       <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
         <button
           type="button"
@@ -404,7 +435,11 @@ export function TopBar() {
         <div className="relative">
           <button
             type="button"
-            onClick={() => setProfileOpen((v) => !v)}
+            onClick={() => {
+              setStatusOpen(false);
+              setActivePanel(null);
+              setProfileOpen((v) => !v);
+            }}
             aria-label="Open profile menu"
             className="flex min-h-[44px] items-center gap-2 rounded-control px-1.5 hover:bg-bg-muted sm:px-2"
           >

@@ -9,18 +9,50 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { Plus } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { Badge, Card, EmptyState, Skeleton } from '@/components/ui/Primitives';
+import { Badge, Button, Card, EmptyState, FloatingInput, Skeleton } from '@/components/ui/Primitives';
 import { AccountDetailDrawer } from '@/components/drawers/AccountDetailDrawer';
 import { apiFetch } from '@/services/api';
+import { useUIStore } from '@/store/useUIStore';
 import { PaymentRecord } from '@/types';
 import { formatCurrency } from '@/lib/utils';
 
 export function PaymentsPage() {
+  const addToast = useUIStore((s) => s.addToast);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [chart, setChart] = useState<{ label: string; collected: number; target: number }[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [accountNumber, setAccountNumber] = useState('');
+  const [customerName, setCustomerName] = useState('');
+  const [amount, setAmount] = useState('');
+  const [mode, setMode] = useState<'UPI' | 'NEFT' | 'Cash' | 'Cheque'>('UPI');
+  const [receiptNo, setReceiptNo] = useState('');
+
+  const handleRecordPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = Number(amount);
+    if (!accountNumber.trim() || !customerName.trim() || !Number.isFinite(amt) || amt <= 0) return;
+    await apiFetch('/payments', {
+      method: 'POST',
+      body: JSON.stringify({
+        accountNumber: accountNumber.trim(),
+        customerName: customerName.trim(),
+        amount: amt,
+        mode,
+        receiptNo: receiptNo.trim() || undefined,
+      }),
+    });
+    setAccountNumber('');
+    setCustomerName('');
+    setAmount('');
+    setReceiptNo('');
+    setCreating(false);
+    addToast({ title: 'Payment receipt recorded', variant: 'success' });
+    void load();
+  };
 
   const load = async () => {
     setLoading(true);
@@ -47,13 +79,53 @@ export function PaymentsPage() {
         breadcrumbs={['Operations', 'Payments']}
         onRefresh={() => void load()}
         refreshing={loading}
+        actions={
+          <Button size="sm" onClick={() => setCreating((v) => !v)}>
+            <Plus className="h-4 w-4" /> Record Payment
+          </Button>
+        }
       />
+
+      {creating && (
+        <Card className="p-5">
+          <form onSubmit={handleRecordPayment} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <FloatingInput label="Account Number" value={accountNumber} onChange={(e) => setAccountNumber(e.target.value)} required />
+            <FloatingInput label="Customer Name" value={customerName} onChange={(e) => setCustomerName(e.target.value)} required />
+            <FloatingInput label="Amount (₹)" type="number" min="1" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} required />
+            <div>
+              <select
+                aria-label="Payment mode"
+                value={mode}
+                onChange={(e) => setMode(e.target.value as 'UPI' | 'NEFT' | 'Cash' | 'Cheque')}
+                className="min-h-[42px] w-full rounded-control border border-border bg-bg-surface px-3 text-sm"
+              >
+                <option value="UPI">UPI</option>
+                <option value="NEFT">NEFT / RTGS</option>
+                <option value="Cash">Cash</option>
+                <option value="Cheque">Cheque</option>
+              </select>
+            </div>
+            <FloatingInput label="Receipt # (Optional)" value={receiptNo} onChange={(e) => setReceiptNo(e.target.value)} />
+            <div className="flex items-center gap-2">
+              <Button type="submit" className="flex-1">Save Receipt</Button>
+              <Button type="button" variant="outline" onClick={() => setCreating(false)}>Cancel</Button>
+            </div>
+          </form>
+        </Card>
+      )}
 
       <Card className="p-5">
         <h2 className="mb-1 text-base font-semibold text-text">Collection vs Target (₹ Lakhs)</h2>
         <p className="mb-4 text-xs text-text-muted">Weekly recovery performance against target</p>
         {loading ? (
           <Skeleton className="h-64 w-full" />
+        ) : chart.length === 0 ? (
+          <div className="flex h-64 items-center justify-center">
+            <EmptyState
+              title="No collection chart data yet"
+              description="Record borrower payments to track weekly collections against portfolio targets."
+            />
+          </div>
         ) : (
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">

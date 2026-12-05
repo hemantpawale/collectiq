@@ -1,6 +1,14 @@
 import { Server as SocketIOServer } from 'socket.io';
+import { mockDb } from '../data/mockDb.ts';
+import { saveDatabase } from '../data/persistence.ts';
 import { encryptSecret } from './crypto.ts';
 import { maskPhoneNumber, normalizeToE164 } from './phone.ts';
+import {
+  detectAudioContainer,
+  readStoredRecording,
+  saveRecordingFile,
+  validateRecordingAudio,
+} from './recordingService.ts';
 import { telephonyStore } from './store.ts';
 import { SipEndpoint, TelephonyCallRecord, TelephonyProviderMode } from './types.ts';
 
@@ -41,6 +49,20 @@ export interface VobizTransaction {
   createdAt: string;
 }
 
+export interface RemoteVobizEndpoint {
+  endpointId: string;
+  username: string;
+  sipUri: string;
+  applicationId: string | null;
+}
+
+export interface RemoteVobizApplication {
+  appId: string;
+  appName: string;
+  answerUrl: string;
+  hangupUrl: string;
+}
+
 export interface TelephonyProvider {
   readonly mode: TelephonyProviderMode;
   placeCall(input: PlaceCallInput): Promise<TelephonyCallRecord>;
@@ -48,7 +70,7 @@ export interface TelephonyProvider {
   hold(callUuid: string, onHold: boolean): Promise<void>;
   transfer(callUuid: string, target: string, mode: 'blind' | 'attended'): Promise<void>;
   sendDigits(callUuid: string, digits: string): Promise<void>;
-  getRecording(callUuid: string): Promise<{ url?: string; ready: boolean }>;
+  getRecording(callUuid: string): Promise<{ url?: string; ready: boolean; status?: string; error?: string }>;
   fetchRecordingAudio?(
     call: TelephonyCallRecord,
   ): Promise<{ buffer: Buffer; contentType: string; ext: string } | null>;
@@ -66,6 +88,9 @@ export interface TelephonyProvider {
   getTransactions(): Promise<VobizTransaction[]>;
   getPurchasedNumbers(): Promise<Array<{ number: string; alias?: string; region?: string; active: boolean }>>;
   setupApplication(answerUrl: string, hangupUrl: string): Promise<{ applicationId: string; message: string }>;
+  ensureVobizProvisioned?(publicBaseUrl: string): Promise<void>;
+  listRemoteEndpoints?(): Promise<RemoteVobizEndpoint[]>;
+  listRemoteApplications?(): Promise<RemoteVobizApplication[]>;
 }
 
 export class VobizProvider implements TelephonyProvider {
@@ -81,7 +106,7 @@ export class VobizProvider implements TelephonyProvider {
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
     if (!this.authId || !this.authToken) {
-      throw new Error('VOBIZ_AUTH_ID and VOBIZ_AUTH_TOKEN are required when TELEPHONY_PROVIDER=vobiz');
+      throw new Error('VOBIZ_AUTH_ID and VOBIZ_AUTH_TOKEN are required');
     }
     telephonyStore.apiRequestsCount += 1;
     const res = await fetch(`${this.baseUrl}${path}`, {
@@ -121,6 +146,8 @@ export class VobizProvider implements TelephonyProvider {
     const record: TelephonyCallRecord = {
       id: `tcall-${Date.now()}`,
       callUuid,
+      vobizCallUuid: data.call_uuid || data.request_uuid,
+      source: 'api',
       direction: 'outbound',
       from: input.from,
       to: input.to,
@@ -133,64 +160,86 @@ export class VobizProvider implements TelephonyProvider {
       agentId: input.agentId,
       agentName: input.agentName,
       campaign: input.campaign,
-      status: 'ringing',
+      status: 'dialing',
       startedAt: new Date().toISOString(),
       durationSec: 0,
+      durationSeconds: 0,
+      talkSeconds: 0,
       billsec: 0,
       costInr: 0,
       recordingReady: false,
+      recordingStatus: 'none',
     };
     telephonyStore.calls.unshift(record);
     this.io?.emit('call:updated', record);
+    saveDatabase();
     return record;
   }
 
   async hangup(callUuid: string): Promise<void> {
     const call = telephonyStore.calls.find(
-      (c) => c.callUuid === callUuid || c.vobizCallUuid === callUuid,
+      (c) => c.callUuid === callUuid || c.vobizCallUuid === callUuid || c.sipCallId === callUuid,
     );
     const uuidsToTerminate = Array.from(
       new Set([callUuid, call?.vobizCallUuid, call?.callUuid].filter((u): u is string => Boolean(u))),
     );
     for (const id of uuidsToTerminate) {
+      if (id.startsWith('webrtc-')) continue;
       try {
         await this.request(`/api/v1/Account/${this.authId}/Call/${encodeURIComponent(id)}/`, {
           method: 'DELETE',
         });
       } catch {
-        // Call may already have disconnected on Vobiz; still clear local state cleanly
+        // Call may already have disconnected on Vobiz; reconcile local state cleanly
       }
     }
     if (call) {
-      call.status = 'completed';
-      call.endedAt = new Date().toISOString();
+      const nowIso = new Date().toISOString();
+      call.endedAt = call.endedAt || nowIso;
       if (call.answeredAt) {
-        call.durationSec = Math.max(1, Math.round((Date.now() - Date.parse(call.answeredAt)) / 1000));
-        call.billsec = call.durationSec;
-      }
-      call.recordingReady = true;
-      if (!call.recordingUrl) {
-        call.recordingUrl = `/api/telephony/recordings/${call.callUuid}/stream`;
+        const talkSec = Math.max(0, Math.round((Date.parse(call.endedAt) - Date.parse(call.answeredAt)) / 1000));
+        call.talkSeconds = talkSec;
+        call.durationSec = talkSec;
+        call.durationSeconds = talkSec;
+        call.billsec = talkSec;
+        call.status = 'completed';
+        if (talkSec > 0 && telephonyStore.compliance.recordingEnabled && call.recordingStatus !== 'ready' && call.recordingStatus !== 'invalid') {
+          call.recordingStatus = 'processing';
+        }
+      } else {
+        call.talkSeconds = 0;
+        call.durationSec = 0;
+        call.durationSeconds = 0;
+        call.billsec = 0;
+        if (!['busy', 'failed', 'rejected', 'missed', 'no_answer'].includes(call.status)) {
+          call.status = call.direction === 'inbound' ? 'missed' : 'no_answer';
+        }
+        call.recordingReady = false;
+        call.recordingStatus = 'none';
       }
       this.io?.emit('call:ended', call);
+      saveDatabase();
     }
   }
 
   async hold(callUuid: string, onHold: boolean): Promise<void> {
-    const call = telephonyStore.calls.find((c) => c.callUuid === callUuid);
+    const call = telephonyStore.calls.find(
+      (c) => c.callUuid === callUuid || c.vobizCallUuid === callUuid || c.sipCallId === callUuid,
+    );
     if (call) {
-      call.status = onHold ? 'on-hold' : 'in-progress';
+      call.status = onHold ? 'on_hold' : 'connected';
       this.io?.emit('call:updated', call);
     }
   }
 
   async transfer(callUuid: string, target: string, _mode: 'blind' | 'attended'): Promise<void> {
-    const publicBase = process.env.PUBLIC_BASE_URL || 'http://localhost:3000';
+    const publicBase = process.env.PUBLIC_BASE_URL || 'https://collectiq-kx6d.onrender.com';
+    const secret = process.env.VOBIZ_WEBHOOK_SECRET ? `/${process.env.VOBIZ_WEBHOOK_SECRET}` : '';
     await this.request(`/api/v1/Account/${this.authId}/Call/${encodeURIComponent(callUuid)}/`, {
       method: 'POST',
       body: JSON.stringify({
         legs: 'aleg',
-        aleg_url: `${publicBase}/webhooks/vobiz/answer?transferTo=${encodeURIComponent(target)}`,
+        aleg_url: `${publicBase}/webhooks/vobiz${secret}/answer?transferTo=${encodeURIComponent(target)}`,
         aleg_method: 'POST',
       }),
     });
@@ -203,15 +252,187 @@ export class VobizProvider implements TelephonyProvider {
     });
   }
 
-  async getRecording(callUuid: string): Promise<{ url?: string; ready: boolean }> {
+  async getRecording(callUuid: string): Promise<{ url?: string; ready: boolean; status?: string; error?: string }> {
     const call = telephonyStore.calls.find(
-      (c) => c.callUuid === callUuid || c.vobizCallUuid === callUuid,
+      (c) => c.callUuid === callUuid || c.vobizCallUuid === callUuid || c.sipCallId === callUuid,
     );
-    return { url: call?.recordingUrl, ready: Boolean(call?.recordingReady) };
+    return {
+      url: call?.recordingUrl,
+      ready: Boolean(call?.recordingReady),
+      status: call?.recordingStatus,
+      error: call?.recordingValidationError,
+    };
+  }
+
+  async startCallRecording(callUuid: string): Promise<void> {
+    if (!callUuid || callUuid.startsWith('webrtc-')) return;
+    const publicBase = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
+    const secret = process.env.VOBIZ_WEBHOOK_SECRET ? `/${process.env.VOBIZ_WEBHOOK_SECRET}` : '';
+    try {
+      await this.request(`/api/v1/Account/${this.authId}/Call/${encodeURIComponent(callUuid)}/Record/`, {
+        method: 'POST',
+        body: JSON.stringify({
+          time_limit: 3600,
+          file_format: 'mp3',
+          ...(publicBase
+            ? {
+                callback_url: `${publicBase}/webhooks/vobiz${secret}/recording`,
+                callback_method: 'POST',
+              }
+            : {}),
+        }),
+      });
+    } catch {
+      // Recording may already have started via <Record> XML or call already ended
+    }
+  }
+
+  async fetchRecordingAudio(
+    call: TelephonyCallRecord,
+  ): Promise<{ buffer: Buffer; contentType: string; ext: string } | null> {
+    const cached = readStoredRecording(call.recordingPath);
+    if (cached) {
+      const detected = detectAudioContainer(cached);
+      return { buffer: cached, contentType: detected.contentType, ext: detected.ext };
+    }
+
+    let remoteUrl = call.remoteRecordingUrl;
+    if (!remoteUrl) {
+      const lookupIds = [call.vobizCallUuid, call.callUuid, call.sipCallId].filter((v): v is string => Boolean(v));
+      for (const uid of lookupIds) {
+        try {
+          const data = await this.request<{
+            objects?: Array<{ call_uuid?: string; recording_url?: string; url?: string; recording_id?: string }>;
+          }>(`/api/v1/Account/${this.authId}/Recording/?call_uuid=${encodeURIComponent(uid)}`);
+          const match = data.objects?.find((o) => o.recording_url || o.url) || data.objects?.[0];
+          if (match) {
+            remoteUrl =
+              match.recording_url ||
+              match.url ||
+              (match.recording_id
+                ? `https://media.vobiz.ai/v1/Account/${this.authId}/Recording/${match.recording_id}.mp3`
+                : undefined);
+            if (remoteUrl) {
+              call.remoteRecordingUrl = remoteUrl;
+              break;
+            }
+          }
+        } catch {
+          // continue checking
+        }
+      }
+    }
+
+    // Fallback scan of recent recordings if VOBIZ used a child B-leg UUID
+    if (!remoteUrl) {
+      try {
+        const list = await this.request<{
+          objects?: Array<{
+            call_uuid?: string;
+            recording_url?: string;
+            recording_start_time?: string;
+          }>;
+        }>(`/api/v1/Account/${this.authId}/Recording/?limit=30`);
+        const callIds = new Set([call.callUuid, call.vobizCallUuid, call.sipCallId].filter(Boolean));
+        const direct = list.objects?.find((r) => r.call_uuid && callIds.has(r.call_uuid));
+        if (direct?.recording_url) {
+          remoteUrl = direct.recording_url;
+          call.remoteRecordingUrl = remoteUrl;
+        }
+      } catch {
+        // ignore fallback lookup failure
+      }
+    }
+
+    if (!remoteUrl) return null;
+
+    const downloadRes = await fetch(remoteUrl, {
+      headers: {
+        'X-Auth-ID': this.authId,
+        'X-Auth-Token': this.authToken,
+      },
+    });
+    if (!downloadRes.ok) {
+      return null;
+    }
+
+    const arrayBuf = await downloadRes.arrayBuffer();
+    const buffer = Buffer.from(arrayBuf);
+    const detected = detectAudioContainer(buffer);
+
+    const validation = validateRecordingAudio(buffer, call.talkSeconds || call.durationSec);
+    if (!validation.valid) {
+      call.recordingStatus = 'invalid';
+      call.recordingReady = false;
+      call.recordingValidationError = validation.reason || 'Recording failed quality validation';
+      mockDb.notifications.unshift({
+        id: `ntf-rec-invalid-${Date.now()}`,
+        title: 'Call Recording Validation Alert',
+        message: `Call ${call.callUuid} recording rejected: ${call.recordingValidationError}`,
+        accountNumber: call.accountNumber,
+        severity: 'warning',
+        read: false,
+        createdAt: new Date().toISOString(),
+      });
+      this.io?.emit('call:recording_invalid', {
+        callUuid: call.callUuid,
+        reason: call.recordingValidationError,
+      });
+      this.io?.emit('call:updated', call);
+      saveDatabase();
+      return null;
+    }
+
+    const storedPath = saveRecordingFile(call.callUuid, buffer, detected.ext);
+    call.recordingPath = storedPath;
+    call.recordingStatus = 'ready';
+    call.recordingReady = true;
+    call.recordingValidationError = undefined;
+    call.recordingUrl = `/api/telephony/recordings/${call.callUuid}/stream`;
+    saveDatabase();
+    return {
+      buffer,
+      contentType: detected.contentType,
+      ext: detected.ext,
+    };
   }
 
   async listCalls(): Promise<TelephonyCallRecord[]> {
     return telephonyStore.calls;
+  }
+
+  async listRemoteEndpoints(): Promise<RemoteVobizEndpoint[]> {
+    const res = await this.request<{
+      objects?: Array<{
+        endpoint_id?: string;
+        username?: string;
+        sip_uri?: string;
+        application?: string | null;
+      }>;
+    }>(`/api/v1/Account/${this.authId}/Endpoint/`);
+    return (res.objects || []).map((e) => ({
+      endpointId: String(e.endpoint_id || ''),
+      username: String(e.username || ''),
+      sipUri: String(e.sip_uri || `sip:${e.username}@registrar.vobiz.ai`),
+      applicationId: e.application || null,
+    }));
+  }
+
+  async listRemoteApplications(): Promise<RemoteVobizApplication[]> {
+    const res = await this.request<{
+      objects?: Array<{
+        app_id?: string;
+        app_name?: string;
+        answer_url?: string;
+        hangup_url?: string;
+      }>;
+    }>(`/api/v1/Account/${this.authId}/Application/`);
+    return (res.objects || []).map((a) => ({
+      appId: String(a.app_id || ''),
+      appName: String(a.app_name || ''),
+      answerUrl: String(a.answer_url || ''),
+      hangupUrl: String(a.hangup_url || ''),
+    }));
   }
 
   async createEndpoint(
@@ -220,25 +441,35 @@ export class VobizProvider implements TelephonyProvider {
     agentId: string,
     agentName: string,
   ): Promise<SipEndpoint> {
-    const res = await this.request<{ endpoint_id?: string; sip_uri?: string }>(
+    const payload: Record<string, unknown> = {
+      username,
+      password,
+      alias: agentName || username,
+    };
+    if (telephonyStore.applicationId && telephonyStore.applicationId !== 'app-solvance-main') {
+      payload.app_id = telephonyStore.applicationId;
+    }
+
+    const res = await this.request<{ endpoint_id?: string; sip_uri?: string; username?: string }>(
       `/api/v1/Account/${this.authId}/Endpoint/`,
       {
         method: 'POST',
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify(payload),
       },
     );
     const ep: SipEndpoint = {
       id: `ep-${Date.now()}`,
       endpointId: res.endpoint_id || `vbz-ep-${Date.now()}`,
-      username,
+      username: res.username || username,
       password: encryptSecret(password),
-      sipUri: res.sip_uri || `sip:${username}@registrar.vobiz.ai`,
+      sipUri: res.sip_uri || `sip:${res.username || username}@registrar.vobiz.ai`,
       agentId,
       agentName,
       registered: false,
       lastRegisteredAt: new Date().toISOString(),
     };
     telephonyStore.endpoints.push(ep);
+    saveDatabase();
     return ep;
   }
 
@@ -248,6 +479,7 @@ export class VobizProvider implements TelephonyProvider {
     });
     const idx = telephonyStore.endpoints.findIndex((e) => e.endpointId === endpointId || e.id === endpointId);
     if (idx !== -1) telephonyStore.endpoints.splice(idx, 1);
+    saveDatabase();
   }
 
   async testConnection(): Promise<{ ok: boolean; message: string; latencyMs: number }> {
@@ -265,22 +497,78 @@ export class VobizProvider implements TelephonyProvider {
   }
 
   async syncCdrs(): Promise<{ synced: number; updated: number }> {
-    const data = await this.request<{ objects?: Array<{ call_uuid: string; bill_duration?: number; total_amount?: string }> }>(
-      `/api/v1/Account/${this.authId}/Call/?limit=20`,
-    );
-    const rows = data.objects || [];
-    let updated = 0;
-    for (const row of rows) {
-      const existing = telephonyStore.calls.find((c) => c.callUuid === row.call_uuid);
-      if (existing && typeof row.bill_duration === 'number') {
-        existing.billsec = row.bill_duration;
-        existing.durationSec = row.bill_duration;
-        if (row.total_amount !== undefined && !Number.isNaN(Number(row.total_amount))) {
-          existing.costInr = Number(Number(row.total_amount).toFixed(2));
-        }
-        updated += 1;
+    const [cdrRes, recRes] = await Promise.all([
+      this.request<{
+        objects?: Array<{
+          uuid?: string;
+          call_uuid?: string;
+          billsec?: number;
+          duration?: number;
+          total_cost?: number | string;
+          cost?: number | string;
+          total_amount?: number | string;
+          answer_time?: string;
+          end_time?: string;
+          hangup_cause?: string;
+        }>;
+      }>(`/api/v1/Account/${this.authId}/cdr?limit=50`).catch(() => ({ objects: [] })),
+      this.request<{
+        objects?: Array<{ call_uuid?: string; recording_url?: string }>;
+      }>(`/api/v1/Account/${this.authId}/Recording/?limit=50`).catch(() => ({ objects: [] })),
+    ]);
+
+    const rows = cdrRes.objects || [];
+    const recMap = new Map<string, string>();
+    for (const r of recRes.objects || []) {
+      if (r.call_uuid && r.recording_url) {
+        recMap.set(r.call_uuid, r.recording_url);
       }
     }
+
+    let updated = 0;
+    for (const row of rows) {
+      const uid = row.call_uuid || row.uuid;
+      if (!uid) continue;
+      const existing = telephonyStore.calls.find(
+        (c) => c.callUuid === uid || c.vobizCallUuid === uid || c.sipCallId === uid,
+      );
+      if (!existing) continue;
+
+      const billsec = Number(row.billsec ?? 0);
+      existing.billsec = Number.isFinite(billsec) ? billsec : 0;
+      existing.talkSeconds = existing.billsec;
+      existing.durationSec = existing.billsec;
+      existing.durationSeconds = existing.billsec;
+
+      if (row.answer_time) existing.answeredAt = row.answer_time;
+      if (row.end_time) existing.endedAt = row.end_time;
+      if (row.hangup_cause) existing.hangupCause = row.hangup_cause;
+
+      const rawCost = Number(row.total_cost ?? row.cost ?? row.total_amount);
+      if (Number.isFinite(rawCost) && rawCost >= 0) {
+        existing.costInr = Number(rawCost.toFixed(2));
+        existing.callCost = existing.costInr;
+      }
+
+      if (existing.billsec <= 0 && !existing.answeredAt) {
+        existing.status = existing.direction === 'inbound' ? 'missed' : 'no_answer';
+        existing.recordingReady = false;
+        existing.recordingStatus = 'none';
+      } else if (existing.billsec > 0 && existing.status !== 'completed') {
+        existing.status = 'completed';
+      }
+
+      const recUrl = recMap.get(uid);
+      if (recUrl) {
+        existing.remoteRecordingUrl = recUrl;
+        if (existing.recordingStatus !== 'ready' && existing.recordingStatus !== 'invalid') {
+          existing.recordingStatus = 'processing';
+        }
+      }
+      updated += 1;
+    }
+
+    if (updated > 0) saveDatabase();
     return { synced: rows.length, updated };
   }
 
@@ -292,7 +580,7 @@ export class VobizProvider implements TelephonyProvider {
       await this.hangup(callUuid);
       return;
     }
-    const call = telephonyStore.calls.find((c) => c.callUuid === callUuid);
+    const call = telephonyStore.calls.find((c) => c.callUuid === callUuid || c.vobizCallUuid === callUuid);
     if (call) {
       call.supervisorMode = mode;
       this.io?.emit('call:updated', call);
@@ -364,39 +652,10 @@ export class VobizProvider implements TelephonyProvider {
       for (let page = 1; page <= 10; page += 1) {
         const data = await this.request<{
           total?: number;
-          per_page?: number;
-          page?: number;
           meta?: { next?: string | null };
-          items?: Array<{
-            number?: string;
-            e164?: string;
-            phone_number?: string;
-            did?: string;
-            alias?: string;
-            region?: string;
-            status?: string;
-            active?: boolean;
-          }>;
-          objects?: Array<{
-            number?: string;
-            e164?: string;
-            phone_number?: string;
-            did?: string;
-            alias?: string;
-            region?: string;
-            status?: string;
-            active?: boolean;
-          }>;
-          numbers?: Array<{
-            number?: string;
-            e164?: string;
-            phone_number?: string;
-            did?: string;
-            alias?: string;
-            region?: string;
-            status?: string;
-            active?: boolean;
-          }>;
+          items?: Array<{ number?: string; e164?: string; phone_number?: string; did?: string; alias?: string; region?: string; status?: string; active?: boolean }>;
+          objects?: Array<{ number?: string; e164?: string; phone_number?: string; did?: string; alias?: string; region?: string; status?: string; active?: boolean }>;
+          numbers?: Array<{ number?: string; e164?: string; phone_number?: string; did?: string; alias?: string; region?: string; status?: string; active?: boolean }>;
         }>(`/api/v1/Account/${this.authId}/Number/?page=${page}&per_page=${perPage}`);
         const list = data.items || data.objects || data.numbers || [];
         for (const n of list) {
@@ -416,7 +675,7 @@ export class VobizProvider implements TelephonyProvider {
         if (!data.meta?.next && list.length < perPage) break;
       }
     } catch {
-      // Fallback to env & stored numbers if VOBIZ Number API is unreachable
+      // Fallback to env & stored numbers if VOBIZ Number API is temporarily unreachable
     }
     const envNum = process.env.VOBIZ_CALLER_ID ? normalizeToE164(process.env.VOBIZ_CALLER_ID) : null;
     if (envNum && !byNumber.has(envNum)) {
@@ -432,9 +691,12 @@ export class VobizProvider implements TelephonyProvider {
   }
 
   async setupApplication(answerUrl: string, hangupUrl: string): Promise<{ applicationId: string; message: string }> {
-    const data = await this.request<{ app_id?: string }>(
-      `/api/v1/Account/${this.authId}/Application/`,
-      {
+    const apps = await this.listRemoteApplications().catch(() => []);
+    const existing = apps.find((a) => a.appName === 'Solvance-Voice-App');
+
+    let appId = existing?.appId || '';
+    if (appId) {
+      await this.request(`/api/v1/Account/${this.authId}/Application/${encodeURIComponent(appId)}/`, {
         method: 'POST',
         body: JSON.stringify({
           app_name: 'Solvance-Voice-App',
@@ -443,229 +705,178 @@ export class VobizProvider implements TelephonyProvider {
           hangup_url: hangupUrl,
           hangup_method: 'POST',
         }),
-      },
-    );
-    if (data.app_id) telephonyStore.applicationId = data.app_id;
+      });
+    } else {
+      const data = await this.request<{ app_id?: string }>(
+        `/api/v1/Account/${this.authId}/Application/`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            app_name: 'Solvance-Voice-App',
+            answer_url: answerUrl,
+            answer_method: 'POST',
+            hangup_url: hangupUrl,
+            hangup_method: 'POST',
+          }),
+        },
+      );
+      appId = data.app_id || '';
+    }
+
+    if (appId) {
+      telephonyStore.applicationId = appId;
+      // Attach any unlinked remote endpoints to Solvance-Voice-App so WebRTC calls route here
+      const remoteEps = await this.listRemoteEndpoints().catch(() => []);
+      for (const ep of remoteEps) {
+        if (!ep.applicationId || ep.applicationId === appId) {
+          await this.request(`/api/v1/Account/${this.authId}/Endpoint/${encodeURIComponent(ep.endpointId)}/`, {
+            method: 'POST',
+            body: JSON.stringify({ app_id: appId }),
+          }).catch(() => undefined);
+        }
+      }
+      saveDatabase();
+    }
     return {
       applicationId: telephonyStore.applicationId,
-      message: 'Vobiz Application configured. Attach your purchased DID to this app in console.vobiz.ai.',
+      message: 'Solvance-Voice-App configured & linked to VOBIZ endpoints.',
     };
+  }
+
+  async ensureVobizProvisioned(publicBaseUrl: string): Promise<void> {
+    if (!this.authId || !this.authToken) return;
+    const base = publicBaseUrl.replace(/\/$/, '');
+    const secret = process.env.VOBIZ_WEBHOOK_SECRET ? `/${process.env.VOBIZ_WEBHOOK_SECRET}` : '';
+
+    try {
+      if (base.startsWith('https://')) {
+        await this.setupApplication(
+          `${base}/webhooks/vobiz${secret}/answer`,
+          `${base}/webhooks/vobiz${secret}/hangup`,
+        );
+      }
+
+      const appId = telephonyStore.applicationId;
+      // Attach purchased DIDs to Solvance-Voice-App so inbound calls also route to webhooks
+      if (appId && appId !== 'app-solvance-main') {
+        const nums = await this.getPurchasedNumbers().catch(() => []);
+        for (const n of nums) {
+          const digits = n.number.replace(/\D/g, '');
+          if (digits) {
+            await this.request(`/api/v1/Account/${this.authId}/Number/${encodeURIComponent(digits)}/`, {
+              method: 'POST',
+              body: JSON.stringify({ app_id: appId }),
+            }).catch(() => undefined);
+          }
+        }
+      }
+
+      const realLocal = telephonyStore.endpoints.filter(
+        (e) => e.endpointId !== 'vobiz-ep-01' && !e.endpointId?.startsWith('mock-'),
+      );
+      if (realLocal.length === 0) {
+        const remoteEps = await this.listRemoteEndpoints().catch(() => []);
+        const reusable = remoteEps.find(
+          (e) => e.username.startsWith('solvance_sa') || e.username.startsWith('solvance'),
+        );
+        const generatedPass = `Sv#${Math.random().toString(36).slice(2, 10)}A1`;
+        if (reusable) {
+          await this.request(
+            `/api/v1/Account/${this.authId}/Endpoint/${encodeURIComponent(reusable.endpointId)}/`,
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                password: generatedPass,
+                ...(appId && appId !== 'app-solvance-main' ? { app_id: appId } : {}),
+              }),
+            },
+          );
+          telephonyStore.endpoints.push({
+            id: `ep-${Date.now()}`,
+            endpointId: reusable.endpointId,
+            username: reusable.username,
+            password: encryptSecret(generatedPass),
+            sipUri: reusable.sipUri,
+            agentId: 'usr-0',
+            agentName: 'Super Admin',
+            registered: false,
+            lastRegisteredAt: new Date().toISOString(),
+          });
+          saveDatabase();
+        } else {
+          const uname = `solvance_sa_${Date.now().toString().slice(-5)}`;
+          await this.createEndpoint(uname, generatedPass, 'usr-0', 'Super Admin').catch(() => undefined);
+        }
+      }
+      console.log('[Vobiz] Auto-provisioning complete (App + Endpoints + DIDs).');
+    } catch (err) {
+      console.warn('[Vobiz] Auto-provisioning skipped:', err instanceof Error ? err.message : err);
+    }
   }
 }
 
-export class MockProvider implements TelephonyProvider {
-  readonly mode = 'mock' as const;
-  private io?: SocketIOServer;
+export class UnconfiguredTelephonyProvider implements TelephonyProvider {
+  readonly mode = 'unconfigured' as const;
 
-  constructor(io?: SocketIOServer) {
-    this.io = io;
+  private fail(): never {
+    throw new Error('VOBIZ credentials (VOBIZ_AUTH_ID and VOBIZ_AUTH_TOKEN) are not configured.');
   }
 
-  async placeCall(input: PlaceCallInput): Promise<TelephonyCallRecord> {
-    telephonyStore.apiRequestsCount += 1;
-    const callUuid = `mock-uuid-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-    const record: TelephonyCallRecord = {
-      id: `tcall-${Date.now()}`,
-      callUuid,
-      direction: 'outbound',
-      from: input.from,
-      to: input.to,
-      maskedFrom: input.from,
-      maskedTo: maskPhoneNumber(input.to),
-      accountId: input.accountId,
-      accountNumber: input.accountNumber,
-      customerName: input.customerName || 'Dialed Customer',
-      overdueAmount: input.overdueAmount,
-      agentId: input.agentId,
-      agentName: input.agentName,
-      campaign: input.campaign,
-      status: 'ringing',
-      startedAt: new Date().toISOString(),
-      durationSec: 0,
-      billsec: 0,
-      costInr: 0,
-      recordingReady: false,
-      conferenceRoom: `conf-${callUuid}`,
-      supervisorMode: 'none',
-    };
-    telephonyStore.calls.unshift(record);
-    this.io?.emit('call:updated', record);
-
-    // Simulate customer answering after 1.5s in mock mode
-    setTimeout(() => {
-      const current = telephonyStore.calls.find((c) => c.callUuid === callUuid);
-      if (current && current.status === 'ringing') {
-        current.status = 'in-progress';
-        current.answeredAt = new Date().toISOString();
-        this.io?.emit('call:updated', current);
-      }
-    }, 1500);
-
-    return record;
+  async placeCall(): Promise<TelephonyCallRecord> {
+    return this.fail();
   }
-
-  async hangup(callUuid: string): Promise<void> {
-    const call = telephonyStore.calls.find((c) => c.callUuid === callUuid);
-    if (!call) return;
-    const endedAt = new Date();
-    const startMs = call.answeredAt ? Date.parse(call.answeredAt) : Date.parse(call.startedAt);
-    const dur = Math.max(1, Math.round((endedAt.getTime() - startMs) / 1000));
-    call.status = 'completed';
-    call.endedAt = endedAt.toISOString();
-    call.durationSec = dur;
-    call.billsec = dur;
-    call.costInr = Number(((dur / 60) * 0.45).toFixed(2));
-    call.hangupCause = 'NORMAL_CLEARING';
-    call.mosScore = 4.4;
-    this.io?.emit('call:ended', call);
-
-    // Recording is compulsory for all calls
-    telephonyStore.compliance.recordingEnabled = true;
-    setTimeout(() => {
-      call.recordingReady = true;
-      call.recordingUrl = `/api/telephony/recordings/${call.callUuid}/stream`;
-      this.io?.emit('call:recording_ready', {
-        callUuid: call.callUuid,
-        recordingUrl: call.recordingUrl,
-      });
-    }, 600);
+  async hangup(): Promise<void> {}
+  async hold(): Promise<void> {}
+  async transfer(): Promise<void> {
+    return this.fail();
   }
-
-  async hold(callUuid: string, onHold: boolean): Promise<void> {
-    const call = telephonyStore.calls.find((c) => c.callUuid === callUuid);
-    if (call && (call.status === 'in-progress' || call.status === 'on-hold')) {
-      call.status = onHold ? 'on-hold' : 'in-progress';
-      this.io?.emit('call:updated', call);
-    }
+  async sendDigits(): Promise<void> {
+    return this.fail();
   }
-
-  async transfer(callUuid: string, target: string, mode: 'blind' | 'attended'): Promise<void> {
-    const call = telephonyStore.calls.find((c) => c.callUuid === callUuid);
-    if (!call) return;
-    call.wrapUpNotes = `${call.wrapUpNotes ? `${call.wrapUpNotes} | ` : ''}Transferred (${mode}) to ${target}`;
-    if (mode === 'blind') {
-      await this.hangup(callUuid);
-    } else {
-      this.io?.emit('call:updated', call);
-    }
+  async getRecording(): Promise<{ url?: string; ready: boolean }> {
+    return { ready: false };
   }
-
-  async sendDigits(_callUuid: string, _digits: string): Promise<void> {
-    // Simulated DTMF tone dispatch
-  }
-
-  async getRecording(callUuid: string): Promise<{ url?: string; ready: boolean }> {
-    const call = telephonyStore.calls.find(
-      (c) => c.callUuid === callUuid || c.vobizCallUuid === callUuid,
-    );
-    return { url: call?.recordingUrl, ready: Boolean(call?.recordingReady) };
-  }
-
   async listCalls(): Promise<TelephonyCallRecord[]> {
     return telephonyStore.calls;
   }
-
-  async createEndpoint(
-    username: string,
-    password: string,
-    agentId: string,
-    agentName: string,
-  ): Promise<SipEndpoint> {
-    const ep: SipEndpoint = {
-      id: `ep-${Date.now()}`,
-      endpointId: `mock-ep-${Date.now()}`,
-      username,
-      password: encryptSecret(password),
-      sipUri: `sip:${username}@registrar.vobiz.ai`,
-      agentId,
-      agentName,
-      registered: true,
-      lastRegisteredAt: new Date().toISOString(),
-    };
-    telephonyStore.endpoints.push(ep);
-    return ep;
+  async createEndpoint(): Promise<SipEndpoint> {
+    return this.fail();
   }
-
-  async deleteEndpoint(endpointId: string): Promise<void> {
-    const idx = telephonyStore.endpoints.findIndex((e) => e.endpointId === endpointId || e.id === endpointId);
-    if (idx !== -1) telephonyStore.endpoints.splice(idx, 1);
+  async deleteEndpoint(): Promise<void> {
+    return this.fail();
   }
-
   async testConnection(): Promise<{ ok: boolean; message: string; latencyMs: number }> {
-    return { ok: true, message: 'MockProvider active (simulated Vobiz cloud)', latencyMs: 12 };
+    return { ok: false, message: 'VOBIZ_AUTH_ID and VOBIZ_AUTH_TOKEN are missing in environment.', latencyMs: 0 };
   }
-
   async syncCdrs(): Promise<{ synced: number; updated: number }> {
-    return { synced: telephonyStore.calls.length, updated: 0 };
+    return { synced: 0, updated: 0 };
   }
-
-  async supervisorControl(
-    callUuid: string,
-    mode: 'listen' | 'whisper' | 'barge' | 'force-end',
-  ): Promise<void> {
-    if (mode === 'force-end') {
-      await this.hangup(callUuid);
-      return;
-    }
-    const call = telephonyStore.calls.find((c) => c.callUuid === callUuid);
-    if (call) {
-      call.supervisorMode = mode;
-      this.io?.emit('call:updated', call);
-    }
-  }
-
-  async getAccountBalance(currency = 'INR'): Promise<AccountBalanceDetails> {
+  async supervisorControl(): Promise<void> {}
+  async getAccountBalance(): Promise<AccountBalanceDetails> {
     return {
-      balanceInr: telephonyStore.walletBalanceInr,
-      availableBalance: telephonyStore.walletBalanceInr,
+      balanceInr: 0,
+      availableBalance: 0,
       reservedFunds: 0,
       promotionalBalance: 0,
-      currency,
+      currency: 'INR',
       lowBalanceThreshold: telephonyStore.compliance.lowWalletWarningInr,
-      status: 'active',
-      accountName: 'Mock Vobiz Prepaid',
+      status: 'unconfigured',
     };
   }
-
   async getTransactions(): Promise<VobizTransaction[]> {
-    return telephonyStore.calls
-      .filter((c) => c.costInr > 0)
-      .slice(0, 50)
-      .map((c) => ({
-        id: `tx-${c.id}`,
-        type: 'debit',
-        amount: c.costInr,
-        currency: 'INR',
-        description: `Voice call to ${c.maskedTo} (${c.durationSec}s)`,
-        reference: `cdr:${c.callUuid}`,
-        referenceType: 'cdr',
-        status: 'completed',
-        createdAt: c.endedAt || c.startedAt,
-      }));
+    return [];
   }
-
   async getPurchasedNumbers(): Promise<Array<{ number: string; alias?: string; region?: string; active: boolean }>> {
-    const nums = new Set<string>(['+917965862088', '+918064272029', '+918064272030', '+918064272031', '+918064272032', '+918064272033']);
-    const envNum = process.env.VOBIZ_CALLER_ID ? normalizeToE164(process.env.VOBIZ_CALLER_ID) : null;
-    if (envNum) nums.add(envNum);
-    telephonyStore.numbers.forEach((n) => {
-      const norm = normalizeToE164(n.number);
-      if (norm) nums.add(norm);
-    });
-    return Array.from(nums).map((number) => ({ number, active: true }));
+    return [];
   }
-
-  async setupApplication(answerUrl: string, _hangupUrl: string): Promise<{ applicationId: string; message: string }> {
-    return {
-      applicationId: telephonyStore.applicationId,
-      message: `Mock Application linked to ${answerUrl}`,
-    };
+  async setupApplication(): Promise<{ applicationId: string; message: string }> {
+    return this.fail();
   }
 }
 
 export function createTelephonyProvider(io?: SocketIOServer): TelephonyProvider {
-  if (process.env.TELEPHONY_PROVIDER === 'vobiz') {
+  if (process.env.VOBIZ_AUTH_ID && process.env.VOBIZ_AUTH_TOKEN) {
     return new VobizProvider(io);
   }
-  return new MockProvider(io);
+  return new UnconfiguredTelephonyProvider();
 }

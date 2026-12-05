@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -22,6 +22,7 @@ export function LoginPage() {
   const setAuth = useAuthStore((s) => s.setAuth);
   const { addToast, setAppearance } = useUIStore();
   const [serverError, setServerError] = useState<string | null>(null);
+  const [slowWakeBanner, setSlowWakeBanner] = useState(false);
 
   const {
     register,
@@ -36,6 +37,15 @@ export function LoginPage() {
 
   const emailVal = watch('email');
   const passwordVal = watch('password');
+
+  useEffect(() => {
+    if (!isSubmitting) {
+      setSlowWakeBanner(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlowWakeBanner(true), 2000);
+    return () => clearTimeout(timer);
+  }, [isSubmitting]);
 
   const onSubmit = async (values: LoginFormValues) => {
     setServerError(null);
@@ -126,6 +136,11 @@ export function LoginPage() {
               <Lock className="h-4 w-4" />
               {isSubmitting ? 'Signing in...' : 'Sign in'}
             </Button>
+            {slowWakeBanner && (
+              <p className="text-center text-[11px] text-navy-600">
+                Connecting to Solvance server (cold-start wake may take up to 20s)...
+              </p>
+            )}
           </form>
 
           <div className="mt-6 border-t border-border pt-4">

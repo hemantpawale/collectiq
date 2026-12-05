@@ -244,7 +244,11 @@ export function applySnapshotToMemory(db: PersistedDatabase): void {
 
   if (db.preserved.telephonyConfig) {
     telephonyStore.numbers = db.preserved.telephonyConfig.numbers || telephonyStore.numbers;
-    telephonyStore.endpoints = db.preserved.telephonyConfig.endpoints || [];
+    const savedEndpoints = (db.preserved.telephonyConfig.endpoints || []).filter(
+      (ep) => ep.endpointId !== 'vobiz-ep-01' && !ep.endpointId?.startsWith('mock-'),
+    );
+    telephonyStore.endpoints =
+      savedEndpoints.length > 0 ? savedEndpoints : telephonyStore.endpoints;
     telephonyStore.compliance = db.preserved.telephonyConfig.compliance || telephonyStore.compliance;
     telephonyStore.dndList = new Set(db.preserved.telephonyConfig.dndList || []);
     telephonyStore.applicationId = db.preserved.telephonyConfig.applicationId || telephonyStore.applicationId;
