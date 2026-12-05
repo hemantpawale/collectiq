@@ -354,6 +354,17 @@ function countEmployeeSeatsUsed(agencyId: string): number {
   ).length;
 }
 
+function generateNextAgencyId(): string {
+  let maxNum = 0;
+  for (const a of mockDb.agencies) {
+    const match = /^Agency(\d+)$/i.exec(a.id);
+    if (match) {
+      maxNum = Math.max(maxNum, Number(match[1]));
+    }
+  }
+  return `Agency${String(maxNum + 1).padStart(3, '0')}`;
+}
+
 router.get('/admin/agencies', authenticate, requireRole('Super Admin', 'Agency Admin', 'Admin', 'Manager'), (req: AuthedRequest, res) => {
   const isSuper = isSuperAdminRole(req.user?.role);
   const currentUser = mockDb.users.find((u) => u.id === req.user?.sub);
@@ -425,7 +436,7 @@ router.post('/admin/agencies', authenticate, requireRole('Super Admin'), (req: A
   const now = new Date().toISOString();
   const effectiveSeats = selectedPlan ? selectedPlan.maxEmployeeSeats : parsed.data.maxSeats;
   const agency = {
-    id: `ag-${Date.now()}`,
+    id: generateNextAgencyId(),
     agencyName: cleanName,
     registrationNumber: parsed.data.registrationNumber ? sanitizeString(parsed.data.registrationNumber) : undefined,
     contactEmail: sanitizeString(parsed.data.contactEmail),
@@ -640,7 +651,7 @@ router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), as
   const now = new Date().toISOString();
   const effectiveSeats = selectedPlan ? selectedPlan.maxEmployeeSeats : parsed.data.maxSeats;
   const agency = {
-    id: `ag-${Date.now()}`,
+    id: generateNextAgencyId(),
     agencyName: cleanName,
     registrationNumber: parsed.data.registrationNumber ? sanitizeString(parsed.data.registrationNumber) : undefined,
     contactEmail: sanitizeString(contactEmail),
@@ -962,7 +973,7 @@ router.post('/superadmin/agencies/onboard-full', authenticate, requireRole('Supe
   const actorId = req.user?.sub || 'usr-0';
 
   const agency = {
-    id: `ag-${Date.now()}`,
+    id: generateNextAgencyId(),
     agencyName: cleanName,
     registrationNumber: parsed.data.registrationNumber ? sanitizeString(parsed.data.registrationNumber) : undefined,
     contactEmail: sanitizeString(contactEmail),
