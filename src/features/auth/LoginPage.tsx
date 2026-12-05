@@ -128,6 +128,7 @@ export function LoginPage() {
             </p>
             <div className="grid grid-cols-2 gap-2">
               {[
+                { label: 'Super Admin', email: 'superadmin@demo.com' },
                 { label: 'Admin', email: 'admin@demo.com' },
                 { label: 'Manager', email: 'manager@demo.com' },
                 { label: 'Agent', email: 'agent@demo.com' },
