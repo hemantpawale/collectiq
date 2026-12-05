@@ -57,6 +57,8 @@ export interface Agency {
   updatedAt: string;
   usedSeats?: number;
   assignedNumbersCount?: number;
+  totalCalls?: number;
+  totalCreditsUsed?: number;
   primaryAdmin?: { id: string; name: string; email: string; assignedDid?: string | null } | null;
   subscription?: AgencySubscriptionSummary | null;
 }

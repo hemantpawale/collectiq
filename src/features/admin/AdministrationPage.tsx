@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  BarChart2,
   Building2,
   Crown,
+  Download,
   Eye,
   History,
   KeyRound,
@@ -17,6 +19,7 @@ import {
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge, Button, Card, ConfirmDialog, EmptyState } from '@/components/ui/Primitives';
 import { apiFetch } from '@/services/api';
+import { exportToCsv } from '@/lib/utils';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useUIStore } from '@/store/useUIStore';
 import {
@@ -61,6 +64,9 @@ export function AdministrationPage() {
   >([]);
   const [selectedAgencyId, setSelectedAgencyId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<'subscription' | 'employees' | 'audit'>('employees');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended'>('all');
+  const [sortBy, setSortBy] = useState<'newest' | 'name' | 'seats'>('newest');
+  const [showStats, setShowStats] = useState(false);
 
   const [showSubModal, setShowSubModal] = useState(false);
   const [subForm, setSubForm] = useState({
@@ -200,6 +206,23 @@ export function AdministrationPage() {
     () => agencies.find((a) => a.id === selectedAgencyId) || null,
     [agencies, selectedAgencyId],
   );
+
+  const visibleAgencies = useMemo(() => {
+    const filtered = agencies.filter((a) => statusFilter === 'all' || a.status === statusFilter);
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'name') return a.agencyName.localeCompare(b.agencyName);
+      if (sortBy === 'seats') return (b.usedSeats ?? 0) - (a.usedSeats ?? 0);
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+  }, [agencies, statusFilter, sortBy]);
+
+  const adminStats = useMemo(() => {
+    const totalEmployees = agencies.reduce((s, a) => s + (a.usedSeats ?? 0), 0);
+    const totalCalls = agencies.reduce((s, a) => s + (a.totalCalls ?? 0), 0);
+    const totalCredits = agencies.reduce((s, a) => s + (a.totalCreditsUsed ?? 0), 0);
+    const activeSubs = agencies.filter((a) => a.subscription?.subscriptionStatus === 'active').length;
+    return { totalEmployees, totalCalls, totalCredits, activeSubs };
+  }, [agencies]);
 
   const primaryAdminUser = useMemo(() => {
     return (
@@ -509,35 +532,113 @@ export function AdministrationPage() {
 
       {/* ── MASTER VIEW: AUTHORIZED RECOVERY AGENCIES TABLE ── */}
       {!selectedAgency && (
-        <Card className="p-5">
-          {agencies.length === 0 ? (
-            <EmptyState
-              title="0 Agencies"
-              description="No agencies onboarded yet. Click '+ Onboard New Agency' to add your first agency."
-              action={
-                <Button onClick={() => setShowOnboardModal(true)}>
-                  <Plus className="h-4 w-4" /> Onboard New Agency
-                </Button>
-              }
-            />
-          ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-border text-text-muted">
-                  <th className="py-2.5 pr-3 font-medium">Agency ID</th>
-                  <th className="py-2.5 pr-3 font-medium">Agency Name &amp; Reg No.</th>
-                  <th className="py-2.5 pr-3 font-medium">Primary Agency Admin</th>
-                  <th className="py-2.5 pr-3 font-medium">Subscription Plan</th>
-                  <th className="py-2.5 pr-3 font-medium">Contact Phone</th>
-                  <th className="py-2.5 pr-3 font-medium">Seats (Used / Max)</th>
-                  <th className="py-2.5 pr-3 font-medium">Assigned DIDs</th>
-                  <th className="py-2.5 pr-3 font-medium">Status</th>
-                  <th className="py-2.5 text-right font-medium">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {agencies.map((ag) => (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'suspended')}
+                aria-label="Filter agencies by status"
+                className="min-h-[36px] rounded-control border border-border bg-bg-surface px-3 text-xs"
+              >
+                <option value="all">Filter: All Statuses</option>
+                <option value="active">Active Only</option>
+                <option value="suspended">Suspended Only</option>
+              </select>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as 'newest' | 'name' | 'seats')}
+                aria-label="Sort agencies"
+                className="min-h-[36px] rounded-control border border-border bg-bg-surface px-3 text-xs"
+              >
+                <option value="newest">Sort: Newest</option>
+                <option value="name">Sort: Agency Name</option>
+                <option value="seats">Sort: Most Seats</option>
+              </select>
+              <Button
+                size="sm"
+                variant={showStats ? 'primary' : 'outline'}
+                onClick={() => setShowStats((v) => !v)}
+              >
+                <BarChart2 className="h-3.5 w-3.5" /> Show Statistics
+              </Button>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={visibleAgencies.length === 0}
+              onClick={() => {
+                const rows = visibleAgencies.map((a) => ({
+                  AgencyID: a.id,
+                  AgencyName: a.agencyName,
+                  PrimaryAdmin: a.primaryAdmin?.email || 'None',
+                  Plan: a.subscription?.planName || 'None',
+                  ContactPhone: a.contactPhone,
+                  UsedSeats: a.usedSeats ?? 0,
+                  MaxSeats: a.maxSeats,
+                  AssignedDIDs: a.assignedNumbersCount ?? 0,
+                  Status: a.status,
+                }));
+                exportToCsv(rows, 'solvance-agencies');
+                addToast({ title: 'Agencies exported to CSV', variant: 'success' });
+              }}
+            >
+              <Download className="h-3.5 w-3.5" /> Export
+            </Button>
+          </div>
+
+          {showStats && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <Card className="p-4">
+                <p className="text-xs font-medium text-text-muted">Total Agencies</p>
+                <p className="mt-1 text-2xl font-bold text-text">{agencies.length}</p>
+              </Card>
+              <Card className="p-4">
+                <p className="text-xs font-medium text-text-muted">Total Employees</p>
+                <p className="mt-1 text-2xl font-bold text-text">{adminStats.totalEmployees}</p>
+              </Card>
+              <Card className="p-4">
+                <p className="text-xs font-medium text-text-muted">Total Calls &amp; Credits Used</p>
+                <p className="mt-1 text-2xl font-bold text-text">
+                  {adminStats.totalCalls} • ₹{adminStats.totalCredits.toFixed(2)}
+                </p>
+              </Card>
+              <Card className="p-4">
+                <p className="text-xs font-medium text-text-muted">Active Subscriptions</p>
+                <p className="mt-1 text-2xl font-bold text-primary">{adminStats.activeSubs}</p>
+              </Card>
+            </div>
+          )}
+
+          <Card className="p-5">
+            {visibleAgencies.length === 0 ? (
+              <EmptyState
+                title="0 Agencies"
+                description="No agencies onboarded yet. Click '+ Onboard New Agency' to add your first agency."
+                action={
+                  <Button onClick={() => setShowOnboardModal(true)}>
+                    <Plus className="h-4 w-4" /> Onboard New Agency
+                  </Button>
+                }
+              />
+            ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-border text-text-muted">
+                    <th className="py-2.5 pr-3 font-medium">Agency ID</th>
+                    <th className="py-2.5 pr-3 font-medium">Agency Name &amp; Reg No.</th>
+                    <th className="py-2.5 pr-3 font-medium">Primary Agency Admin</th>
+                    <th className="py-2.5 pr-3 font-medium">Subscription Plan</th>
+                    <th className="py-2.5 pr-3 font-medium">Contact Phone</th>
+                    <th className="py-2.5 pr-3 font-medium">Seats (Used / Max)</th>
+                    <th className="py-2.5 pr-3 font-medium">Assigned DIDs</th>
+                    <th className="py-2.5 pr-3 font-medium">Status</th>
+                    <th className="py-2.5 text-right font-medium">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {visibleAgencies.map((ag) => (
                   <tr key={ag.id} className="hover:bg-bg-muted/40">
                     <td className="py-3 pr-3 font-mono">
                       <button
@@ -655,6 +756,7 @@ export function AdministrationPage() {
           </div>
           )}
         </Card>
+        </div>
       )}
 
       {/* ── DETAIL VIEW: SELECTED AGENCY ── */}

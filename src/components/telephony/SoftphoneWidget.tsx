@@ -547,7 +547,13 @@ export function SoftphoneWidget() {
                     sipStatus === 'registered' ? 'bg-emerald-400' : 'bg-amber-400'
                   }`}
                 />
-                {sipStatus === 'registered' ? 'Ready' : 'Standby'}
+                {activeCall
+                  ? activeCall.status === 'ringing' || activeCall.status === 'initiating'
+                    ? 'Ringing'
+                    : 'Connected'
+                  : sipStatus === 'registered'
+                    ? 'Standby'
+                    : 'Connecting'}
               </span>
               <button
                 type="button"

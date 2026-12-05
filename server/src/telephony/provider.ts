@@ -373,7 +373,6 @@ export class VobizProvider implements TelephonyProvider {
     const fallback = new Set<string>();
     const envNum = process.env.VOBIZ_CALLER_ID ? normalizeToE164(process.env.VOBIZ_CALLER_ID) : null;
     if (envNum) fallback.add(envNum);
-    fallback.add('+917965862088');
     telephonyStore.numbers.forEach((n) => {
       const norm = normalizeToE164(n.number);
       if (norm) fallback.add(norm);

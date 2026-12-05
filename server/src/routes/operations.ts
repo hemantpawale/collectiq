@@ -7,6 +7,7 @@ import { CredentialAuditAction } from '../types.ts';
 import { telephonyStore } from '../telephony/store.ts';
 import { canAccessCallRecord } from '../telephony/access.ts';
 import { normalizeToE164 } from '../telephony/phone.ts';
+import { createTelephonyProvider } from '../telephony/provider.ts';
 import {
   authenticate,
   AuthedRequest,
@@ -17,6 +18,20 @@ import {
 import { isSimulatorEnabled, setSimulatorEnabled } from '../socket/realtime.ts';
 
 const router = Router();
+
+async function assertVobizOwnership(phoneE164: string): Promise<string | null> {
+  if (process.env.TELEPHONY_PROVIDER !== 'vobiz') return null;
+  try {
+    const prov = createTelephonyProvider();
+    const owned = await prov.getPurchasedNumbers();
+    if (owned.length > 0 && !owned.some((n) => n.number === phoneE164)) {
+      return `Number ${phoneE164} is not owned by this VOBIZ account`;
+    }
+  } catch {
+    // Allow if VOBIZ API is temporarily unreachable
+  }
+  return null;
+}
 
 // Agent detail
 router.get('/agents/:id', authenticate, (req, res) => {
@@ -346,10 +361,20 @@ router.get('/admin/agencies', authenticate, requireRole('Super Admin', 'Agency A
           (n) => n.assignedUserId === primaryAdminUser.id && n.agencyId === a.id && n.status === 'active',
         )?.phoneNumber || null
       : null;
+    const subSummary = buildAgencySubscriptionSummary(a.id);
+    const agencyUserIds = new Set(mockDb.users.filter((u) => u.agencyId === a.id).map((u) => u.id));
+    const agencyCalls = telephonyStore.calls.filter(
+      (c) =>
+        c.agencyId === a.id ||
+        (c.userId && agencyUserIds.has(c.userId)) ||
+        (c.agentId && agencyUserIds.has(c.agentId)),
+    );
     return {
       ...a,
       usedSeats: mockDb.users.filter((u) => u.agencyId === a.id && u.active).length,
       assignedNumbersCount: mockDb.assignedNumbers.filter((n) => n.agencyId === a.id && n.status === 'active').length,
+      totalCalls: agencyCalls.length,
+      totalCreditsUsed: subSummary?.creditsUsed ?? Number(agencyCalls.reduce((s, c) => s + (c.callCost ?? c.costInr ?? 0), 0).toFixed(2)),
       primaryAdmin: primaryAdminUser
         ? {
             id: primaryAdminUser.id,
@@ -358,7 +383,7 @@ router.get('/admin/agencies', authenticate, requireRole('Super Admin', 'Agency A
             assignedDid: primaryAdminDid,
           }
         : null,
-      subscription: buildAgencySubscriptionSummary(a.id),
+      subscription: subSummary,
     };
   });
 
@@ -435,7 +460,7 @@ router.post('/admin/agencies', authenticate, requireRole('Super Admin'), (req: A
   res.status(201).json({ agency: { ...agency, usedSeats: 0, assignedNumbersCount: 0 } });
 });
 
-router.patch('/admin/agencies/:id', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
+router.patch('/admin/agencies/:id', authenticate, requireRole('Super Admin'), async (req: AuthedRequest, res) => {
   const agency = mockDb.agencies.find((a) => a.id === req.params.id);
   if (!agency) {
     res.status(404).json({ error: 'Agency not found' });
@@ -474,6 +499,16 @@ router.patch('/admin/agencies/:id', authenticate, requireRole('Super Admin'), (r
     );
     if (primaryAdminUser) {
       const rawDid = String(req.body.assignedDid || '').trim();
+      if (rawDid) {
+        const norm = normalizeToE164(rawDid);
+        if (norm) {
+          const ownErr = await assertVobizOwnership(norm);
+          if (ownErr) {
+            res.status(400).json({ error: ownErr });
+            return;
+          }
+        }
+      }
       const syncRes = syncUserAssignedNumber(
         primaryAdminUser.id,
         agency.id,
@@ -523,7 +558,7 @@ const onboardAgencySchema = z.object({
 });
 
 // ── Super Admin: Onboard Agency + Primary Agency Admin + Atomic DID Linkage ──
-router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
+router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), async (req: AuthedRequest, res) => {
   const parsed = onboardAgencySchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid agency details' });
@@ -568,6 +603,11 @@ router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), (r
     );
     if (conflict) {
       res.status(409).json({ error: `Calling DID ${norm} is already actively assigned to another agency user` });
+      return;
+    }
+    const ownErr = await assertVobizOwnership(norm);
+    if (ownErr) {
+      res.status(400).json({ error: ownErr });
       return;
     }
     normalizedDid = norm;
@@ -1383,7 +1423,7 @@ const createAssignedNumberSchema = z.object({
   assignedUserId: z.string().nullable().optional(),
 });
 
-router.post('/admin/assigned-numbers', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
+router.post('/admin/assigned-numbers', authenticate, requireRole('Super Admin'), async (req: AuthedRequest, res) => {
   const parsed = createAssignedNumberSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid assigned number details' });
@@ -1392,6 +1432,11 @@ router.post('/admin/assigned-numbers', authenticate, requireRole('Super Admin'),
   const norm = normalizeToE164(parsed.data.phoneNumber);
   if (!norm) {
     res.status(400).json({ error: 'Invalid phone number (use 10-digit or E.164 format)' });
+    return;
+  }
+  const ownErr = await assertVobizOwnership(norm);
+  if (ownErr) {
+    res.status(400).json({ error: ownErr });
     return;
   }
   if (mockDb.assignedNumbers.some((n) => n.phoneNumber === norm)) {
