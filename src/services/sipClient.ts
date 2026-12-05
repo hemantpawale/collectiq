@@ -3,6 +3,49 @@ import { Registerer, RegistererState, UserAgent } from 'sip.js';
 let activeUa: UserAgent | null = null;
 let activeRegisterer: Registerer | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let activeLocalStream: MediaStream | null = null;
+
+export async function acquireSelectedMicStream(deviceId?: string): Promise<MediaStream | null> {
+  if (!navigator.mediaDevices?.getUserMedia) return null;
+  stopLocalMediaStream();
+  try {
+    const constraints: MediaStreamConstraints = {
+      audio: deviceId ? { deviceId: { exact: deviceId } } : true,
+    };
+    activeLocalStream = await navigator.mediaDevices.getUserMedia(constraints);
+    return activeLocalStream;
+  } catch {
+    // Fallback to default audio input if saved device was unplugged (OverconstrainedError)
+    try {
+      activeLocalStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      return activeLocalStream;
+    } catch {
+      return null;
+    }
+  }
+}
+
+export function stopLocalMediaStream(): void {
+  if (activeLocalStream) {
+    activeLocalStream.getTracks().forEach((t) => t.stop());
+    activeLocalStream = null;
+  }
+}
+
+export async function applyAudioOutputDevice(
+  audioEl: HTMLAudioElement | null,
+  deviceId?: string,
+): Promise<void> {
+  if (!audioEl) return;
+  const sinkCapable = audioEl as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
+  if (typeof sinkCapable.setSinkId === 'function') {
+    try {
+      await sinkCapable.setSinkId(deviceId || 'default');
+    } catch {
+      // Safe fallback if browser blocks or does not support selected sinkId
+    }
+  }
+}
 
 export async function startSipRegistration(params: {
   wssUrl: string;
@@ -73,6 +116,7 @@ export function stopSipRegistration(): void {
   } catch {
     // ignore cleanup errors
   }
+  stopLocalMediaStream();
   activeRegisterer = null;
   activeUa = null;
 }

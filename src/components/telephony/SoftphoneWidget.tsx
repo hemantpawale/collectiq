@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Grid3X3,
   Lock,
@@ -18,7 +18,14 @@ import {
 import { Badge, Button, Card } from '@/components/ui/Primitives';
 import { apiFetch } from '@/services/api';
 import { getSocket } from '@/services/socket';
-import { playRingtoneBeep, startSipRegistration, stopSipRegistration } from '@/services/sipClient';
+import {
+  acquireSelectedMicStream,
+  applyAudioOutputDevice,
+  playRingtoneBeep,
+  startSipRegistration,
+  stopLocalMediaStream,
+  stopSipRegistration,
+} from '@/services/sipClient';
 import { TelephonyCall, useTelephonyStore, VobizNumberOption } from '@/store/useTelephonyStore';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useUIStore } from '@/store/useUIStore';
@@ -38,6 +45,9 @@ const DIAL_KEYS: { digit: string; sub?: string }[] = [
   { digit: '0', sub: '+' },
   { digit: '#' },
 ];
+
+const MIC_STORAGE_KEY = 'solvance_mic_device_id';
+const SPEAKER_STORAGE_KEY = 'solvance_speaker_device_id';
 
 export function SoftphoneWidget() {
   const token = useAuthStore((s) => s.token);
@@ -81,8 +91,34 @@ export function SoftphoneWidget() {
   const [transferMode, setTransferMode] = useState<'blind' | 'attended'>('blind');
   const [elapsedSec, setElapsedSec] = useState(0);
   const [quickNote, setQuickNote] = useState('');
-  const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
-  const [selectedMic, setSelectedMic] = useState('');
+  const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
+  const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedMic, setSelectedMic] = useState(() => localStorage.getItem(MIC_STORAGE_KEY) || '');
+  const [selectedSpeaker, setSelectedSpeaker] = useState(
+    () => localStorage.getItem(SPEAKER_STORAGE_KEY) || '',
+  );
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const refreshAudioDevices = useCallback(async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const devs = await navigator.mediaDevices.enumerateDevices();
+      const inputs = devs.filter((d) => d.kind === 'audioinput');
+      const outputs = devs.filter((d) => d.kind === 'audiooutput');
+      setInputDevices(inputs);
+      setOutputDevices(outputs);
+      setSelectedMic((prev) => {
+        if (prev && inputs.some((d) => d.deviceId === prev)) return prev;
+        return inputs[0]?.deviceId || '';
+      });
+      setSelectedSpeaker((prev) => {
+        if (prev && outputs.some((d) => d.deviceId === prev)) return prev;
+        return outputs[0]?.deviceId || '';
+      });
+    } catch {
+      // ignore enumeration errors
+    }
+  }, []);
 
   // Wrap-up state
   const [wrapDisp, setWrapDisp] = useState('PTP');
@@ -142,16 +178,7 @@ export function SoftphoneWidget() {
         // ignore init failure
       }
 
-      if (navigator.mediaDevices?.enumerateDevices) {
-        try {
-          const devs = await navigator.mediaDevices.enumerateDevices();
-          if (mounted) {
-            setAudioDevices(devs.filter((d) => d.kind === 'audioinput'));
-          }
-        } catch {
-          // ignore
-        }
-      }
+      await refreshAudioDevices();
       if (navigator.permissions?.query) {
         try {
           const res = await navigator.permissions.query({ name: 'microphone' as PermissionName });
@@ -165,11 +192,27 @@ export function SoftphoneWidget() {
     };
 
     void init();
+    const mediaDevices = navigator.mediaDevices;
+    const handleDeviceChange = () => {
+      void refreshAudioDevices();
+    };
+    mediaDevices?.addEventListener?.('devicechange', handleDeviceChange);
     return () => {
       mounted = false;
+      mediaDevices?.removeEventListener?.('devicechange', handleDeviceChange);
       stopSipRegistration();
     };
-  }, [token, setConfig, setSipStatus, setActiveCall, setSoftphoneOpen, setCallStatusOverride, setMicPermission]);
+  }, [token, refreshAudioDevices, setConfig, setSipStatus, setActiveCall, setSoftphoneOpen, setCallStatusOverride, setMicPermission]);
+
+  useEffect(() => {
+    void applyAudioOutputDevice(remoteAudioRef.current, selectedSpeaker || undefined);
+  }, [selectedSpeaker, activeCall]);
+
+  useEffect(() => {
+    if (!activeCall) {
+      stopLocalMediaStream();
+    }
+  }, [activeCall]);
 
   // Socket.IO telephony events
   useEffect(() => {
@@ -241,6 +284,7 @@ export function SoftphoneWidget() {
   const handleDial = async () => {
     setDialError(null);
     try {
+      await acquireSelectedMicStream(selectedMic || undefined);
       await dialOutbound({ to: dialInput });
     } catch (err) {
       setDialError(err instanceof Error ? err.message : 'Call blocked');
@@ -371,7 +415,10 @@ export function SoftphoneWidget() {
             <Button
               variant="primary"
               className="flex-1"
-              onClick={() => void answerIncomingCall()}
+              onClick={async () => {
+                await acquireSelectedMicStream(selectedMic || undefined);
+                await answerIncomingCall();
+              }}
             >
               <Phone className="h-4 w-4" />
               Answer
@@ -744,23 +791,58 @@ export function SoftphoneWidget() {
                   ))}
                 </div>
 
-                {audioDevices.length > 0 && (
-                  <div className="flex items-center gap-1.5 text-[11px] text-text-muted">
-                    <Volume2 className="h-3.5 w-3.5 shrink-0" />
+                <div className="grid grid-cols-2 gap-1.5 text-[11px] text-text-muted">
+                  <div className="flex items-center gap-1 rounded border border-border bg-bg-muted px-2 py-1">
+                    <Mic className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
                     <select
-                      aria-label="Audio input device"
+                      aria-label="Microphone input device"
                       value={selectedMic}
-                      onChange={(e) => setSelectedMic(e.target.value)}
-                      className="w-full truncate rounded border border-border bg-bg-muted px-2 py-1 text-[11px] text-text"
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSelectedMic(val);
+                        localStorage.setItem(MIC_STORAGE_KEY, val);
+                        if (activeCall) {
+                          void acquireSelectedMicStream(val || undefined);
+                        }
+                      }}
+                      className="w-full truncate bg-transparent text-[11px] text-text focus:outline-none"
                     >
-                      {audioDevices.map((d, i) => (
-                        <option key={d.deviceId || i} value={d.deviceId}>
-                          {d.label || `Microphone ${i + 1}`}
-                        </option>
-                      ))}
+                      {inputDevices.length === 0 ? (
+                        <option value="">Default Microphone</option>
+                      ) : (
+                        inputDevices.map((d, i) => (
+                          <option key={d.deviceId || i} value={d.deviceId}>
+                            {d.label || `Microphone ${i + 1}`}
+                          </option>
+                        ))
+                      )}
                     </select>
                   </div>
-                )}
+                  <div className="flex items-center gap-1 rounded border border-border bg-bg-muted px-2 py-1">
+                    <Volume2 className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
+                    <select
+                      aria-label="Speaker output device"
+                      value={selectedSpeaker}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSelectedSpeaker(val);
+                        localStorage.setItem(SPEAKER_STORAGE_KEY, val);
+                        void applyAudioOutputDevice(remoteAudioRef.current, val || undefined);
+                      }}
+                      className="w-full truncate bg-transparent text-[11px] text-text focus:outline-none"
+                    >
+                      {outputDevices.length === 0 ? (
+                        <option value="">Default Speaker</option>
+                      ) : (
+                        outputDevices.map((d, i) => (
+                          <option key={d.deviceId || i} value={d.deviceId}>
+                            {d.label || `Speaker ${i + 1}`}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+                </div>
 
                 <Button
                   className="w-full"
@@ -775,6 +857,7 @@ export function SoftphoneWidget() {
           </div>
         </Card>
       )}
+      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
     </>
   );
 }
