@@ -97,32 +97,165 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
             registered: endpoint.registered,
           }
         : null,
-      walletBalanceInr: telephonyStore.walletBalanceInr,
+      walletBalanceInr: isSuperAdmin ? telephonyStore.walletBalanceInr : 0,
       numbers: finalNumbers,
       assignedMobileNumber: assignedNumber,
       canEditCallerId: isSuperAdmin,
-      compliance: telephonyStore.compliance,
+      compliance: {
+        ...telephonyStore.compliance,
+        lowWalletWarningInr: isSuperAdmin ? telephonyStore.compliance.lowWalletWarningInr : 0,
+      },
     });
   });
 
-  // Wallet balance & prepaid safeguards
-  router.get('/balance', authenticate, async (_req, res) => {
+  // Wallet balance & prepaid safeguards (Super Admin exclusive)
+  router.get('/balance', authenticate, requireRole('Super Admin'), async (_req, res) => {
     try {
-      const info = await provider.getAccountBalance();
+      const info = await provider.getAccountBalance('INR');
       res.json({
-        balanceInr: info.balanceInr,
-        accountName: info.accountName,
+        ...info,
         lowWarningInr: telephonyStore.compliance.lowWalletWarningInr,
         minBalanceInr: telephonyStore.compliance.minWalletBalanceInr,
       });
     } catch (err) {
       res.json({
         balanceInr: telephonyStore.walletBalanceInr,
+        availableBalance: telephonyStore.walletBalanceInr,
+        reservedFunds: 0,
+        promotionalBalance: 0,
+        currency: 'INR',
+        lowBalanceThreshold: telephonyStore.compliance.lowWalletWarningInr,
+        status: 'active',
         lowWarningInr: telephonyStore.compliance.lowWalletWarningInr,
         minBalanceInr: telephonyStore.compliance.minWalletBalanceInr,
         error: err instanceof Error ? err.message : 'Unable to fetch live balance',
       });
     }
+  });
+
+  // Voice Credits & Per-Admin Usage Monitoring (Super Admin exclusive)
+  router.get('/credits-usage', authenticate, requireRole('Super Admin'), async (req, res) => {
+    const range = sanitizeString(req.query.range) || 'month';
+    const fromParam = sanitizeString(req.query.from);
+    const toParam = sanitizeString(req.query.to);
+
+    const now = new Date();
+    const todayStr = now.toISOString().slice(0, 10);
+    let fromDate = fromParam;
+    const toDate = toParam || todayStr;
+    if (!fromDate) {
+      if (range === 'today') {
+        fromDate = todayStr;
+      } else if (range === 'week') {
+        fromDate = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+      } else {
+        fromDate = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+      }
+    }
+
+    let balanceDetails = {
+      balanceInr: telephonyStore.walletBalanceInr,
+      availableBalance: telephonyStore.walletBalanceInr,
+      reservedFunds: 0,
+      promotionalBalance: 0,
+      currency: 'INR',
+      lowBalanceThreshold: telephonyStore.compliance.lowWalletWarningInr,
+      status: 'active',
+    };
+    let transactions: Awaited<ReturnType<typeof provider.getTransactions>> = [];
+    let vobizError: string | null = null;
+
+    try {
+      const [bal, txs] = await Promise.all([
+        provider.getAccountBalance('INR'),
+        provider.getTransactions().catch(() => []),
+      ]);
+      balanceDetails = bal;
+      transactions = txs;
+    } catch (err) {
+      vobizError = err instanceof Error ? err.message : 'Using cached balance';
+    }
+
+    const inRange = (iso?: string) => {
+      if (!iso) return true;
+      const d = iso.slice(0, 10);
+      if (fromDate && d < fromDate) return false;
+      if (toDate && d > toDate) return false;
+      return true;
+    };
+
+    const rangedCalls = telephonyStore.calls.filter((c) => inRange(c.startedAt));
+    const rangedDebits = transactions.filter(
+      (t) => t.type.toLowerCase().startsWith('debit') && inRange(t.createdAt),
+    );
+    const txDebitSum = rangedDebits.reduce((s, t) => s + t.amount, 0);
+    const callCostSum = rangedCalls.reduce((s, c) => s + (c.costInr || 0), 0);
+    const totalCreditsUsed = Number((txDebitSum > 0 ? txDebitSum : callCostSum).toFixed(2));
+
+    const adminUsers = mockDb.users.filter((u) => u.role === 'Admin' || u.role === 'Super Admin');
+    const perAdmin = adminUsers.map((u) => {
+      const assignedNorm = u.assignedMobileNumber ? normalizeToE164(u.assignedMobileNumber) : null;
+      const userCalls = rangedCalls.filter((c) => {
+        if (c.agentId && c.agentId === u.id) return true;
+        if (assignedNorm) {
+          return normalizeToE164(c.from) === assignedNorm || normalizeToE164(c.to) === assignedNorm;
+        }
+        return false;
+      });
+      const totalCalls = userCalls.length;
+      const totalDurationSec = userCalls.reduce((s, c) => s + (c.durationSec || 0), 0);
+      const totalCreditsUsedInr = Number(
+        userCalls.reduce((s, c) => s + (c.costInr || 0), 0).toFixed(2),
+      );
+      const avgCostPerCallInr = totalCalls ? Number((totalCreditsUsedInr / totalCalls).toFixed(2)) : 0;
+      return {
+        userId: u.id,
+        name: u.name,
+        email: u.email,
+        role: u.role,
+        assignedMobileNumber: u.assignedMobileNumber || 'Unassigned',
+        totalCalls,
+        totalDurationSec,
+        totalCreditsUsedInr,
+        avgCostPerCallInr,
+      };
+    });
+
+    const threshold = telephonyStore.compliance.lowWalletWarningInr;
+    const lowCreditAlert = balanceDetails.availableBalance < threshold;
+    if (lowCreditAlert) {
+      const alreadyNotified = mockDb.notifications.some(
+        (n) => !n.read && n.title === 'Low Voice Credits Alert',
+      );
+      if (!alreadyNotified) {
+        mockDb.notifications.unshift({
+          id: `ntf-low-credit-${Date.now()}`,
+          title: 'Low Voice Credits Alert',
+          message: `Low Voice Credits: Your available balance is ₹${balanceDetails.availableBalance.toFixed(2)} (threshold ₹${threshold}). Please recharge your VOBIZ account to avoid call interruptions.`,
+          severity: 'warning',
+          read: false,
+          createdAt: new Date().toISOString(),
+        });
+        io.emit('badge:counts', mockDb.getBadgeCounts());
+      }
+      io.emit('credits:low', {
+        availableBalance: balanceDetails.availableBalance,
+        threshold,
+      });
+    }
+
+    res.json({
+      range: { fromDate, toDate, preset: range },
+      balance: {
+        ...balanceDetails,
+        configuredThreshold: threshold,
+      },
+      totalCreditsUsed,
+      lowCreditAlert,
+      perAdmin,
+      transactions: transactions.slice(0, 30),
+      vobizError,
+    });
   });
 
   // Setup Vobiz Application

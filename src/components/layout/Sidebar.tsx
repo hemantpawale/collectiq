@@ -2,11 +2,13 @@ import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useAuthStore } from '@/store/useAuthStore';
 import { useUIStore } from '@/store/useUIStore';
 import { NAV_GROUPS } from './navConfig';
 
 export function Sidebar() {
   const location = useLocation();
+  const userRole = useAuthStore((s) => s.user?.role);
   const { sidebarCollapsed, mobileDrawerOpen, setMobileDrawerOpen } = useUIStore();
   const [dashboardExpanded, setDashboardExpanded] = useState(true);
 
@@ -52,7 +54,9 @@ export function Sidebar() {
               </p>
             )}
             <ul className="space-y-1">
-              {group.items.map((item) => {
+              {group.items
+                .filter((item) => !item.superAdminOnly || userRole === 'Super Admin')
+                .map((item) => {
                 const Icon = item.icon;
                 const hasChildren = Boolean(item.children?.length);
                 const anyChildActive =

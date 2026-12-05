@@ -17,6 +17,7 @@ import {
   Sliders,
   Target,
   Users,
+  Wallet,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
@@ -24,6 +25,7 @@ export interface NavItem {
   label: string;
   path: string;
   icon: LucideIcon;
+  superAdminOnly?: boolean;
   children?: { label: string; path: string }[];
 }
 
@@ -75,6 +77,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     title: 'System',
     items: [
+      { label: 'Voice Credits', path: '/voice-credits', icon: Wallet, superAdminOnly: true },
       { label: 'Telephony Settings', path: '/telephony-settings', icon: Settings },
       { label: 'Portfolio Settings', path: '/portfolio-settings', icon: Sliders },
       { label: 'Auto Allocation', path: '/auto-allocation', icon: GitBranch },

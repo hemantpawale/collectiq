@@ -159,21 +159,23 @@ export function TopBar() {
       </div>
 
       <div className="relative flex shrink-0 items-center gap-1 sm:gap-2">
-        {/* Wallet Balance & SIP Pill */}
-        <button
-          type="button"
-          onClick={() => navigate('/telephony-settings')}
-          title={`Vobiz Wallet Balance: ₹${walletBalanceInr} | SIP: ${sipStatus}`}
-          className={cn(
-            'hidden min-h-[36px] items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold lg:inline-flex',
-            lowBalance
-              ? 'border-warning/40 bg-warning-soft text-warning-fg'
-              : 'border-border bg-bg text-text',
-          )}
-        >
-          <span className={cn('h-2 w-2 rounded-full', sipStatus === 'registered' ? 'bg-success' : 'bg-warning')} />
-          <span>₹{walletBalanceInr.toFixed(0)}</span>
-        </button>
+        {/* Wallet Balance & SIP Pill (Super Admin exclusive) */}
+        {user?.role === 'Super Admin' && (
+          <button
+            type="button"
+            onClick={() => navigate('/voice-credits')}
+            title={`Vobiz Wallet Balance: ₹${walletBalanceInr} | SIP: ${sipStatus}`}
+            className={cn(
+              'hidden min-h-[36px] items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold lg:inline-flex',
+              lowBalance
+                ? 'border-warning/40 bg-warning-soft text-warning-fg'
+                : 'border-border bg-bg text-text',
+            )}
+          >
+            <span className={cn('h-2 w-2 rounded-full', sipStatus === 'registered' ? 'bg-success' : 'bg-warning')} />
+            <span>₹{walletBalanceInr.toFixed(0)}</span>
+          </button>
+        )}
 
         {/* Agent Status Pill */}
         <div className="relative">

@@ -210,12 +210,18 @@ export function createVobizWebhookRouter(io: SocketIOServer): Router {
         cause === 'NO_ANSWER' ||
         (call.direction === 'inbound' && duration === 0);
 
+      const billedCostRaw = Number(
+        req.body.TotalCost ?? req.body.TotalAmount ?? req.body.Amount ?? req.body.Cost,
+      );
       call.status = isMissed ? 'missed' : 'completed';
       call.durationSec = duration;
       call.billsec = duration;
       call.endedAt = new Date().toISOString();
       call.hangupCause = cause;
-      call.costInr = Number(((duration / 60) * 0.45).toFixed(2));
+      call.costInr =
+        Number.isFinite(billedCostRaw) && billedCostRaw >= 0
+          ? Number(billedCostRaw.toFixed(2))
+          : Number(((duration / 60) * 0.45).toFixed(2));
 
       if (isMissed) {
         // Auto-create callback task & notification

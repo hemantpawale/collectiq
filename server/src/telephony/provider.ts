@@ -18,6 +18,29 @@ export interface PlaceCallInput {
   campaign?: string;
 }
 
+export interface AccountBalanceDetails {
+  balanceInr: number;
+  availableBalance: number;
+  reservedFunds: number;
+  promotionalBalance: number;
+  currency: string;
+  lowBalanceThreshold: number;
+  status: string;
+  accountName?: string;
+}
+
+export interface VobizTransaction {
+  id: string;
+  type: string;
+  amount: number;
+  currency: string;
+  description: string;
+  reference?: string;
+  referenceType?: string;
+  status: string;
+  createdAt: string;
+}
+
 export interface TelephonyProvider {
   readonly mode: TelephonyProviderMode;
   placeCall(input: PlaceCallInput): Promise<TelephonyCallRecord>;
@@ -35,7 +58,8 @@ export interface TelephonyProvider {
     callUuid: string,
     mode: 'listen' | 'whisper' | 'barge' | 'force-end',
   ): Promise<void>;
-  getAccountBalance(): Promise<{ balanceInr: number; accountName?: string }>;
+  getAccountBalance(currency?: string): Promise<AccountBalanceDetails>;
+  getTransactions(): Promise<VobizTransaction[]>;
   setupApplication(answerUrl: string, hangupUrl: string): Promise<{ applicationId: string; message: string }>;
 }
 
@@ -244,6 +268,9 @@ export class VobizProvider implements TelephonyProvider {
       if (existing && typeof row.bill_duration === 'number') {
         existing.billsec = row.bill_duration;
         existing.durationSec = row.bill_duration;
+        if (row.total_amount !== undefined && !Number.isNaN(Number(row.total_amount))) {
+          existing.costInr = Number(Number(row.total_amount).toFixed(2));
+        }
         updated += 1;
       }
     }
@@ -265,15 +292,62 @@ export class VobizProvider implements TelephonyProvider {
     }
   }
 
-  async getAccountBalance(): Promise<{ balanceInr: number; accountName?: string }> {
-    const data = await this.request<{ cash_credits?: string | number; balance?: string | number; name?: string }>(
-      `/api/v1/Account/${this.authId}/`,
-    );
-    const parsed = Number(data.cash_credits ?? data.balance ?? telephonyStore.walletBalanceInr);
-    if (!Number.isNaN(parsed)) {
-      telephonyStore.walletBalanceInr = parsed;
+  async getAccountBalance(currency = 'INR'): Promise<AccountBalanceDetails> {
+    const data = await this.request<{
+      balance?: number;
+      available_balance?: number;
+      reserved_funds?: number;
+      promotional_balance?: number;
+      currency?: string;
+      low_balance_threshold?: number;
+      status?: string;
+    }>(`/api/v1/Account/${this.authId}/balance/${encodeURIComponent(currency)}`);
+
+    const avail = Number(data.available_balance ?? data.balance ?? telephonyStore.walletBalanceInr);
+    const reserved = Number(data.reserved_funds ?? 0);
+    const promo = Number(data.promotional_balance ?? 0);
+    const threshold = Number(data.low_balance_threshold ?? telephonyStore.compliance.lowWalletWarningInr);
+
+    if (!Number.isNaN(avail)) {
+      telephonyStore.walletBalanceInr = avail;
     }
-    return { balanceInr: telephonyStore.walletBalanceInr, accountName: data.name };
+    return {
+      balanceInr: telephonyStore.walletBalanceInr,
+      availableBalance: Number.isNaN(avail) ? telephonyStore.walletBalanceInr : avail,
+      reservedFunds: Number.isNaN(reserved) ? 0 : reserved,
+      promotionalBalance: Number.isNaN(promo) ? 0 : promo,
+      currency: data.currency || currency,
+      lowBalanceThreshold: Number.isNaN(threshold) ? telephonyStore.compliance.lowWalletWarningInr : threshold,
+      status: data.status || 'active',
+      accountName: this.authId,
+    };
+  }
+
+  async getTransactions(): Promise<VobizTransaction[]> {
+    const data = await this.request<{
+      transactions?: Array<{
+        id?: string;
+        type?: string;
+        amount?: number;
+        currency?: string;
+        description?: string;
+        reference?: string;
+        reference_type?: string;
+        status?: string;
+        created_at?: string;
+      }>;
+    }>(`/api/v1/Account/${this.authId}/transactions`);
+    return (data.transactions || []).map((t, i) => ({
+      id: t.id || `tx-${i}`,
+      type: t.type || 'debit',
+      amount: Number(t.amount || 0),
+      currency: t.currency || 'INR',
+      description: t.description || 'VOBIZ Voice Call',
+      reference: t.reference,
+      referenceType: t.reference_type,
+      status: t.status || 'completed',
+      createdAt: t.created_at || new Date().toISOString(),
+    }));
   }
 
   async setupApplication(answerUrl: string, hangupUrl: string): Promise<{ applicationId: string; message: string }> {
@@ -457,8 +531,34 @@ export class MockProvider implements TelephonyProvider {
     }
   }
 
-  async getAccountBalance(): Promise<{ balanceInr: number; accountName?: string }> {
-    return { balanceInr: telephonyStore.walletBalanceInr, accountName: 'Mock Vobiz Prepaid' };
+  async getAccountBalance(currency = 'INR'): Promise<AccountBalanceDetails> {
+    return {
+      balanceInr: telephonyStore.walletBalanceInr,
+      availableBalance: telephonyStore.walletBalanceInr,
+      reservedFunds: 0,
+      promotionalBalance: 0,
+      currency,
+      lowBalanceThreshold: telephonyStore.compliance.lowWalletWarningInr,
+      status: 'active',
+      accountName: 'Mock Vobiz Prepaid',
+    };
+  }
+
+  async getTransactions(): Promise<VobizTransaction[]> {
+    return telephonyStore.calls
+      .filter((c) => c.costInr > 0)
+      .slice(0, 50)
+      .map((c) => ({
+        id: `tx-${c.id}`,
+        type: 'debit',
+        amount: c.costInr,
+        currency: 'INR',
+        description: `Voice call to ${c.maskedTo} (${c.durationSec}s)`,
+        reference: `cdr:${c.callUuid}`,
+        referenceType: 'cdr',
+        status: 'completed',
+        createdAt: c.endedAt || c.startedAt,
+      }));
   }
 
   async setupApplication(answerUrl: string, _hangupUrl: string): Promise<{ applicationId: string; message: string }> {

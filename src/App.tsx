@@ -61,6 +61,11 @@ const TelephonySettingsPage = lazy(() =>
     default: m.TelephonySettingsPage,
   })),
 );
+const VoiceCreditsPage = lazy(() =>
+  import('@/features/telephony/VoiceCreditsPage').then((m) => ({
+    default: m.VoiceCreditsPage,
+  })),
+);
 const PortfolioSettingsPage = lazy(() =>
   import('@/features/portfolio/PortfolioSettingsPage').then((m) => ({
     default: m.PortfolioSettingsPage,
@@ -123,6 +128,7 @@ export function App() {
             <Route path="supervisor-board" element={<SupervisorBoardPage />} />
             <Route path="reports" element={<ReportsPage />} />
             <Route path="history" element={<HistoryPage />} />
+            <Route path="voice-credits" element={<VoiceCreditsPage />} />
             <Route path="telephony-settings" element={<TelephonySettingsPage />} />
             <Route path="portfolio-settings" element={<PortfolioSettingsPage />} />
             <Route path="auto-allocation" element={<ModulePage moduleKey="auto-allocation" title="Auto Allocation" group="System" />} />
