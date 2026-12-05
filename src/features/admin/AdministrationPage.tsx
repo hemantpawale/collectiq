@@ -72,7 +72,7 @@ export function AdministrationPage() {
   >([]);
   const [refreshingVobiz, setRefreshingVobiz] = useState(false);
 
-  const refreshVobizNumbers = useCallback(async () => {
+  const refreshVobizNumbers = useCallback(async (showToast = false) => {
     setRefreshingVobiz(true);
     try {
       const vobRes = await apiFetch<{
@@ -85,12 +85,20 @@ export function AdministrationPage() {
         }>;
       }>('/telephony/vobiz-numbers');
       setVobizNumbers(vobRes.numbers);
+      if (showToast) {
+        addToast({
+          title: `Synced ${vobRes.numbers.length} VOBIZ number(s)`,
+          variant: 'success',
+        });
+      }
     } catch {
-      // keep existing list
+      if (showToast) {
+        addToast({ title: 'Failed to sync VOBIZ numbers', variant: 'error' });
+      }
     } finally {
       setRefreshingVobiz(false);
     }
-  }, []);
+  }, [addToast]);
   const [selectedAgencyId, setSelectedAgencyId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<'subscription' | 'employees' | 'audit'>('employees');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended'>('all');
@@ -1394,7 +1402,7 @@ export function AdministrationPage() {
                   </label>
                   <button
                     type="button"
-                    onClick={() => void refreshVobizNumbers()}
+                    onClick={() => void refreshVobizNumbers(true)}
                     disabled={refreshingVobiz}
                     className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline disabled:opacity-50"
                   >
@@ -1592,7 +1600,7 @@ export function AdministrationPage() {
                   </label>
                   <button
                     type="button"
-                    onClick={() => void refreshVobizNumbers()}
+                    onClick={() => void refreshVobizNumbers(true)}
                     disabled={refreshingVobiz}
                     className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline disabled:opacity-50"
                   >

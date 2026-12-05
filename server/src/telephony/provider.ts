@@ -360,11 +360,23 @@ export class VobizProvider implements TelephonyProvider {
   async getPurchasedNumbers(): Promise<Array<{ number: string; alias?: string; region?: string; active: boolean }>> {
     const byNumber = new Map<string, { number: string; alias?: string; region?: string; active: boolean }>();
     try {
-      let offset = 0;
-      const limit = 100;
-      for (let page = 0; page < 10; page += 1) {
+      const perPage = 100;
+      for (let page = 1; page <= 10; page += 1) {
         const data = await this.request<{
+          total?: number;
+          per_page?: number;
+          page?: number;
           meta?: { next?: string | null };
+          items?: Array<{
+            number?: string;
+            e164?: string;
+            phone_number?: string;
+            did?: string;
+            alias?: string;
+            region?: string;
+            status?: string;
+            active?: boolean;
+          }>;
           objects?: Array<{
             number?: string;
             e164?: string;
@@ -372,6 +384,7 @@ export class VobizProvider implements TelephonyProvider {
             did?: string;
             alias?: string;
             region?: string;
+            status?: string;
             active?: boolean;
           }>;
           numbers?: Array<{
@@ -381,24 +394,26 @@ export class VobizProvider implements TelephonyProvider {
             did?: string;
             alias?: string;
             region?: string;
+            status?: string;
             active?: boolean;
           }>;
-        }>(`/api/v1/Account/${this.authId}/Number/?limit=${limit}&offset=${offset}`);
-        const list = data.objects || data.numbers || [];
+        }>(`/api/v1/Account/${this.authId}/Number/?page=${page}&per_page=${perPage}`);
+        const list = data.items || data.objects || data.numbers || [];
         for (const n of list) {
-          const raw = n.number || n.e164 || n.phone_number || n.did || '';
+          const raw = n.e164 || n.number || n.phone_number || n.did || '';
           const norm = normalizeToE164(raw);
           if (norm && !byNumber.has(norm)) {
             byNumber.set(norm, {
               number: norm,
               alias: n.alias,
               region: n.region,
-              active: n.active !== false,
+              active: n.status ? n.status === 'active' : n.active !== false,
             });
           }
         }
-        if (!data.meta?.next || list.length < limit) break;
-        offset += limit;
+        if (list.length === 0) break;
+        if (typeof data.total === 'number' && byNumber.size >= data.total) break;
+        if (!data.meta?.next && list.length < perPage) break;
       }
     } catch {
       // Fallback to env & stored numbers if VOBIZ Number API is unreachable
