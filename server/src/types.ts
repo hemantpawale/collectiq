@@ -105,6 +105,7 @@ export interface User {
   avatarInitials: string;
   active: boolean;
   lastLogin: string;
+  hasCompletedOnboarding?: boolean;
   credentialsUpdatedAt?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -125,6 +126,7 @@ export interface SafeUser {
   avatarInitials: string;
   active: boolean;
   lastLogin: string;
+  hasCompletedOnboarding?: boolean;
   credentialsUpdatedAt?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -132,6 +134,7 @@ export interface SafeUser {
 
 export interface Account {
   id: string;
+  agencyId?: string | null;
   accountNumber: string;
   customerName: string;
   crNumber: string;
@@ -166,6 +169,7 @@ export interface Account {
 
 export interface PortfolioConfig {
   id: string;
+  agencyId?: string | null;
   name: string;
   code: string;
   productType: string;
@@ -260,6 +264,7 @@ export interface FosOfficer {
 
 export interface TaskItem {
   id: string;
+  agencyId?: string | null;
   title: string;
   description: string;
   column: 'todo' | 'in_progress' | 'review' | 'done';
@@ -272,6 +277,7 @@ export interface TaskItem {
 
 export interface PaymentRecord {
   id: string;
+  agencyId?: string | null;
   receiptNo: string;
   accountNumber: string;
   customerName: string;

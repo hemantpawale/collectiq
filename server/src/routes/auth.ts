@@ -101,4 +101,49 @@ router.patch('/theme', authenticate, (req: AuthedRequest, res) => {
   res.json({ user: toSafeUser(user) });
 });
 
+router.patch('/onboarding-complete', authenticate, (req: AuthedRequest, res) => {
+  const user = mockDb.users.find((u) => u.id === req.user?.sub);
+  if (!user) {
+    res.status(404).json({ error: 'User not found' });
+    return;
+  }
+  user.hasCompletedOnboarding = true;
+  res.json({ user: toSafeUser(user) });
+});
+
+router.get('/my-plan', authenticate, (req: AuthedRequest, res) => {
+  const user = mockDb.users.find((u) => u.id === req.user?.sub);
+  if (!user || !user.agencyId) {
+    res.json({ plan: null });
+    return;
+  }
+  const sub = mockDb.agencySubscriptions.find((s) => s.agencyId === user.agencyId);
+  if (!sub) {
+    res.json({ plan: null });
+    return;
+  }
+  const plan = mockDb.subscriptionPlans.find((p) => p.id === sub.planId);
+  const usedSeats = mockDb.users.filter((u) => u.agencyId === user.agencyId && u.active).length;
+  const endMs = new Date(sub.endDate).getTime();
+  const daysRemaining = Number.isFinite(endMs)
+    ? Math.max(0, Math.ceil((endMs - Date.now()) / 86400000))
+    : 0;
+  res.json({
+    plan: {
+      planId: sub.planId,
+      planName: plan?.planName || sub.planId,
+      billingCycle: sub.billingCycle,
+      maxEmployeeSeats: sub.customMaxSeats,
+      usedSeats,
+      includedCallingDids: plan?.includedCallingDids ?? 0,
+      includedVoiceCredits: sub.creditsAllocated,
+      creditsUsed: sub.creditsUsed,
+      endDate: sub.endDate,
+      daysRemaining,
+      subscriptionStatus: sub.subscriptionStatus,
+      featuresJson: plan?.featuresJson ?? [],
+    },
+  });
+});
+
 export default router;

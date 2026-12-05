@@ -512,6 +512,7 @@ export function SoftphoneWidget() {
       {!softphoneOpen ? (
         <button
           type="button"
+          data-tour="softphone-trigger"
           onClick={() => setSoftphoneOpen(true)}
           aria-label="Open softphone"
           className="fixed bottom-5 right-5 z-40 flex h-13 items-center gap-2.5 rounded-full border border-navy-800 bg-navy-900 py-2 pl-2.5 pr-4 text-sm font-semibold text-white shadow-elevated transition-transform hover:scale-105"

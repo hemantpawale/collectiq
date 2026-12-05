@@ -29,9 +29,13 @@ function enrichPortfolio(p: PortfolioConfig) {
 export function createPortfolioRouter(io: SocketIOServer): Router {
   const router = Router();
 
-  router.get('/', authenticate, (_req, res) => {
+  router.get('/', authenticate, (req: AuthedRequest, res) => {
+    const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
+    const visiblePortfolios = !userAgencyId
+      ? mockDb.portfolios
+      : mockDb.portfolios.filter((p) => (p.agencyId || 'ag-1') === userAgencyId);
     res.json({
-      portfolios: mockDb.portfolios.map(enrichPortfolio),
+      portfolios: visiblePortfolios.map(enrichPortfolio),
       agents: mockDb.agents.map((a) => ({ id: a.id, name: a.name, team: a.team, status: a.status })),
       fos: mockDb.fos.map((f) => ({ id: f.id, name: f.name, zone: f.zone })),
     });
@@ -69,6 +73,7 @@ export function createPortfolioRouter(io: SocketIOServer): Router {
     const now = new Date().toISOString().slice(0, 10);
     const portfolio: PortfolioConfig = {
       id: `pf-${Date.now()}`,
+      agencyId: req.user?.agencyId ?? 'ag-1',
       name: sanitizeString(d.name),
       code: sanitizeString(d.code),
       productType: sanitizeString(d.productType),

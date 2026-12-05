@@ -129,6 +129,7 @@ export function Sidebar() {
                   <li key={item.path}>
                     <Link
                       to={item.path}
+                      data-tour={item.path.replace('/', '') || 'dashboard'}
                       title={sidebarCollapsed ? item.label : undefined}
                       onClick={() => setMobileDrawerOpen(false)}
                       className={cn(

@@ -77,8 +77,12 @@ router.post('/topbar/notifications/read-all', authenticate, (_req, res) => {
 });
 
 // Tasks
-router.get('/tasks', authenticate, (_req, res) => {
-  res.json({ tasks: mockDb.tasks });
+router.get('/tasks', authenticate, (req: AuthedRequest, res) => {
+  const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
+  const tasks = !userAgencyId
+    ? mockDb.tasks
+    : mockDb.tasks.filter((t) => (t.agencyId || 'ag-1') === userAgencyId);
+  res.json({ tasks });
 });
 
 const createTaskSchema = z.object({
@@ -90,7 +94,7 @@ const createTaskSchema = z.object({
   dueDate: z.string().default(() => new Date().toISOString().slice(0, 10)),
 });
 
-router.post('/tasks', authenticate, (req, res) => {
+router.post('/tasks', authenticate, (req: AuthedRequest, res) => {
   const parsed = createTaskSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid task payload' });
@@ -98,6 +102,7 @@ router.post('/tasks', authenticate, (req, res) => {
   }
   const newTask = {
     id: `tsk-${Date.now()}`,
+    agencyId: req.user?.agencyId ?? 'ag-1',
     title: sanitizeString(parsed.data.title),
     description: sanitizeString(parsed.data.description),
     column: 'todo' as const,
@@ -143,7 +148,11 @@ router.delete('/tasks/:id', authenticate, (req, res) => {
 });
 
 // Payments
-router.get('/payments', authenticate, (_req, res) => {
+router.get('/payments', authenticate, (req: AuthedRequest, res) => {
+  const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
+  const payments = !userAgencyId
+    ? mockDb.payments
+    : mockDb.payments.filter((p) => (p.agencyId || 'ag-1') === userAgencyId);
   const collectionVsTarget = [
     { label: 'Week 1', collected: 18.4, target: 22.0 },
     { label: 'Week 2', collected: 24.1, target: 24.0 },
@@ -151,7 +160,7 @@ router.get('/payments', authenticate, (_req, res) => {
     { label: 'Week 4', collected: 29.6, target: 28.0 },
     { label: 'Week 5', collected: 32.2, target: 30.0 },
   ];
-  res.json({ payments: mockDb.payments, collectionVsTarget });
+  res.json({ payments, collectionVsTarget });
 });
 
 // Reports
@@ -550,6 +559,7 @@ router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), (r
       avatarInitials: initials,
       active: true,
       lastLogin: now,
+      hasCompletedOnboarding: false,
       credentialsUpdatedAt: now,
       createdAt: now,
       updatedAt: now,

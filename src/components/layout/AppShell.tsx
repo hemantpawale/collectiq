@@ -1,18 +1,36 @@
+import { useEffect } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { Link, Outlet } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { CommandPalette } from './CommandPalette';
+import { SpotlightTour } from '@/components/onboarding/SpotlightTour';
 import { ToastContainer } from '@/components/ui/Primitives';
 import { SoftphoneWidget } from '@/components/telephony/SoftphoneWidget';
 import { useRealtimeConnection } from '@/hooks/useRealtimeConnection';
+import { apiFetch } from '@/services/api';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useTelephonyStore } from '@/store/useTelephonyStore';
+import { MyPlanSummary } from '@/types';
 
 export function AppShell() {
   useRealtimeConnection();
-  const userRole = useAuthStore((s) => s.user?.role);
+  const token = useAuthStore((s) => s.token);
+  const user = useAuthStore((s) => s.user);
+  const setMyPlan = useAuthStore((s) => s.setMyPlan);
+  const setTourOpen = useAuthStore((s) => s.setTourOpen);
+  const userRole = user?.role;
   const { walletBalanceInr, lowWalletWarningInr } = useTelephonyStore();
+
+  useEffect(() => {
+    if (!token || !user || user.role === 'Super Admin') return;
+    void apiFetch<{ plan: MyPlanSummary | null }>('/auth/my-plan')
+      .then((res) => setMyPlan(res.plan))
+      .catch(() => {});
+    if (user.hasCompletedOnboarding === false) {
+      setTourOpen(true);
+    }
+  }, [token, user, setMyPlan, setTourOpen]);
   const showLowCreditBanner =
     userRole === 'Super Admin' &&
     lowWalletWarningInr > 0 &&
@@ -48,6 +66,7 @@ export function AppShell() {
       </div>
       <CommandPalette />
       <SoftphoneWidget />
+      <SpotlightTour />
       <ToastContainer />
     </div>
   );

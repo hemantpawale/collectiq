@@ -109,8 +109,24 @@ export interface SafeUser {
   avatarInitials: string;
   active: boolean;
   lastLogin: string;
+  hasCompletedOnboarding?: boolean;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface MyPlanSummary {
+  planId: string;
+  planName: string;
+  billingCycle: BillingCycle;
+  maxEmployeeSeats: number;
+  usedSeats: number;
+  includedCallingDids: number;
+  includedVoiceCredits: number;
+  creditsUsed: number;
+  endDate: string;
+  daysRemaining: number;
+  subscriptionStatus: SubscriptionStatus;
+  featuresJson: string[];
 }
 
 export interface Account {

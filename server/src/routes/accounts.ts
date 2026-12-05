@@ -28,8 +28,11 @@ function buildAccountDetail(account: (typeof mockDb.accounts)[number]) {
   };
 }
 
-router.get('/', authenticate, (req, res) => {
-  const filtered = filterAccounts(req.query as Record<string, unknown>);
+router.get('/', authenticate, (req: AuthedRequest, res) => {
+  const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
+  const filtered = filterAccounts(req.query as Record<string, unknown>).filter((a) =>
+    !userAgencyId ? true : (a.agencyId || 'ag-1') === userAgencyId,
+  );
   const page = Math.max(1, Number(req.query.page) || 1);
   const pageSize = Math.min(500, Math.max(5, Number(req.query.pageSize) || 20));
   const total = filtered.length;

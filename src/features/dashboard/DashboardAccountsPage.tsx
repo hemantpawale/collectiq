@@ -113,8 +113,13 @@ export function DashboardAccountsPage() {
           </div>
         ) : items.length === 0 ? (
           <EmptyState
-            title="No accounts match these criteria"
-            description="Return to Dashboard to adjust your date range or filters."
+            title="No borrower accounts yet"
+            description="Import your borrower portfolio via CSV/Excel or adjust your filters to get started."
+            action={
+              <Link to="/portfolio-settings">
+                <Button size="sm">+ Import Borrower CSV</Button>
+              </Link>
+            }
           />
         ) : (
           <div className="overflow-x-auto">

@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import {
   Bell,
   CheckCheck,
+  Crown,
+  HelpCircle,
   LogOut,
   Menu,
   Monitor,
@@ -121,6 +123,10 @@ export function TopBar() {
     { key: 'notifications', label: 'Notifications', count: badgeCounts.notifications, Icon: Bell },
   ];
 
+  const myPlan = useAuthStore((s) => s.myPlan);
+  const setTourOpen = useAuthStore((s) => s.setTourOpen);
+  const isAgencyAdmin = user?.role === 'Agency Admin' || user?.role === 'Admin';
+
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-border bg-topbar px-3 sm:px-4 lg:px-6">
       <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
@@ -159,6 +165,36 @@ export function TopBar() {
       </div>
 
       <div className="relative flex shrink-0 items-center gap-1 sm:gap-2">
+        {/* Read-Only My Plan & Usage Indicator (Agency Admin) */}
+        {isAgencyAdmin && myPlan && (
+          <div
+            title={`Active Plan: ${myPlan.planName} (${myPlan.billingCycle}) • Renews ${myPlan.endDate}`}
+            className="hidden min-h-[34px] items-center gap-1.5 rounded-full border border-border bg-bg px-2.5 text-[11px] font-medium text-text-secondary lg:inline-flex"
+          >
+            <Crown className="h-3.5 w-3.5 text-primary" />
+            <span className="font-semibold text-text">{myPlan.planName}</span>
+            <span>•</span>
+            <span>
+              {myPlan.usedSeats}/{myPlan.maxEmployeeSeats} seats
+            </span>
+            <span className="hidden xl:inline">• Renews {myPlan.endDate}</span>
+          </div>
+        )}
+
+        {/* Take a Tour / Help (Non-Super Admin) */}
+        {user?.role !== 'Super Admin' && (
+          <button
+            type="button"
+            onClick={() => setTourOpen(true)}
+            title="Take a Tour"
+            aria-label="Take a Tour"
+            className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-border bg-bg-surface px-2.5 text-xs font-medium text-text-secondary hover:bg-bg-muted hover:text-primary"
+          >
+            <HelpCircle className="h-4 w-4" />
+            <span className="hidden xl:inline">Tour</span>
+          </button>
+        )}
+
         {/* Wallet Balance & SIP Pill (Super Admin exclusive) */}
         {user?.role === 'Super Admin' && (
           <button

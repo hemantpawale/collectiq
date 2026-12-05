@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Download, FileSpreadsheet, FileText, Play, PhoneIncoming, PhoneOutgoing, Search } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { Badge, Button, Card, Skeleton } from '@/components/ui/Primitives';
+import { Badge, Button, Card, EmptyState, Skeleton } from '@/components/ui/Primitives';
+import { useTelephonyStore } from '@/store/useTelephonyStore';
 import { apiFetch } from '@/services/api';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useUIStore } from '@/store/useUIStore';
@@ -213,6 +214,19 @@ export function CallLogPage() {
               <Skeleton key={i} className="h-12 w-full" />
             ))}
           </div>
+        ) : calls.length === 0 ? (
+          <EmptyState
+            title="No call logs yet"
+            description="Your outbound and inbound call recordings and wrap-up dispositions will appear here."
+            action={
+              <Button
+                size="sm"
+                onClick={() => useTelephonyStore.getState().setSoftphoneOpen(true)}
+              >
+                Open Softphone to Make Your First Call
+              </Button>
+            }
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">

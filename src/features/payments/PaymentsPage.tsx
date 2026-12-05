@@ -10,7 +10,7 @@ import {
   YAxis,
 } from 'recharts';
 import { PageHeader } from '@/components/layout/PageHeader';
-import { Badge, Card, Skeleton } from '@/components/ui/Primitives';
+import { Badge, Card, EmptyState, Skeleton } from '@/components/ui/Primitives';
 import { AccountDetailDrawer } from '@/components/drawers/AccountDetailDrawer';
 import { apiFetch } from '@/services/api';
 import { PaymentRecord } from '@/types';
@@ -79,6 +79,12 @@ export function PaymentsPage() {
       </Card>
 
       <Card className="p-5">
+        {payments.length === 0 ? (
+          <EmptyState
+            title="No payment receipts recorded yet"
+            description="Collected UPI, NEFT, Cash, and Cheque payments from your agency borrowers will appear here."
+          />
+        ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
@@ -125,6 +131,7 @@ export function PaymentsPage() {
             </tbody>
           </table>
         </div>
+        )}
       </Card>
 
       <AccountDetailDrawer
