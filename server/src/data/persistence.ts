@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import bcrypt from 'bcryptjs';
-import { mockDb } from './mockDb.ts';
+import { generateDefaultDpCodes, mockDb } from './mockDb.ts';
 import { telephonyStore } from '../telephony/store.ts';
 import { generateDefaultSubscriptionPlans } from './seedGenerator.ts';
 
@@ -49,6 +49,18 @@ export interface PersistedDatabase {
     calls: typeof telephonyStore.calls;
     campaigns: typeof telephonyStore.campaigns;
     portfolios?: typeof mockDb.portfolios;
+    dpCodes?: typeof mockDb.dpCodes;
+    portfolioValues?: typeof mockDb.portfolioValues;
+    portfolioValueHistory?: typeof mockDb.portfolioValueHistory;
+    allocationBatches?: typeof mockDb.allocationBatches;
+    batchAllocationHistory?: typeof mockDb.batchAllocationHistory;
+    revertPolicies?: typeof mockDb.revertPolicies;
+    revertPolicyRuns?: typeof mockDb.revertPolicyRuns;
+    dataVisibilityRules?: typeof mockDb.dataVisibilityRules;
+    campaignFormats?: typeof mockDb.campaignFormats;
+    manualFormats?: typeof mockDb.manualFormats;
+    uploadJobs?: typeof mockDb.uploadJobs;
+    auditLogs?: typeof mockDb.auditLogs;
   };
 }
 
@@ -91,6 +103,18 @@ export function snapshotDatabase(): PersistedDatabase {
       calls: telephonyStore.calls,
       campaigns: telephonyStore.campaigns,
       portfolios: mockDb.portfolios,
+      dpCodes: mockDb.dpCodes,
+      portfolioValues: mockDb.portfolioValues,
+      portfolioValueHistory: mockDb.portfolioValueHistory,
+      allocationBatches: mockDb.allocationBatches,
+      batchAllocationHistory: mockDb.batchAllocationHistory,
+      revertPolicies: mockDb.revertPolicies,
+      revertPolicyRuns: mockDb.revertPolicyRuns,
+      dataVisibilityRules: mockDb.dataVisibilityRules,
+      campaignFormats: mockDb.campaignFormats,
+      manualFormats: mockDb.manualFormats,
+      uploadJobs: mockDb.uploadJobs,
+      auditLogs: mockDb.auditLogs,
     },
   };
 }
@@ -144,6 +168,18 @@ function resetMemoryToBlankSlate(): void {
   mockDb.fos = [];
   mockDb.accounts = [];
   mockDb.portfolios = [];
+  mockDb.dpCodes = generateDefaultDpCodes();
+  mockDb.portfolioValues = [];
+  mockDb.portfolioValueHistory = [];
+  mockDb.allocationBatches = [];
+  mockDb.batchAllocationHistory = [];
+  mockDb.revertPolicies = [];
+  mockDb.revertPolicyRuns = [];
+  mockDb.dataVisibilityRules = [];
+  mockDb.campaignFormats = [];
+  mockDb.manualFormats = [];
+  mockDb.uploadJobs = [];
+  mockDb.auditLogs = [];
   mockDb.notes = [];
   mockDb.callLogs = [];
   mockDb.ptpHistory = [];
@@ -228,6 +264,25 @@ export function applySnapshotToMemory(db: PersistedDatabase): void {
   telephonyStore.calls = Array.isArray(db.business.calls) ? db.business.calls : [];
   telephonyStore.campaigns = Array.isArray(db.business.campaigns) ? db.business.campaigns : [];
   mockDb.portfolios = Array.isArray(db.business.portfolios) ? db.business.portfolios : [];
+  mockDb.dpCodes =
+    Array.isArray(db.business.dpCodes) && db.business.dpCodes.length > 0
+      ? db.business.dpCodes
+      : generateDefaultDpCodes();
+  mockDb.portfolioValues = Array.isArray(db.business.portfolioValues) ? db.business.portfolioValues : [];
+  mockDb.portfolioValueHistory = Array.isArray(db.business.portfolioValueHistory)
+    ? db.business.portfolioValueHistory
+    : [];
+  mockDb.allocationBatches = Array.isArray(db.business.allocationBatches) ? db.business.allocationBatches : [];
+  mockDb.batchAllocationHistory = Array.isArray(db.business.batchAllocationHistory)
+    ? db.business.batchAllocationHistory
+    : [];
+  mockDb.revertPolicies = Array.isArray(db.business.revertPolicies) ? db.business.revertPolicies : [];
+  mockDb.revertPolicyRuns = Array.isArray(db.business.revertPolicyRuns) ? db.business.revertPolicyRuns : [];
+  mockDb.dataVisibilityRules = Array.isArray(db.business.dataVisibilityRules) ? db.business.dataVisibilityRules : [];
+  mockDb.campaignFormats = Array.isArray(db.business.campaignFormats) ? db.business.campaignFormats : [];
+  mockDb.manualFormats = Array.isArray(db.business.manualFormats) ? db.business.manualFormats : [];
+  mockDb.uploadJobs = Array.isArray(db.business.uploadJobs) ? db.business.uploadJobs : [];
+  mockDb.auditLogs = Array.isArray(db.business.auditLogs) ? db.business.auditLogs : [];
 }
 
 export function initPersistence(): void {

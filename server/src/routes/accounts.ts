@@ -4,7 +4,8 @@ import { mockDb } from '../data/mockDb.ts';
 import { saveDatabase } from '../data/persistence.ts';
 import { authenticate, AuthedRequest, requireRole, sanitizeString } from '../middleware/auth.ts';
 import { filterAccounts } from './dashboard.ts';
-import { DispositionCode } from '../types.ts';
+import { DispositionCode, Role } from '../types.ts';
+import { applyDataVisibilityToAccount, isPortfolioArchived } from '../utils/dataVisibility.ts';
 
 const router = Router();
 
@@ -13,9 +14,9 @@ function findAccount(idOrNumber: unknown) {
   return mockDb.accounts.find((a) => a.id === clean || a.accountNumber === clean);
 }
 
-function buildAccountDetail(account: (typeof mockDb.accounts)[number]) {
+function buildAccountDetail(account: (typeof mockDb.accounts)[number], role?: Role) {
   return {
-    account,
+    account: applyDataVisibilityToAccount(account, role),
     history: mockDb.history.filter((h) => h.accountNumber === account.accountNumber),
     payments: mockDb.payments.filter((p) => p.accountNumber === account.accountNumber),
     notes: mockDb.notes.filter((n) => n.accountId === account.id),
@@ -30,18 +31,24 @@ function buildAccountDetail(account: (typeof mockDb.accounts)[number]) {
 
 router.get('/', authenticate, (req: AuthedRequest, res) => {
   const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
-  const filtered = filterAccounts(req.query as Record<string, unknown>).filter((a) =>
-    !userAgencyId ? true : (a.agencyId || 'ag-1') === userAgencyId,
-  );
+  const isAgentRole =
+    req.user?.role === 'Agent' || req.user?.role === 'Employee' || req.user?.role === 'FOS';
+  const filtered = filterAccounts(req.query as Record<string, unknown>).filter((a) => {
+    if (isPortfolioArchived(a.portfolioId)) return false;
+    if (userAgencyId && (a.agencyId || 'ag-1') !== userAgencyId) return false;
+    if (isAgentRole && a.agentId && a.agentId !== req.user?.sub) return false;
+    return true;
+  });
+  const visible = filtered.map((a) => applyDataVisibilityToAccount(a, req.user?.role));
   const page = Math.max(1, Number(req.query.page) || 1);
   const pageSize = Math.min(500, Math.max(5, Number(req.query.pageSize) || 20));
-  const total = filtered.length;
+  const total = visible.length;
   const start = (page - 1) * pageSize;
-  const items = filtered.slice(start, start + pageSize);
+  const items = visible.slice(start, start + pageSize);
 
   res.json({
     items,
-    allFiltered: filtered,
+    allFiltered: visible,
     total,
     page,
     pageSize,
@@ -58,7 +65,7 @@ router.get('/:id', authenticate, (req: AuthedRequest, res) => {
     res.status(404).json({ error: 'Account not found' });
     return;
   }
-  res.json(buildAccountDetail(account));
+  res.json(buildAccountDetail(account, req.user?.role));
 });
 
 router.post('/:id/notes', authenticate, (req: AuthedRequest, res) => {
@@ -88,7 +95,7 @@ router.post('/:id/notes', authenticate, (req: AuthedRequest, res) => {
     summary: `Note added: ${sanitizeString(parsed.data.content)}`,
     timestamp: now,
   });
-  res.json(buildAccountDetail(account));
+  res.json(buildAccountDetail(account, req.user?.role));
 });
 
 router.post('/:id/ptp', authenticate, (req: AuthedRequest, res) => {
@@ -132,7 +139,7 @@ router.post('/:id/ptp', authenticate, (req: AuthedRequest, res) => {
     summary: `PTP set for ₹${parsed.data.amount.toLocaleString('en-IN')} via ${parsed.data.mode} due ${parsed.data.date}`,
     timestamp: now,
   });
-  res.json(buildAccountDetail(account));
+  res.json(buildAccountDetail(account, req.user?.role));
 });
 
 router.post('/:id/callback', authenticate, (req: AuthedRequest, res) => {
@@ -171,7 +178,7 @@ router.post('/:id/callback', authenticate, (req: AuthedRequest, res) => {
     summary: `Callback scheduled for ${parsed.data.date} — ${sanitizeString(parsed.data.notes)}`,
     timestamp: now,
   });
-  res.json(buildAccountDetail(account));
+  res.json(buildAccountDetail(account, req.user?.role));
 });
 
 router.post('/:id/call-log', authenticate, (req: AuthedRequest, res) => {
@@ -211,7 +218,7 @@ router.post('/:id/call-log', authenticate, (req: AuthedRequest, res) => {
     summary: `Call logged (${parsed.data.disposition}, ${parsed.data.durationSec}s): ${sanitizeString(parsed.data.notes)}`,
     timestamp: now,
   });
-  res.json(buildAccountDetail(account));
+  res.json(buildAccountDetail(account, req.user?.role));
 });
 
 router.post('/:id/payment', authenticate, (req: AuthedRequest, res) => {
@@ -257,7 +264,7 @@ router.post('/:id/payment', authenticate, (req: AuthedRequest, res) => {
     summary: `Payment ₹${parsed.data.amount.toLocaleString('en-IN')} (${parsed.data.mode}) recorded — ${receiptNo}`,
     timestamp: now,
   });
-  res.json(buildAccountDetail(account));
+  res.json(buildAccountDetail(account, req.user?.role));
 });
 
 router.patch('/:id/assign', authenticate, (req: AuthedRequest, res) => {
@@ -311,7 +318,7 @@ router.patch('/:id/assign', authenticate, (req: AuthedRequest, res) => {
     summary: `Reassigned to Agent ${account.agentName} / FOS ${account.fosName}`,
     timestamp: now,
   });
-  res.json(buildAccountDetail(account));
+  res.json(buildAccountDetail(account, req.user?.role));
 });
 
 router.patch('/:id/status', authenticate, (req: AuthedRequest, res) => {
@@ -335,7 +342,7 @@ router.patch('/:id/status', authenticate, (req: AuthedRequest, res) => {
     summary: `Account status changed to ${parsed.data.status}`,
     timestamp: now,
   });
-  res.json(buildAccountDetail(account));
+  res.json(buildAccountDetail(account, req.user?.role));
 });
 
 const bulkAssignSchema = z.object({

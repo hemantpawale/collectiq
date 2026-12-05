@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { mockDb } from '../data/mockDb.ts';
 import { authenticate, AuthedRequest, sanitizeString } from '../middleware/auth.ts';
 import { Account } from '../types.ts';
+import { applyDataVisibilityToAccount, isPortfolioArchived } from '../utils/dataVisibility.ts';
 
 const router = Router();
 
@@ -38,6 +39,7 @@ export function filterAccounts(query: Record<string, unknown>, agencyId?: string
   const todayStr = new Date().toISOString().slice(0, 10);
 
   return mockDb.accounts.filter((acc) => {
+    if (isPortfolioArchived(acc.portfolioId)) return false;
     if (agencyId && (acc.agencyId || 'ag-1') !== agencyId) return false;
     const contactDate = acc.lastContactedAt.slice(0, 10);
     if (startDate && contactDate < startDate) return false;
@@ -116,13 +118,22 @@ router.get('/', authenticate, (req: AuthedRequest, res) => {
     belongsToAgency(item as { agencyId?: string | null }, userAgencyId),
   );
 
+  const activePortfolios = mockDb.portfolios.filter(
+    (p) => p.status !== 'Archived' && belongsToAgency(p as { agencyId?: string | null }, userAgencyId),
+  );
+  const activePortfolioIds = new Set(activePortfolios.map((p) => p.id));
+  const targetCollectionAmount = mockDb.portfolioValues
+    .filter((v) => activePortfolioIds.has(v.portfolioId))
+    .reduce((sum, v) => sum + (v.targetCollectionAmount || 0), 0);
+
   res.json({
     kpis,
     dpFlows,
     dpVintage,
     filterOptions: mockDb.getFilterOptions(),
-    accounts: filtered,
+    accounts: filtered.map((a) => applyDataVisibilityToAccount(a, req.user?.role)),
     totalMatched: filtered.length,
+    targetCollectionAmount,
     leaderboard: [...scopedAgents].sort((a, b) => b.collectedAmount - a.collectedAmount).slice(0, 8),
     activityFeed: scopedActivity.slice(0, 12),
     badgeCounts: mockDb.getBadgeCounts(userAgencyId),

@@ -8,23 +8,35 @@ import {
   Agency,
   AgencySubscription,
   AgentPerformance,
+  AllocationBatch,
   AllocationHistoryEntry,
   AssignedNumber,
+  AuditLogEntry,
+  BatchAllocationHistoryEntry,
   CallLogEntry,
+  CampaignFormat,
   CredentialAuditLog,
+  DataVisibilityRule,
   DeviceItem,
   DispositionCode,
+  DpCodeConfig,
   DpCodeMetric,
   FosOfficer,
   HistoryEvent,
+  ManualFormat,
   ModuleItem,
   NotificationItem,
   PaymentRecord,
   PortfolioConfig,
+  PortfolioValueHistoryEntry,
+  PortfolioValuesConfig,
   PtpRecord,
+  RevertPolicy,
+  RevertPolicyRun,
   ScreenShareItem,
   SubscriptionPlan,
   TaskItem,
+  UploadJob,
   User,
 } from '../types.ts';
 import { generateDefaultSubscriptionPlans } from './seedGenerator.ts';
@@ -72,6 +84,20 @@ const superAdminUser: User = {
   updatedAt: nowIso,
 };
 
+export function generateDefaultDpCodes(): DpCodeConfig[] {
+  const defaults: Omit<DpCodeConfig, 'id'>[] = [
+    { code: 'PTP', label: 'Promise to Pay', category: 'PTP', color: '#10B981', requiresDate: true, requiresAmount: true, requiresRemark: false, isActive: true, sortOrder: 1 },
+    { code: 'CBK', label: 'Callback', category: 'CBK', color: '#3B82F6', requiresDate: true, requiresAmount: false, requiresRemark: false, isActive: true, sortOrder: 2 },
+    { code: 'BPTP', label: 'Broken PTP', category: 'BPTP', color: '#EF4444', requiresDate: false, requiresAmount: false, requiresRemark: false, isActive: true, sortOrder: 3 },
+    { code: 'LPTP', label: 'Late PTP', category: 'LPTP', color: '#F59E0B', requiresDate: true, requiresAmount: true, requiresRemark: false, isActive: true, sortOrder: 4 },
+    { code: 'RNR', label: 'Ring No Response', category: 'RNR', color: '#06B6D4', requiresDate: false, requiresAmount: false, requiresRemark: false, isActive: true, sortOrder: 5 },
+    { code: 'WN', label: 'Wrong Number', category: 'Wrong Number', color: '#64748B', requiresDate: false, requiresAmount: false, requiresRemark: false, isActive: true, sortOrder: 6 },
+    { code: 'DISP', label: 'Disputed', category: 'Dispute', color: '#EC4899', requiresDate: false, requiresAmount: false, requiresRemark: false, isActive: true, sortOrder: 7 },
+    { code: 'PAID', label: 'Paid / Settled', category: 'Paid', color: '#8B5CF6', requiresDate: false, requiresAmount: true, requiresRemark: false, isActive: true, sortOrder: 8 },
+  ];
+  return defaults.map((d, idx) => ({ id: `dp-${idx + 1}`, ...d }));
+}
+
 export const mockDb = {
   agencies: [] as Agency[],
   assignedNumbers: [] as AssignedNumber[],
@@ -83,6 +109,18 @@ export const mockDb = {
   fos: [] as FosOfficer[],
   accounts: [] as Account[],
   portfolios: [] as PortfolioConfig[],
+  dpCodes: generateDefaultDpCodes() as DpCodeConfig[],
+  portfolioValues: [] as PortfolioValuesConfig[],
+  portfolioValueHistory: [] as PortfolioValueHistoryEntry[],
+  allocationBatches: [] as AllocationBatch[],
+  batchAllocationHistory: [] as BatchAllocationHistoryEntry[],
+  revertPolicies: [] as RevertPolicy[],
+  revertPolicyRuns: [] as RevertPolicyRun[],
+  dataVisibilityRules: [] as DataVisibilityRule[],
+  campaignFormats: [] as CampaignFormat[],
+  manualFormats: [] as ManualFormat[],
+  uploadJobs: [] as UploadJob[],
+  auditLogs: [] as AuditLogEntry[],
   notes: [] as AccountNote[],
   callLogs: [] as CallLogEntry[],
   ptpHistory: [] as PtpRecord[],
@@ -128,6 +166,23 @@ export const mockDb = {
   },
   computeDpFlows(accounts: Account[]): DpCodeMetric[] {
     const total = accounts.length || 1;
+    const activeCodes = this.dpCodes.filter((d) => d.isActive).sort((a, b) => a.sortOrder - b.sortOrder);
+    if (activeCodes.length > 0) {
+      return activeCodes.map((dp) => {
+        const matching = accounts.filter(
+          (a) => a.disposition === dp.code || a.dpCode === dp.code,
+        );
+        const amount = matching.reduce((sum, a) => sum + a.overdueAmount, 0);
+        return {
+          code: dp.code,
+          label: dp.label,
+          count: matching.length,
+          amount,
+          percentage: accounts.length === 0 ? 0 : Number(((matching.length / total) * 100).toFixed(1)),
+          color: dp.color,
+        };
+      });
+    }
     return DISPOSITIONS.map((code, idx) => {
       const matching = accounts.filter((a) => a.disposition === code);
       const amount = matching.reduce((sum, a) => sum + a.overdueAmount, 0);

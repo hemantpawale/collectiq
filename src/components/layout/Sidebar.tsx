@@ -10,7 +10,27 @@ export function Sidebar() {
   const location = useLocation();
   const userRole = useAuthStore((s) => s.user?.role);
   const { sidebarCollapsed, mobileDrawerOpen, setMobileDrawerOpen } = useUIStore();
-  const [dashboardExpanded, setDashboardExpanded] = useState(true);
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved = localStorage.getItem('solvance_sidebar_groups');
+      if (saved) return JSON.parse(saved) as Record<string, boolean>;
+    } catch {
+      // ignore storage errors
+    }
+    return { Dashboard: true, 'Portfolio Settings': false };
+  });
+
+  const toggleGroup = (label: string) => {
+    setExpandedGroups((prev) => {
+      const next = { ...prev, [label]: !prev[label] };
+      try {
+        localStorage.setItem('solvance_sidebar_groups', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const isPathActive = (path: string) =>
     path === '/' ? location.pathname === '/' : location.pathname.startsWith(path);
@@ -58,21 +78,27 @@ export function Sidebar() {
                 .filter(
                   (item) =>
                     (!item.superAdminOnly || userRole === 'Super Admin') &&
-                    (!item.agencyAdminOnly || userRole === 'Agency Admin' || userRole === 'Admin'),
+                    (!item.agencyAdminOnly || userRole === 'Agency Admin' || userRole === 'Admin') &&
+                    (!item.adminOrManagerOnly ||
+                      userRole === 'Super Admin' ||
+                      userRole === 'Agency Admin' ||
+                      userRole === 'Admin' ||
+                      userRole === 'Manager'),
                 )
                 .map((item) => {
                 const Icon = item.icon;
                 const hasChildren = Boolean(item.children?.length);
                 const anyChildActive =
                   item.children?.some((c) => isPathActive(c.path)) ?? isPathActive(item.path);
+                const isExpanded = Boolean(expandedGroups[item.label] || anyChildActive);
 
                 if (hasChildren && (!sidebarCollapsed || isMobile)) {
                   return (
                     <li key={item.label}>
                       <button
                         type="button"
-                        onClick={() => setDashboardExpanded((v) => !v)}
-                        aria-expanded={dashboardExpanded}
+                        onClick={() => toggleGroup(item.label)}
+                        aria-expanded={isExpanded}
                         className={cn(
                           'relative flex min-h-[44px] w-full items-center justify-between rounded-[12px] px-[12px] py-[10px] text-sm font-medium transition-colors duration-150',
                           anyChildActive
@@ -81,21 +107,27 @@ export function Sidebar() {
                         )}
                       >
                         <span className="flex items-center gap-3">
-                          <Icon
-                            className={cn(
-                              'h-4 w-4 shrink-0',
-                              anyChildActive ? 'text-sidebar-activeIcon' : 'text-sidebar-fg',
-                            )}
-                          />
+                          {item.accentBadge ? (
+                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-orange-500 text-white">
+                              <Icon className="h-3.5 w-3.5" />
+                            </span>
+                          ) : (
+                            <Icon
+                              className={cn(
+                                'h-4 w-4 shrink-0',
+                                anyChildActive ? 'text-sidebar-activeIcon' : 'text-sidebar-fg',
+                              )}
+                            />
+                          )}
                           <span>{item.label}</span>
                         </span>
-                        {dashboardExpanded ? (
+                        {isExpanded ? (
                           <ChevronDown className="h-4 w-4" />
                         ) : (
                           <ChevronRight className="h-4 w-4" />
                         )}
                       </button>
-                      {dashboardExpanded && (
+                      {isExpanded && (
                         <ul className="mt-1 space-y-0.5 pl-9">
                           {item.children!.map((sub) => {
                             const subActive = location.pathname === sub.path;
@@ -105,15 +137,18 @@ export function Sidebar() {
                                   to={sub.path}
                                   onClick={() => setMobileDrawerOpen(false)}
                                   className={cn(
-                                    'relative flex min-h-[38px] items-center gap-2 rounded-lg px-2.5 text-xs font-medium transition-colors duration-150',
+                                    'relative flex min-h-[36px] items-center gap-2 rounded-lg px-2.5 text-xs font-medium transition-colors duration-150',
                                     subActive
-                                      ? 'bg-sidebar-hover text-sidebar-activeFg'
+                                      ? 'bg-sidebar-hover font-semibold text-sidebar-activeFg'
                                       : 'text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-activeFg',
                                   )}
                                 >
-                                  {subActive && (
-                                    <span className="h-1.5 w-1.5 rounded-full bg-sidebar-indicator" />
-                                  )}
+                                  <span
+                                    className={cn(
+                                      'h-1.5 w-1.5 shrink-0 rounded-full',
+                                      subActive ? 'bg-primary' : 'bg-sidebar-muted/60',
+                                    )}
+                                  />
                                   {sub.label}
                                 </Link>
                               </li>

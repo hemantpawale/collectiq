@@ -13,7 +13,7 @@ import { Badge, Button, Drawer, Skeleton } from '@/components/ui/Primitives';
 import { ClickToCallButton } from '@/components/telephony/ClickToCallButton';
 import { apiFetch } from '@/services/api';
 import { useUIStore } from '@/store/useUIStore';
-import { AccountDetailPayload, DispositionCode } from '@/types';
+import { AccountDetailPayload, DispositionCode, DpCodeConfig } from '@/types';
 import { formatCurrency, formatTimeAgo } from '@/lib/utils';
 
 interface AccountDetailDrawerProps {
@@ -42,6 +42,13 @@ export function AccountDetailDrawer({
   const [cbkDate, setCbkDate] = useState(new Date(Date.now() + 86400000).toISOString().slice(0, 10));
   const [cbkNotes, setCbkNotes] = useState('');
   const [callDisp, setCallDisp] = useState<DispositionCode>('PTP');
+  const [dpOptions, setDpOptions] = useState<DpCodeConfig[]>([]);
+
+  useEffect(() => {
+    apiFetch<{ dpCodes: DpCodeConfig[] }>('/portfolio-settings/dp-codes')
+      .then((res) => setDpOptions(res.dpCodes.filter((d) => d.isActive)))
+      .catch(() => {});
+  }, []);
   const [callNotes, setCallNotes] = useState('');
   const [payAmount, setPayAmount] = useState('');
   const [payMode, setPayMode] = useState<'UPI' | 'NEFT' | 'Card' | 'Cash' | 'Cheque'>('UPI');
@@ -352,11 +359,10 @@ export function AccountDetailDrawer({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (!callNotes.trim()) return;
                   void runMutation(
                     '/call-log',
                     'POST',
-                    { disposition: callDisp, durationSec: 145, notes: callNotes },
+                    { disposition: callDisp, durationSec: 145, notes: callNotes.trim() || `Logged ${callDisp}` },
                     'Call disposition logged',
                   );
                   setCallNotes('');
@@ -371,19 +377,24 @@ export function AccountDetailDrawer({
                     onChange={(e) => setCallDisp(e.target.value as DispositionCode)}
                     className="min-h-[38px] rounded-lg border border-border bg-bg-surface px-2 text-xs"
                   >
-                    {(['PTP', 'CBK', 'BPTP', 'LPTP', 'PAID', 'NC', 'RNR', 'DISP'] as const).map((d) => (
-                      <option key={d} value={d}>
-                        {d}
+                    {(dpOptions.length > 0
+                      ? dpOptions.map((d) => ({ code: d.code, label: `${d.code} — ${d.label}` }))
+                      : (['PTP', 'CBK', 'BPTP', 'LPTP', 'PAID', 'NC', 'RNR', 'DISP'] as const).map((d) => ({
+                          code: d,
+                          label: d,
+                        }))
+                    ).map((d) => (
+                      <option key={d.code} value={d.code}>
+                        {d.label}
                       </option>
                     ))}
                   </select>
                   <input
                     type="text"
-                    placeholder="Call summary..."
+                    placeholder="Call summary (optional)..."
                     value={callNotes}
                     onChange={(e) => setCallNotes(e.target.value)}
                     className="col-span-2 min-h-[38px] rounded-lg border border-border bg-bg-surface px-2.5 text-xs"
-                    required
                   />
                 </div>
                 <Button type="submit" variant="secondary" size="sm" className="w-full" disabled={saving}>

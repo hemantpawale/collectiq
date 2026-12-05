@@ -167,6 +167,12 @@ export interface Account {
   portfolioId?: string;
   allocationFrom?: string;
   allocationTo?: string;
+  allocationBatchId?: string | null;
+  state?: string;
+  pincode?: string;
+  dueDate?: string;
+  extraJson?: Record<string, string | number | boolean | null>;
+  createdAt?: string;
   status: 'Active' | 'Settled' | 'Escalated' | 'Legal';
 }
 
@@ -175,7 +181,9 @@ export interface PortfolioConfig {
   agencyId?: string | null;
   name: string;
   code: string;
+  clientName?: string;
   productType: string;
+  description?: string;
   bucket: string;
   minOverdueAmount: number;
   maxOverdueAmount: number;
@@ -183,7 +191,11 @@ export interface PortfolioConfig {
   maxLoanAmount: number;
   allocationFrom: string;
   allocationTo: string;
-  status: 'Active' | 'Paused';
+  startDate?: string;
+  endDate?: string;
+  archivedAt?: string | null;
+  manualFormatId?: string | null;
+  status: 'Active' | 'Paused' | 'Inactive' | 'Archived';
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -376,4 +388,174 @@ export interface ScreenShareItem {
   supervisorName: string;
   accountNumber: string;
   startedAt: string;
+}
+
+export type DpCategory =
+  | 'PTP'
+  | 'CBK'
+  | 'BPTP'
+  | 'LPTP'
+  | 'RNR'
+  | 'Wrong Number'
+  | 'Dispute'
+  | 'Paid'
+  | 'Other';
+
+export interface DpCodeConfig {
+  id: string;
+  code: string;
+  label: string;
+  category: DpCategory;
+  color: string;
+  requiresDate: boolean;
+  requiresAmount: boolean;
+  requiresRemark: boolean;
+  isActive: boolean;
+  sortOrder: number;
+}
+
+export interface PortfolioValuesConfig {
+  id: string;
+  portfolioId: string;
+  targetCollectionAmount: number;
+  targetPercent: number;
+  dpdRangeMin: number;
+  dpdRangeMax: number;
+  bucketLabel: string;
+  callAttemptsPerDay: number;
+  maxAttemptsPerAccount: number;
+  callingHoursStart: string;
+  callingHoursEnd: string;
+  priorityWeight: number;
+  ptpValidityDays: number;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface PortfolioValueHistoryEntry {
+  id: string;
+  portfolioId: string;
+  changedBy: string;
+  changedAt: string;
+  changes: Record<string, { from: unknown; to: unknown }>;
+}
+
+export interface AllocationBatch {
+  id: string;
+  portfolioId: string;
+  agencyId?: string | null;
+  type: 'random' | 'shuffle' | 'revert' | 'transfer';
+  paramsJson: Record<string, unknown>;
+  accountsCount: number;
+  status: 'completed' | 'reverted';
+  createdBy: string;
+  createdAt: string;
+  revertedAt?: string | null;
+}
+
+export interface BatchAllocationHistoryEntry {
+  id: string;
+  batchId: string;
+  accountId: string;
+  fromAgentId: string;
+  fromAgentName: string;
+  toAgentId: string;
+  toAgentName: string;
+  fromPortfolioId: string;
+  toPortfolioId: string;
+  fromAllocationFrom?: string;
+  fromAllocationTo?: string;
+}
+
+export interface RevertPolicy {
+  id: string;
+  portfolioId: string | null;
+  agencyId?: string | null;
+  name: string;
+  conditionType: 'no_contact_days' | 'no_ptp_days' | 'no_call_attempts';
+  threshold: number;
+  action: 'return_to_pool' | 'move_to_portfolio';
+  targetPortfolioId?: string | null;
+  runTime: string;
+  isActive: boolean;
+  lastRunAt?: string | null;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface RevertPolicyRun {
+  id: string;
+  policyId: string;
+  policyName: string;
+  runAt: string;
+  affectedCount: number;
+  affectedAccountIds: string[];
+  triggeredBy: string;
+}
+
+export type VisibilityMode = 'show' | 'mask' | 'hide';
+
+export interface DataVisibilityRule {
+  id: string;
+  roleOrUser: string;
+  portfolioId: string | null;
+  fieldName: string;
+  visibility: VisibilityMode;
+}
+
+export interface CampaignFormat {
+  id: string;
+  name: string;
+  channel: 'SMS' | 'WhatsApp' | 'Email' | 'Voice';
+  templateBody: string;
+  variablesJson: string[];
+  isActive: boolean;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ManualFormatColumn {
+  name: string;
+  required: boolean;
+  type: 'text' | 'number' | 'date' | 'phone' | 'email';
+  order: number;
+  sample: string;
+}
+
+export interface ManualFormat {
+  id: string;
+  name: string;
+  portfolioId: string | null;
+  columnsJson: ManualFormatColumn[];
+  isActive: boolean;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UploadJob {
+  id: string;
+  type: 'create_portfolio' | 'add_accounts' | 'update_accounts';
+  portfolioId?: string;
+  fileName: string;
+  totalRows: number;
+  processedRows: number;
+  successRows: number;
+  failedRows: number;
+  errors: { row: number; accountNo?: string; field?: string; message: string }[];
+  status: 'queued' | 'processing' | 'completed' | 'failed';
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  userId: string;
+  userName?: string;
+  action: string;
+  entity: string;
+  entityId: string;
+  detailsJson: Record<string, unknown>;
+  createdAt: string;
 }

@@ -81,6 +81,45 @@ const PortfolioSettingsPage = lazy(() =>
     default: m.PortfolioSettingsPage,
   })),
 );
+const SetDpCodesPage = lazy(() =>
+  import('@/features/portfolio/pages/DpAndToolsPages').then((m) => ({ default: m.SetDpCodesPage })),
+);
+const ExcelToCsvPage = lazy(() =>
+  import('@/features/portfolio/pages/DpAndToolsPages').then((m) => ({ default: m.ExcelToCsvPage })),
+);
+const CreatePortfolioPage = lazy(() =>
+  import('@/features/portfolio/pages/CreateAndValuesPages').then((m) => ({ default: m.CreatePortfolioPage })),
+);
+const SetValuesPage = lazy(() =>
+  import('@/features/portfolio/pages/CreateAndValuesPages').then((m) => ({ default: m.SetValuesPage })),
+);
+const TransferAccountsPage = lazy(() =>
+  import('@/features/portfolio/pages/PortfolioOpsPages').then((m) => ({ default: m.TransferAccountsPage })),
+);
+const PortfolioListPage = lazy(() =>
+  import('@/features/portfolio/pages/PortfolioOpsPages').then((m) => ({ default: m.PortfolioListPage })),
+);
+const RevertPolicyPage = lazy(() =>
+  import('@/features/portfolio/pages/PortfolioOpsPages').then((m) => ({ default: m.RevertPolicyPage })),
+);
+const ArchivePortfolioPage = lazy(() =>
+  import('@/features/portfolio/pages/PortfolioOpsPages').then((m) => ({ default: m.ArchivePortfolioPage })),
+);
+const RandomAllocationPage = lazy(() =>
+  import('@/features/portfolio/pages/AllocationAndFormatPages').then((m) => ({ default: m.RandomAllocationPage })),
+);
+const ShuffleRevertPage = lazy(() =>
+  import('@/features/portfolio/pages/AllocationAndFormatPages').then((m) => ({ default: m.ShuffleRevertPage })),
+);
+const DataVisibilityPage = lazy(() =>
+  import('@/features/portfolio/pages/AllocationAndFormatPages').then((m) => ({ default: m.DataVisibilityPage })),
+);
+const CampaignFormatPage = lazy(() =>
+  import('@/features/portfolio/pages/AllocationAndFormatPages').then((m) => ({ default: m.CampaignFormatPage })),
+);
+const ManualFormatPage = lazy(() =>
+  import('@/features/portfolio/pages/AllocationAndFormatPages').then((m) => ({ default: m.ManualFormatPage })),
+);
 const SmartObdPage = lazy(() =>
   import('@/features/smart-obd/SmartObdPage').then((m) => ({
     default: m.SmartObdPage,
@@ -142,7 +181,29 @@ export function App() {
             <Route path="voice-credits" element={<VoiceCreditsPage />} />
             <Route path="my-employees" element={<MyEmployeesPage />} />
             <Route path="telephony-settings" element={<TelephonySettingsPage />} />
-            <Route path="portfolio-settings" element={<PortfolioSettingsPage />} />
+            <Route
+              path="portfolio-settings"
+              element={
+                ['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? (
+                  <PortfolioSettingsPage />
+                ) : (
+                  <Navigate to="/" replace />
+                )
+              }
+            />
+            <Route path="portfolio-settings/dp-codes" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <SetDpCodesPage /> : <Navigate to="/" replace />} />
+            <Route path="portfolio-settings/excel-to-csv" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <ExcelToCsvPage /> : <Navigate to="/" replace />} />
+            <Route path="portfolio-settings/create" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <CreatePortfolioPage /> : <Navigate to="/" replace />} />
+            <Route path="portfolio-settings/set-values" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <SetValuesPage /> : <Navigate to="/" replace />} />
+            <Route path="portfolio-settings/transfer" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <TransferAccountsPage /> : <Navigate to="/" replace />} />
+            <Route path="portfolio-settings/list" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <PortfolioListPage /> : <Navigate to="/" replace />} />
+            <Route path="portfolio-settings/revert-policy" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <RevertPolicyPage /> : <Navigate to="/" replace />} />
+            <Route path="portfolio-settings/random-allocation" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <RandomAllocationPage /> : <Navigate to="/" replace />} />
+            <Route path="portfolio-settings/shuffle-revert" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <ShuffleRevertPage /> : <Navigate to="/" replace />} />
+            <Route path="portfolio-settings/archive" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <ArchivePortfolioPage /> : <Navigate to="/" replace />} />
+            <Route path="portfolio-settings/data-visibility" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <DataVisibilityPage /> : <Navigate to="/" replace />} />
+            <Route path="portfolio-settings/campaign-format" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <CampaignFormatPage /> : <Navigate to="/" replace />} />
+            <Route path="portfolio-settings/manual-format" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <ManualFormatPage /> : <Navigate to="/" replace />} />
             <Route path="auto-allocation" element={<ModulePage moduleKey="auto-allocation" title="Auto Allocation" group="System" />} />
             <Route
               path="subscription-plans"

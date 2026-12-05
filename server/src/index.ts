@@ -13,6 +13,7 @@ import dashboardRoutes from './routes/dashboard.ts';
 import accountRoutes from './routes/accounts.ts';
 import operationsRoutes from './routes/operations.ts';
 import { createPortfolioRouter } from './routes/portfolios.ts';
+import { createPortfolioSettingsRouter, startRevertPolicyScheduler } from './routes/portfolioSettings.ts';
 import { setupRealtime } from './socket/realtime.ts';
 import { mockDb } from './data/mockDb.ts';
 import { initPersistence } from './data/persistence.ts';
@@ -67,7 +68,14 @@ app.use(
   }),
 );
 
-app.use(express.json({ limit: '5mb' }));
+app.use(express.json({ limit: '25mb' }));
+app.use((err: { type?: string; status?: number }, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (err?.type === 'entity.too.large' || err?.status === 413) {
+    res.status(413).json({ error: 'File/payload exceeds the 25 MB maximum upload limit.' });
+    return;
+  }
+  next(err);
+});
 
 const apiLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -102,6 +110,8 @@ const io = new SocketIOServer(server, {
 
 const ticker = setupRealtime(io);
 app.use('/api/portfolios', createPortfolioRouter(io));
+app.use('/api/portfolio-settings', createPortfolioSettingsRouter(io));
+startRevertPolicyScheduler(io);
 
 // Telephony (Vobiz / Mock)
 const telephonyProvider = createTelephonyProvider(io);
