@@ -6,6 +6,7 @@ import {
   ActiveCallItem,
   ActivityFeedItem,
   Agency,
+  AgencySubscription,
   AgentPerformance,
   AllocationHistoryEntry,
   AssignedNumber,
@@ -23,9 +24,14 @@ import {
   PtpRecord,
   Role,
   ScreenShareItem,
+  SubscriptionPlan,
   TaskItem,
   User,
 } from '../types.ts';
+import {
+  generateDefaultAgencySubscriptions,
+  generateDefaultSubscriptionPlans,
+} from './seedGenerator.ts';
 
 function createRng(seed: number) {
   let s = seed % 2147483647;
@@ -627,6 +633,8 @@ export function createDefaultPortfolios(): PortfolioConfig[] {
 export const mockDb = {
   agencies: seededAgencies,
   assignedNumbers: seededAssignedNumbers,
+  subscriptionPlans: generateDefaultSubscriptionPlans() as SubscriptionPlan[],
+  agencySubscriptions: generateDefaultAgencySubscriptions() as AgencySubscription[],
   credentialAuditLogs: [] as CredentialAuditLog[],
   users: seededUsers,
   agents: seededAgents,

@@ -45,6 +45,11 @@ const AdministrationPage = lazy(() =>
     default: m.AdministrationPage,
   })),
 );
+const SubscriptionPlansPage = lazy(() =>
+  import('@/features/admin/SubscriptionPlansPage').then((m) => ({
+    default: m.SubscriptionPlansPage,
+  })),
+);
 const MyEmployeesPage = lazy(() =>
   import('@/features/admin/MyEmployeesPage').then((m) => ({
     default: m.MyEmployeesPage,
@@ -139,6 +144,16 @@ export function App() {
             <Route path="telephony-settings" element={<TelephonySettingsPage />} />
             <Route path="portfolio-settings" element={<PortfolioSettingsPage />} />
             <Route path="auto-allocation" element={<ModulePage moduleKey="auto-allocation" title="Auto Allocation" group="System" />} />
+            <Route
+              path="subscription-plans"
+              element={
+                user?.role === 'Super Admin' ? (
+                  <SubscriptionPlansPage />
+                ) : (
+                  <Navigate to="/" replace />
+                )
+              }
+            />
             <Route
               path="administration"
               element={

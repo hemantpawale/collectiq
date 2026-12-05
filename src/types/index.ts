@@ -1,6 +1,47 @@
 export type Role = 'Super Admin' | 'Agency Admin' | 'Employee' | 'Admin' | 'Manager' | 'Agent' | 'FOS';
 export type AgencyStatus = 'active' | 'suspended';
 export type AssignedNumberStatus = 'active' | 'unassigned' | 'released';
+export type PlanStatus = 'active' | 'archived';
+export type BillingCycle = 'monthly' | 'annual';
+export type PaymentStatus = 'paid' | 'pending' | 'overdue' | 'trial';
+export type SubscriptionStatus = 'active' | 'expiring_soon' | 'expired' | 'suspended';
+
+export interface SubscriptionPlan {
+  id: string;
+  planName: string;
+  description?: string;
+  monthlyPrice: number;
+  annualPrice?: number;
+  maxEmployeeSeats: number;
+  includedCallingDids: number;
+  includedVoiceCredits: number;
+  overageRatePerMin?: number;
+  featuresJson: string[];
+  status: PlanStatus;
+  createdAt: string;
+  updatedAt: string;
+  activeAgenciesCount?: number;
+}
+
+export interface AgencySubscriptionSummary {
+  id: string;
+  agencyId: string;
+  planId: string;
+  planName: string;
+  billingCycle: BillingCycle;
+  customPrice: number;
+  customMaxSeats: number;
+  includedCallingDids: number;
+  startDate: string;
+  endDate: string;
+  daysRemaining: number;
+  creditsAllocated: number;
+  creditsUsed: number;
+  paymentStatus: PaymentStatus;
+  subscriptionStatus: SubscriptionStatus;
+  updatedBy: string;
+  updatedAt: string;
+}
 export type AgentStatus = 'Available' | 'Break' | 'Offline';
 export type DispositionCode = 'PTP' | 'CBK' | 'BPTP' | 'LPTP' | 'PAID' | 'NC' | 'RNR' | 'DISP';
 
@@ -17,6 +58,7 @@ export interface Agency {
   usedSeats?: number;
   assignedNumbersCount?: number;
   primaryAdmin?: { id: string; name: string; email: string } | null;
+  subscription?: AgencySubscriptionSummary | null;
 }
 
 export type CredentialAuditAction =

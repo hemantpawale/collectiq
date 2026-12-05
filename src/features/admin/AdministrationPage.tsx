@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Building2,
+  Crown,
   Eye,
   History,
   KeyRound,
@@ -18,7 +19,16 @@ import { Badge, Button, Card, ConfirmDialog } from '@/components/ui/Primitives';
 import { apiFetch } from '@/services/api';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useUIStore } from '@/store/useUIStore';
-import { Agency, CredentialAuditLog, Role, SafeUser } from '@/types';
+import {
+  Agency,
+  BillingCycle,
+  CredentialAuditLog,
+  PaymentStatus,
+  Role,
+  SafeUser,
+  SubscriptionPlan,
+  SubscriptionStatus,
+} from '@/types';
 
 const PASSWORD_POLICY_HINT =
   'Min 8 chars, including uppercase, lowercase, number, and special character.';
@@ -45,8 +55,20 @@ export function AdministrationPage() {
   const addToast = useUIStore((s) => s.addToast);
 
   const [agencies, setAgencies] = useState<Agency[]>([]);
+  const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [selectedAgencyId, setSelectedAgencyId] = useState<string | null>(null);
-  const [detailTab, setDetailTab] = useState<'employees' | 'audit'>('employees');
+  const [detailTab, setDetailTab] = useState<'subscription' | 'employees' | 'audit'>('employees');
+
+  const [showSubModal, setShowSubModal] = useState(false);
+  const [subForm, setSubForm] = useState({
+    planId: '',
+    billingCycle: 'monthly' as BillingCycle,
+    customPrice: '',
+    customMaxSeats: '',
+    endDate: '',
+    paymentStatus: 'paid' as PaymentStatus,
+    subscriptionStatus: 'active' as SubscriptionStatus,
+  });
 
   const [agencyUsers, setAgencyUsers] = useState<SafeUser[]>([]);
   const [auditLogs, setAuditLogs] = useState<CredentialAuditLog[]>([]);
@@ -69,6 +91,9 @@ export function AdministrationPage() {
     contactEmail: '',
     contactPhone: '',
     maxSeats: 10,
+    planId: '',
+    billingCycle: 'monthly' as BillingCycle,
+    customPrice: '',
     adminName: '',
     adminEmail: '',
     adminPassword: '',
@@ -105,8 +130,14 @@ export function AdministrationPage() {
 
   const loadAgencies = useCallback(async () => {
     try {
-      const res = await apiFetch<{ agencies: Agency[] }>('/admin/agencies');
-      setAgencies(res.agencies);
+      const [agRes, plRes] = await Promise.all([
+        apiFetch<{ agencies: Agency[] }>('/admin/agencies'),
+        apiFetch<{ plans: SubscriptionPlan[] }>('/superadmin/subscription-plans').catch(() => ({
+          plans: [] as SubscriptionPlan[],
+        })),
+      ]);
+      setAgencies(agRes.agencies);
+      setPlans(plRes.plans);
     } catch (err) {
       addToast({
         title: 'Failed to load agencies',
@@ -207,6 +238,9 @@ export function AdministrationPage() {
         body: JSON.stringify({
           ...onboardForm,
           maxSeats: Number(onboardForm.maxSeats) || 1,
+          planId: onboardForm.planId || undefined,
+          billingCycle: onboardForm.billingCycle,
+          customPrice: onboardForm.customPrice ? Number(onboardForm.customPrice) : undefined,
         }),
       });
       setShowOnboardModal(false);
@@ -216,6 +250,9 @@ export function AdministrationPage() {
         contactEmail: '',
         contactPhone: '',
         maxSeats: 10,
+        planId: '',
+        billingCycle: 'monthly',
+        customPrice: '',
         adminName: '',
         adminEmail: '',
         adminPassword: '',
@@ -225,6 +262,34 @@ export function AdministrationPage() {
     } catch (err) {
       addToast({
         title: 'Onboarding failed',
+        description: err instanceof Error ? err.message : 'Error',
+        variant: 'error',
+      });
+    }
+  };
+
+  const handleSaveSubscription = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAgency) return;
+    try {
+      await apiFetch(`/superadmin/agencies/${selectedAgency.id}/subscription`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          planId: subForm.planId,
+          billingCycle: subForm.billingCycle,
+          customPrice: subForm.customPrice ? Number(subForm.customPrice) : undefined,
+          customMaxSeats: subForm.customMaxSeats ? Number(subForm.customMaxSeats) : undefined,
+          endDate: subForm.endDate || undefined,
+          paymentStatus: subForm.paymentStatus,
+          subscriptionStatus: subForm.subscriptionStatus,
+        }),
+      });
+      setShowSubModal(false);
+      addToast({ title: 'Agency subscription updated', variant: 'success' });
+      await loadAgencies();
+    } catch (err) {
+      addToast({
+        title: 'Subscription update failed',
         description: err instanceof Error ? err.message : 'Error',
         variant: 'error',
       });
@@ -437,6 +502,7 @@ export function AdministrationPage() {
                   <th className="py-2.5 pr-3 font-medium">Agency ID</th>
                   <th className="py-2.5 pr-3 font-medium">Agency Name &amp; Reg No.</th>
                   <th className="py-2.5 pr-3 font-medium">Primary Agency Admin</th>
+                  <th className="py-2.5 pr-3 font-medium">Subscription Plan</th>
                   <th className="py-2.5 pr-3 font-medium">Contact Phone</th>
                   <th className="py-2.5 pr-3 font-medium">Seats (Used / Max)</th>
                   <th className="py-2.5 pr-3 font-medium">Assigned DIDs</th>
@@ -482,6 +548,27 @@ export function AdministrationPage() {
                         </div>
                       ) : (
                         <span className="text-text-muted">Not configured</span>
+                      )}
+                    </td>
+                    <td className="py-3 pr-3">
+                      {ag.subscription ? (
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-semibold text-text">{ag.subscription.planName}</span>
+                            <Badge
+                              variant={
+                                ag.subscription.paymentStatus === 'paid' ? 'success' : 'warning'
+                              }
+                            >
+                              {ag.subscription.paymentStatus}
+                            </Badge>
+                          </div>
+                          <p className="text-[11px] text-text-muted">
+                            Renews {ag.subscription.endDate}
+                          </p>
+                        </div>
+                      ) : (
+                        <span className="text-text-muted">No plan</span>
                       )}
                     </td>
                     <td className="py-3 pr-3 font-mono text-[11px]">{ag.contactPhone}</td>
@@ -678,12 +765,149 @@ export function AdministrationPage() {
             </Button>
             <Button
               size="sm"
+              variant={detailTab === 'subscription' ? 'primary' : 'outline'}
+              onClick={() => setDetailTab('subscription')}
+            >
+              <Crown className="h-3.5 w-3.5" /> Subscription &amp; Usage
+            </Button>
+            <Button
+              size="sm"
               variant={detailTab === 'audit' ? 'primary' : 'outline'}
               onClick={() => setDetailTab('audit')}
             >
               <History className="h-3.5 w-3.5" /> Credential Audit History ({auditLogs.length})
             </Button>
           </div>
+
+          {detailTab === 'subscription' && (
+            <Card className="space-y-5 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="flex items-center gap-2 text-base font-semibold text-text">
+                    <Crown className="h-4 w-4 text-primary" />
+                    {selectedAgency.subscription
+                      ? `${selectedAgency.subscription.planName} Plan — ${selectedAgency.subscription.billingCycle}`
+                      : 'No Active Subscription Plan'}
+                  </h3>
+                  {selectedAgency.subscription && (
+                    <p className="text-xs text-text-muted">
+                      Validity: {selectedAgency.subscription.startDate} →{' '}
+                      {selectedAgency.subscription.endDate} (
+                      {selectedAgency.subscription.daysRemaining} days remaining)
+                    </p>
+                  )}
+                </div>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    const sub = selectedAgency.subscription;
+                    const defaultPlan = plans.find((p) => p.status === 'active') || plans[0];
+                    setSubForm({
+                      planId: sub?.planId || defaultPlan?.id || '',
+                      billingCycle: sub?.billingCycle || 'monthly',
+                      customPrice: sub ? String(sub.customPrice) : String(defaultPlan?.monthlyPrice ?? ''),
+                      customMaxSeats: sub
+                        ? String(sub.customMaxSeats)
+                        : String(defaultPlan?.maxEmployeeSeats ?? selectedAgency.maxSeats),
+                      endDate:
+                        sub?.endDate ||
+                        new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+                      paymentStatus: sub?.paymentStatus || 'paid',
+                      subscriptionStatus: sub?.subscriptionStatus || 'active',
+                    });
+                    setShowSubModal(true);
+                  }}
+                >
+                  <Pencil className="h-3.5 w-3.5" /> Assign / Change Subscription Plan
+                </Button>
+              </div>
+
+              {selectedAgency.subscription && (
+                <>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <div className="rounded-xl border border-border bg-bg p-3 text-xs">
+                      <p className="text-text-muted">Effective Price</p>
+                      <p className="mt-1 text-lg font-bold text-text">
+                        ₹{selectedAgency.subscription.customPrice.toLocaleString('en-IN')}{' '}
+                        <span className="text-xs font-normal text-text-muted">
+                          / {selectedAgency.subscription.billingCycle === 'annual' ? 'year' : 'month'}
+                        </span>
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-border bg-bg p-3 text-xs">
+                      <p className="text-text-muted">Payment Status</p>
+                      <div className="mt-1">
+                        <Badge
+                          variant={
+                            selectedAgency.subscription.paymentStatus === 'paid'
+                              ? 'success'
+                              : 'warning'
+                          }
+                        >
+                          {selectedAgency.subscription.paymentStatus}
+                        </Badge>
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-border bg-bg p-3 text-xs">
+                      <p className="text-text-muted">Subscription Status</p>
+                      <div className="mt-1">
+                        <Badge
+                          variant={
+                            selectedAgency.subscription.subscriptionStatus === 'active'
+                              ? 'success'
+                              : 'warning'
+                          }
+                        >
+                          {selectedAgency.subscription.subscriptionStatus}
+                        </Badge>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-4">
+                    {[
+                      {
+                        label: 'Employee Seats Used',
+                        used: selectedAgency.usedSeats ?? 0,
+                        max: selectedAgency.subscription.customMaxSeats || 1,
+                        display: `${selectedAgency.usedSeats ?? 0} / ${selectedAgency.subscription.customMaxSeats} Seats Used`,
+                      },
+                      {
+                        label: 'Voice Credits Used',
+                        used: selectedAgency.subscription.creditsUsed,
+                        max: selectedAgency.subscription.creditsAllocated || 1,
+                        display: `₹${selectedAgency.subscription.creditsUsed.toFixed(2)} / ₹${selectedAgency.subscription.creditsAllocated.toFixed(2)} Credits Used`,
+                      },
+                      {
+                        label: 'Calling DIDs Used',
+                        used: selectedAgency.assignedNumbersCount ?? 0,
+                        max: selectedAgency.subscription.includedCallingDids || 1,
+                        display: `${selectedAgency.assignedNumbersCount ?? 0} / ${selectedAgency.subscription.includedCallingDids} DIDs Assigned`,
+                      },
+                    ].map((bar) => {
+                      const pct = Math.min(100, Math.round((bar.used / Math.max(1, bar.max)) * 100));
+                      return (
+                        <div key={bar.label} className="space-y-1 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="font-medium text-text">{bar.label}</span>
+                            <span className="font-mono text-text-secondary">{bar.display}</span>
+                          </div>
+                          <div className="h-2.5 w-full overflow-hidden rounded-full bg-bg-muted">
+                            <div
+                              className={`h-full rounded-full transition-all ${
+                                pct >= 90 ? 'bg-danger' : pct >= 70 ? 'bg-warning' : 'bg-primary'
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </Card>
+          )}
 
           {/* Section B: Agency Employees & Assigned Numbers Table */}
           {detailTab === 'employees' && (
@@ -876,6 +1100,70 @@ export function AdministrationPage() {
                   }
                   className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
                 />
+              </div>
+              <div className="border-t border-border pt-3">
+                <p className="mb-2 font-semibold text-text">Subscription Plan (Optional)</p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <select
+                    value={onboardForm.planId}
+                    onChange={(e) => {
+                      const pid = e.target.value;
+                      const chosen = plans.find((p) => p.id === pid);
+                      setOnboardForm((f) => ({
+                        ...f,
+                        planId: pid,
+                        maxSeats: chosen ? chosen.maxEmployeeSeats : f.maxSeats,
+                        customPrice: chosen
+                          ? String(
+                              f.billingCycle === 'annual'
+                                ? chosen.annualPrice ?? chosen.monthlyPrice * 12
+                                : chosen.monthlyPrice,
+                            )
+                          : '',
+                      }));
+                    }}
+                    className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                  >
+                    <option value="">No Plan Selected</option>
+                    {plans
+                      .filter((p) => p.status === 'active')
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.planName} (₹{p.monthlyPrice}/mo • {p.maxEmployeeSeats} seats)
+                        </option>
+                      ))}
+                  </select>
+                  <select
+                    value={onboardForm.billingCycle}
+                    onChange={(e) => {
+                      const cycle = e.target.value as BillingCycle;
+                      const chosen = plans.find((p) => p.id === onboardForm.planId);
+                      setOnboardForm((f) => ({
+                        ...f,
+                        billingCycle: cycle,
+                        customPrice: chosen
+                          ? String(
+                              cycle === 'annual'
+                                ? chosen.annualPrice ?? chosen.monthlyPrice * 12
+                                : chosen.monthlyPrice,
+                            )
+                          : f.customPrice,
+                      }));
+                    }}
+                    className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                  >
+                    <option value="monthly">Monthly</option>
+                    <option value="annual">Annual</option>
+                  </select>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="Custom Price (₹)"
+                    value={onboardForm.customPrice}
+                    onChange={(e) => setOnboardForm((f) => ({ ...f, customPrice: e.target.value }))}
+                    className="min-h-[40px] rounded-control border border-border bg-bg-surface px-3"
+                  />
+                </div>
               </div>
               <div className="border-t border-border pt-3">
                 <p className="mb-2 font-semibold text-text">Primary Agency Admin Account (Optional)</p>
@@ -1181,6 +1469,152 @@ export function AdministrationPage() {
                   Cancel
                 </Button>
                 <Button type="submit">Save Changes</Button>
+              </div>
+            </form>
+          </Card>
+        </div>
+      )}
+
+      {/* ── MODAL: ASSIGN / CHANGE SUBSCRIPTION PLAN ── */}
+      {showSubModal && selectedAgency && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <Card className="w-full max-w-md p-6">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-base font-semibold text-text">
+                Assign / Change Subscription — {selectedAgency.agencyName}
+              </h2>
+              <button type="button" onClick={() => setShowSubModal(false)}>
+                <X className="h-4 w-4 text-text-muted" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveSubscription} className="space-y-3 text-xs">
+              <div>
+                <label className="mb-1 block font-medium text-text-muted">Subscription Plan</label>
+                <select
+                  required
+                  value={subForm.planId}
+                  onChange={(e) => {
+                    const pid = e.target.value;
+                    const chosen = plans.find((p) => p.id === pid);
+                    setSubForm((f) => ({
+                      ...f,
+                      planId: pid,
+                      customMaxSeats: chosen ? String(chosen.maxEmployeeSeats) : f.customMaxSeats,
+                      customPrice: chosen
+                        ? String(
+                            f.billingCycle === 'annual'
+                              ? chosen.annualPrice ?? chosen.monthlyPrice * 12
+                              : chosen.monthlyPrice,
+                          )
+                        : f.customPrice,
+                    }));
+                  }}
+                  className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+                >
+                  {plans.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.planName} (₹{p.monthlyPrice}/mo • {p.maxEmployeeSeats} seats)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block font-medium text-text-muted">Billing Cycle</label>
+                  <select
+                    value={subForm.billingCycle}
+                    onChange={(e) => {
+                      const cycle = e.target.value as BillingCycle;
+                      const chosen = plans.find((p) => p.id === subForm.planId);
+                      setSubForm((f) => ({
+                        ...f,
+                        billingCycle: cycle,
+                        customPrice: chosen
+                          ? String(
+                              cycle === 'annual'
+                                ? chosen.annualPrice ?? chosen.monthlyPrice * 12
+                                : chosen.monthlyPrice,
+                            )
+                          : f.customPrice,
+                      }));
+                    }}
+                    className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+                  >
+                    <option value="monthly">Monthly</option>
+                    <option value="annual">Annual</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-text-muted">Effective Price (₹)</label>
+                  <input
+                    required
+                    type="number"
+                    min={0}
+                    value={subForm.customPrice}
+                    onChange={(e) => setSubForm((f) => ({ ...f, customPrice: e.target.value }))}
+                    className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-text-muted">Max Seats</label>
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    value={subForm.customMaxSeats}
+                    onChange={(e) => setSubForm((f) => ({ ...f, customMaxSeats: e.target.value }))}
+                    className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-text-muted">Renewal / Expiry Date</label>
+                  <input
+                    required
+                    type="date"
+                    value={subForm.endDate}
+                    onChange={(e) => setSubForm((f) => ({ ...f, endDate: e.target.value }))}
+                    className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-text-muted">Payment Status</label>
+                  <select
+                    value={subForm.paymentStatus}
+                    onChange={(e) =>
+                      setSubForm((f) => ({ ...f, paymentStatus: e.target.value as PaymentStatus }))
+                    }
+                    className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+                  >
+                    <option value="paid">paid</option>
+                    <option value="pending">pending</option>
+                    <option value="overdue">overdue</option>
+                    <option value="trial">trial</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block font-medium text-text-muted">Subscription Status</label>
+                  <select
+                    value={subForm.subscriptionStatus}
+                    onChange={(e) =>
+                      setSubForm((f) => ({
+                        ...f,
+                        subscriptionStatus: e.target.value as SubscriptionStatus,
+                      }))
+                    }
+                    className="min-h-[40px] w-full rounded-control border border-border bg-bg-surface px-3"
+                  >
+                    <option value="active">active</option>
+                    <option value="expiring_soon">expiring_soon</option>
+                    <option value="expired">expired</option>
+                    <option value="suspended">suspended</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setShowSubModal(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit">Save Subscription</Button>
               </div>
             </form>
           </Card>

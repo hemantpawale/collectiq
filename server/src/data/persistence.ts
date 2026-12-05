@@ -5,7 +5,9 @@ import { createDefaultPortfolios, mockDb } from './mockDb.ts';
 import { telephonyStore } from '../telephony/store.ts';
 import {
   generateDefaultAgencies,
+  generateDefaultAgencySubscriptions,
   generateDefaultAssignedNumbers,
+  generateDefaultSubscriptionPlans,
   generateDefaultUsers,
   generateFreshBusinessData,
 } from './seedGenerator.ts';
@@ -21,6 +23,8 @@ export interface PersistedDatabase {
   preserved: {
     agencies?: typeof mockDb.agencies;
     assignedNumbers?: typeof mockDb.assignedNumbers;
+    subscriptionPlans?: typeof mockDb.subscriptionPlans;
+    agencySubscriptions?: typeof mockDb.agencySubscriptions;
     credentialAuditLogs?: typeof mockDb.credentialAuditLogs;
     users: typeof mockDb.users;
     telephonyConfig: {
@@ -60,6 +64,8 @@ export function snapshotDatabase(): PersistedDatabase {
     preserved: {
       agencies: mockDb.agencies,
       assignedNumbers: mockDb.assignedNumbers,
+      subscriptionPlans: mockDb.subscriptionPlans,
+      agencySubscriptions: mockDb.agencySubscriptions,
       credentialAuditLogs: mockDb.credentialAuditLogs,
       users: mockDb.users,
       telephonyConfig: {
@@ -108,6 +114,18 @@ export function applySnapshotToMemory(db: PersistedDatabase): void {
     Array.isArray(db.preserved.agencies) && db.preserved.agencies.length > 0
       ? db.preserved.agencies
       : defaultAgencies;
+  if (!mockDb.agencies.some((a) => a.id === 'ag-test' || a.agencyName === 'Test Recovery Agency')) {
+    const testAg = defaultAgencies.find((a) => a.id === 'ag-test');
+    if (testAg) mockDb.agencies.push(testAg);
+  }
+  mockDb.subscriptionPlans =
+    Array.isArray(db.preserved.subscriptionPlans) && db.preserved.subscriptionPlans.length > 0
+      ? db.preserved.subscriptionPlans
+      : generateDefaultSubscriptionPlans();
+  mockDb.agencySubscriptions =
+    Array.isArray(db.preserved.agencySubscriptions) && db.preserved.agencySubscriptions.length > 0
+      ? db.preserved.agencySubscriptions
+      : generateDefaultAgencySubscriptions();
   mockDb.credentialAuditLogs = Array.isArray(db.preserved.credentialAuditLogs)
     ? db.preserved.credentialAuditLogs
     : [];
@@ -188,6 +206,8 @@ export function initPersistence(): void {
   const fresh = generateFreshBusinessData({ count: 300, seed: 20261204 });
   mockDb.agencies = generateDefaultAgencies();
   mockDb.assignedNumbers = generateDefaultAssignedNumbers();
+  mockDb.subscriptionPlans = generateDefaultSubscriptionPlans();
+  mockDb.agencySubscriptions = generateDefaultAgencySubscriptions();
   mockDb.users = generateDefaultUsers();
   mockDb.agents = fresh.agents;
   mockDb.fos = fresh.fos;

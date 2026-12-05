@@ -260,6 +260,31 @@ const createAgencySchema = z.object({
   status: z.enum(['active', 'suspended']).default('active'),
 });
 
+function buildAgencySubscriptionSummary(agencyId: string) {
+  const sub = mockDb.agencySubscriptions.find((s) => s.agencyId === agencyId);
+  if (!sub) return null;
+  const plan = mockDb.subscriptionPlans.find((p) => p.id === sub.planId);
+  const agencyUserIds = new Set(mockDb.users.filter((u) => u.agencyId === agencyId).map((u) => u.id));
+  const liveCreditsUsed = Number(
+    telephonyStore.calls
+      .filter((c) => c.agencyId === agencyId || (c.userId && agencyUserIds.has(c.userId)) || (c.agentId && agencyUserIds.has(c.agentId)))
+      .reduce((sum, c) => sum + (c.callCost ?? c.costInr ?? 0), 0)
+      .toFixed(2),
+  );
+  sub.creditsUsed = liveCreditsUsed;
+  const endMs = new Date(sub.endDate).getTime();
+  const daysRemaining = Number.isFinite(endMs)
+    ? Math.max(0, Math.ceil((endMs - Date.now()) / 86400000))
+    : 0;
+  return {
+    ...sub,
+    planName: plan?.planName || sub.planId,
+    includedCallingDids: plan?.includedCallingDids ?? 0,
+    daysRemaining,
+    creditsUsed: liveCreditsUsed,
+  };
+}
+
 router.get('/admin/agencies', authenticate, requireRole('Super Admin', 'Agency Admin', 'Admin', 'Manager'), (req: AuthedRequest, res) => {
   const isSuper = isSuperAdminRole(req.user?.role);
   const currentUser = mockDb.users.find((u) => u.id === req.user?.sub);
@@ -279,6 +304,7 @@ router.get('/admin/agencies', authenticate, requireRole('Super Admin', 'Agency A
       primaryAdmin: primaryAdminUser
         ? { id: primaryAdminUser.id, name: primaryAdminUser.name, email: primaryAdminUser.email }
         : null,
+      subscription: buildAgencySubscriptionSummary(a.id),
     };
   });
 
@@ -296,20 +322,61 @@ router.post('/admin/agencies', authenticate, requireRole('Super Admin'), (req: A
     res.status(409).json({ error: 'Agency name already exists' });
     return;
   }
+  const selectedPlanId = typeof req.body.planId === 'string' && req.body.planId ? req.body.planId : '';
+  const selectedPlan = selectedPlanId
+    ? mockDb.subscriptionPlans.find((p) => p.id === selectedPlanId)
+    : undefined;
+  if (selectedPlanId && !selectedPlan) {
+    res.status(404).json({ error: 'Selected subscription plan not found' });
+    return;
+  }
+  const billingCycle = req.body.billingCycle === 'annual' ? 'annual' : 'monthly';
+
   const normPhone = normalizeToE164(parsed.data.contactPhone) || sanitizeString(parsed.data.contactPhone);
   const now = new Date().toISOString();
+  const effectiveSeats = selectedPlan ? selectedPlan.maxEmployeeSeats : parsed.data.maxSeats;
   const agency = {
     id: `ag-${Date.now()}`,
     agencyName: cleanName,
     registrationNumber: parsed.data.registrationNumber ? sanitizeString(parsed.data.registrationNumber) : undefined,
     contactEmail: sanitizeString(parsed.data.contactEmail),
     contactPhone: normPhone,
-    maxSeats: parsed.data.maxSeats,
+    maxSeats: effectiveSeats,
     status: parsed.data.status,
     createdAt: now,
     updatedAt: now,
   };
   mockDb.agencies.push(agency);
+
+  if (selectedPlan) {
+    const defaultPrice =
+      billingCycle === 'annual'
+        ? selectedPlan.annualPrice ?? selectedPlan.monthlyPrice * 12
+        : selectedPlan.monthlyPrice;
+    const customPriceRaw = Number(req.body.customPrice);
+    const customPrice = Number.isFinite(customPriceRaw) && customPriceRaw >= 0 ? customPriceRaw : defaultPrice;
+    const startDate = now.slice(0, 10);
+    const endDate = new Date(Date.now() + (billingCycle === 'annual' ? 365 : 30) * 86400000)
+      .toISOString()
+      .slice(0, 10);
+    mockDb.agencySubscriptions.push({
+      id: `sub-${Date.now()}`,
+      agencyId: agency.id,
+      planId: selectedPlan.id,
+      billingCycle,
+      customPrice,
+      customMaxSeats: selectedPlan.maxEmployeeSeats,
+      startDate,
+      endDate,
+      creditsAllocated: selectedPlan.includedVoiceCredits,
+      creditsUsed: 0,
+      paymentStatus: 'paid',
+      subscriptionStatus: 'active',
+      updatedBy: req.user?.sub || 'usr-0',
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
   saveDatabase();
   res.status(201).json({ agency: { ...agency, usedSeats: 0, assignedNumbersCount: 0 } });
 });
@@ -368,6 +435,7 @@ router.delete('/admin/agencies/:id', authenticate, requireRole('Super Admin'), (
   mockDb.agencies.splice(idx, 1);
   mockDb.users = mockDb.users.filter((u) => u.agencyId !== agencyId);
   mockDb.assignedNumbers = mockDb.assignedNumbers.filter((n) => n.agencyId !== agencyId);
+  mockDb.agencySubscriptions = mockDb.agencySubscriptions.filter((s) => s.agencyId !== agencyId);
   saveDatabase();
   res.json({ deleted: true });
 });
@@ -405,20 +473,61 @@ router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), (r
     }
   }
 
+  const selectedPlanId = typeof req.body.planId === 'string' && req.body.planId ? req.body.planId : '';
+  const selectedPlan = selectedPlanId
+    ? mockDb.subscriptionPlans.find((p) => p.id === selectedPlanId)
+    : undefined;
+  if (selectedPlanId && !selectedPlan) {
+    res.status(404).json({ error: 'Selected subscription plan not found' });
+    return;
+  }
+  const billingCycle = req.body.billingCycle === 'annual' ? 'annual' : 'monthly';
+
   const normPhone = normalizeToE164(parsed.data.contactPhone) || sanitizeString(parsed.data.contactPhone);
   const now = new Date().toISOString();
+  const effectiveSeats = selectedPlan ? selectedPlan.maxEmployeeSeats : parsed.data.maxSeats;
   const agency = {
     id: `ag-${Date.now()}`,
     agencyName: cleanName,
     registrationNumber: parsed.data.registrationNumber ? sanitizeString(parsed.data.registrationNumber) : undefined,
     contactEmail: sanitizeString(parsed.data.contactEmail),
     contactPhone: normPhone,
-    maxSeats: parsed.data.maxSeats,
+    maxSeats: effectiveSeats,
     status: parsed.data.status,
     createdAt: now,
     updatedAt: now,
   };
   mockDb.agencies.push(agency);
+
+  if (selectedPlan) {
+    const defaultPrice =
+      billingCycle === 'annual'
+        ? selectedPlan.annualPrice ?? selectedPlan.monthlyPrice * 12
+        : selectedPlan.monthlyPrice;
+    const customPriceRaw = Number(req.body.customPrice);
+    const customPrice = Number.isFinite(customPriceRaw) && customPriceRaw >= 0 ? customPriceRaw : defaultPrice;
+    const startDate = now.slice(0, 10);
+    const endDate = new Date(Date.now() + (billingCycle === 'annual' ? 365 : 30) * 86400000)
+      .toISOString()
+      .slice(0, 10);
+    mockDb.agencySubscriptions.push({
+      id: `sub-${Date.now()}`,
+      agencyId: agency.id,
+      planId: selectedPlan.id,
+      billingCycle,
+      customPrice,
+      customMaxSeats: selectedPlan.maxEmployeeSeats,
+      startDate,
+      endDate,
+      creditsAllocated: selectedPlan.includedVoiceCredits,
+      creditsUsed: 0,
+      paymentStatus: 'paid',
+      subscriptionStatus: 'active',
+      updatedBy: req.user?.sub || 'usr-0',
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
 
   let primaryAdmin: { id: string; name: string; email: string } | null = null;
   if (adminEmail && adminPassword && adminName) {
@@ -463,8 +572,238 @@ router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), (r
       usedSeats: primaryAdmin ? 1 : 0,
       assignedNumbersCount: 0,
       primaryAdmin,
+      subscription: buildAgencySubscriptionSummary(agency.id),
     },
   });
+});
+
+// ── Subscription Plans CRUD & Agency Subscription Assignment (Super Admin Exclusive) ──
+const planSchema = z.object({
+  planName: z.string().min(2),
+  description: z.string().optional(),
+  monthlyPrice: z.number().min(0),
+  annualPrice: z.number().min(0).optional(),
+  maxEmployeeSeats: z.number().int().min(1),
+  includedCallingDids: z.number().int().min(0),
+  includedVoiceCredits: z.number().min(0),
+  overageRatePerMin: z.number().min(0).optional(),
+  featuresJson: z.array(z.string()).default([]),
+  status: z.enum(['active', 'archived']).default('active'),
+});
+
+router.get('/superadmin/subscription-plans', authenticate, requireRole('Super Admin'), (_req, res) => {
+  const plans = mockDb.subscriptionPlans.map((p) => ({
+    ...p,
+    activeAgenciesCount: mockDb.agencySubscriptions.filter(
+      (s) => s.planId === p.id && s.subscriptionStatus !== 'suspended',
+    ).length,
+  }));
+  res.json({ plans });
+});
+
+router.post('/superadmin/subscription-plans', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
+  const parsed = planSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid subscription plan fields' });
+    return;
+  }
+  const cleanName = sanitizeString(parsed.data.planName);
+  if (mockDb.subscriptionPlans.some((p) => p.planName.toLowerCase() === cleanName.toLowerCase())) {
+    res.status(409).json({ error: 'Plan name already exists' });
+    return;
+  }
+  const now = new Date().toISOString();
+  const plan = {
+    id: `plan-${Date.now()}`,
+    planName: cleanName,
+    description: parsed.data.description ? sanitizeString(parsed.data.description) : undefined,
+    monthlyPrice: parsed.data.monthlyPrice,
+    annualPrice: parsed.data.annualPrice,
+    maxEmployeeSeats: parsed.data.maxEmployeeSeats,
+    includedCallingDids: parsed.data.includedCallingDids,
+    includedVoiceCredits: parsed.data.includedVoiceCredits,
+    overageRatePerMin: parsed.data.overageRatePerMin,
+    featuresJson: parsed.data.featuresJson.map((f) => sanitizeString(f)).filter(Boolean),
+    status: parsed.data.status,
+    createdAt: now,
+    updatedAt: now,
+  };
+  mockDb.subscriptionPlans.push(plan);
+  saveDatabase();
+  res.status(201).json({ plan: { ...plan, activeAgenciesCount: 0 } });
+});
+
+router.patch('/superadmin/subscription-plans/:id', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
+  const plan = mockDb.subscriptionPlans.find((p) => p.id === req.params.id);
+  if (!plan) {
+    res.status(404).json({ error: 'Subscription plan not found' });
+    return;
+  }
+  if (typeof req.body.planName === 'string' && req.body.planName.trim().length >= 2) {
+    const cleanName = sanitizeString(req.body.planName);
+    if (mockDb.subscriptionPlans.some((p) => p.id !== plan.id && p.planName.toLowerCase() === cleanName.toLowerCase())) {
+      res.status(409).json({ error: 'Plan name already exists' });
+      return;
+    }
+    plan.planName = cleanName;
+  }
+  if (req.body.description !== undefined) plan.description = sanitizeString(req.body.description) || undefined;
+  if (typeof req.body.monthlyPrice === 'number' && req.body.monthlyPrice >= 0) plan.monthlyPrice = req.body.monthlyPrice;
+  if (typeof req.body.annualPrice === 'number' && req.body.annualPrice >= 0) plan.annualPrice = req.body.annualPrice;
+  if (typeof req.body.maxEmployeeSeats === 'number' && req.body.maxEmployeeSeats >= 1) {
+    plan.maxEmployeeSeats = Math.floor(req.body.maxEmployeeSeats);
+  }
+  if (typeof req.body.includedCallingDids === 'number' && req.body.includedCallingDids >= 0) {
+    plan.includedCallingDids = Math.floor(req.body.includedCallingDids);
+  }
+  if (typeof req.body.includedVoiceCredits === 'number' && req.body.includedVoiceCredits >= 0) {
+    plan.includedVoiceCredits = req.body.includedVoiceCredits;
+  }
+  if (typeof req.body.overageRatePerMin === 'number' && req.body.overageRatePerMin >= 0) {
+    plan.overageRatePerMin = req.body.overageRatePerMin;
+  }
+  if (Array.isArray(req.body.featuresJson)) {
+    plan.featuresJson = req.body.featuresJson.map((f: unknown) => sanitizeString(f)).filter(Boolean);
+  }
+  if (req.body.status === 'active' || req.body.status === 'archived') {
+    plan.status = req.body.status;
+  }
+  plan.updatedAt = new Date().toISOString();
+
+  if (req.body.applyToExisting === true) {
+    for (const sub of mockDb.agencySubscriptions) {
+      if (sub.planId === plan.id) {
+        sub.customMaxSeats = plan.maxEmployeeSeats;
+        sub.creditsAllocated = plan.includedVoiceCredits;
+        sub.updatedAt = plan.updatedAt;
+        const ag = mockDb.agencies.find((a) => a.id === sub.agencyId);
+        if (ag) {
+          ag.maxSeats = plan.maxEmployeeSeats;
+          ag.updatedAt = plan.updatedAt;
+        }
+      }
+    }
+  }
+
+  saveDatabase();
+  res.json({
+    plan: {
+      ...plan,
+      activeAgenciesCount: mockDb.agencySubscriptions.filter(
+        (s) => s.planId === plan.id && s.subscriptionStatus !== 'suspended',
+      ).length,
+    },
+  });
+});
+
+router.delete('/superadmin/subscription-plans/:id', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
+  const idx = mockDb.subscriptionPlans.findIndex((p) => p.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Subscription plan not found' });
+    return;
+  }
+  const planId = mockDb.subscriptionPlans[idx].id;
+  const activeCount = mockDb.agencySubscriptions.filter((s) => s.planId === planId).length;
+  if (activeCount > 0) {
+    res.status(409).json({
+      error: `Cannot hard-delete plan while ${activeCount} agency subscription(s) reference it. Archive the plan instead.`,
+    });
+    return;
+  }
+  mockDb.subscriptionPlans.splice(idx, 1);
+  saveDatabase();
+  res.json({ deleted: true });
+});
+
+router.put('/superadmin/agencies/:id/subscription', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
+  const agency = mockDb.agencies.find((a) => a.id === req.params.id);
+  if (!agency) {
+    res.status(404).json({ error: 'Agency not found' });
+    return;
+  }
+  const plan = mockDb.subscriptionPlans.find((p) => p.id === req.body.planId);
+  if (!plan) {
+    res.status(404).json({ error: 'Subscription plan not found' });
+    return;
+  }
+  const billingCycle = req.body.billingCycle === 'annual' ? 'annual' : 'monthly';
+  const defaultPrice =
+    billingCycle === 'annual' ? plan.annualPrice ?? plan.monthlyPrice * 12 : plan.monthlyPrice;
+  const customPriceRaw = Number(req.body.customPrice);
+  const customPrice =
+    Number.isFinite(customPriceRaw) && customPriceRaw >= 0 ? customPriceRaw : defaultPrice;
+  const customMaxSeatsRaw = Number(req.body.customMaxSeats);
+  const customMaxSeats =
+    Number.isInteger(customMaxSeatsRaw) && customMaxSeatsRaw >= 1
+      ? customMaxSeatsRaw
+      : plan.maxEmployeeSeats;
+  const creditsAllocatedRaw = Number(req.body.creditsAllocated);
+  const creditsAllocated =
+    Number.isFinite(creditsAllocatedRaw) && creditsAllocatedRaw >= 0
+      ? creditsAllocatedRaw
+      : plan.includedVoiceCredits;
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const startDate =
+    typeof req.body.startDate === 'string' && req.body.startDate
+      ? req.body.startDate
+      : nowIso.slice(0, 10);
+  const endDate =
+    typeof req.body.endDate === 'string' && req.body.endDate
+      ? req.body.endDate
+      : new Date(now.getTime() + (billingCycle === 'annual' ? 365 : 30) * 86400000)
+          .toISOString()
+          .slice(0, 10);
+  const paymentStatus = ['paid', 'pending', 'overdue', 'trial'].includes(req.body.paymentStatus)
+    ? req.body.paymentStatus
+    : 'paid';
+  const subscriptionStatus = ['active', 'expiring_soon', 'expired', 'suspended'].includes(
+    req.body.subscriptionStatus,
+  )
+    ? req.body.subscriptionStatus
+    : 'active';
+
+  let sub = mockDb.agencySubscriptions.find((s) => s.agencyId === agency.id);
+  if (sub) {
+    sub.planId = plan.id;
+    sub.billingCycle = billingCycle;
+    sub.customPrice = customPrice;
+    sub.customMaxSeats = customMaxSeats;
+    sub.startDate = startDate;
+    sub.endDate = endDate;
+    sub.creditsAllocated = creditsAllocated;
+    sub.paymentStatus = paymentStatus;
+    sub.subscriptionStatus = subscriptionStatus;
+    sub.updatedBy = req.user?.sub || 'usr-0';
+    sub.updatedAt = nowIso;
+  } else {
+    sub = {
+      id: `sub-${Date.now()}`,
+      agencyId: agency.id,
+      planId: plan.id,
+      billingCycle,
+      customPrice,
+      customMaxSeats,
+      startDate,
+      endDate,
+      creditsAllocated,
+      creditsUsed: 0,
+      paymentStatus,
+      subscriptionStatus,
+      updatedBy: req.user?.sub || 'usr-0',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    mockDb.agencySubscriptions.push(sub);
+  }
+
+  // Sync agencies.maxSeats immediately
+  agency.maxSeats = customMaxSeats;
+  agency.updatedAt = nowIso;
+  saveDatabase();
+
+  res.json({ subscription: buildAgencySubscriptionSummary(agency.id), agency });
 });
 
 // ── Super Admin: Update User Credentials (Email / Password) with Audit Log & Session Invalidation ──
