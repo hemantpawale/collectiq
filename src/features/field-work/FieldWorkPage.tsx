@@ -10,14 +10,38 @@ import { getSocket } from '@/services/socket';
 import { FosOfficer } from '@/types';
 import { formatCurrency, formatTimeAgo } from '@/lib/utils';
 
+type MapStyleKey = 'voyager' | 'light' | 'satellite';
+
+const MAP_TILE_STYLES: Record<MapStyleKey, { label: string; url: string; attribution: string; subdomains?: string }> = {
+  voyager: {
+    label: 'Modern Street',
+    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+    attribution: '&copy; OpenStreetMap &copy; CARTO',
+    subdomains: 'abcd',
+  },
+  light: {
+    label: 'Minimal Light',
+    url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+    attribution: '&copy; OpenStreetMap &copy; CARTO',
+    subdomains: 'abcd',
+  },
+  satellite: {
+    label: 'Satellite',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    attribution: 'Tiles &copy; Esri',
+  },
+};
+
 export function FieldWorkPage() {
   const [officers, setOfficers] = useState<FosOfficer[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [drawerFosId, setDrawerFosId] = useState<string | null>(null);
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+  const [mapStyle, setMapStyle] = useState<MapStyleKey>('voyager');
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
   const markersRef = useRef<Record<string, L.CircleMarker>>({});
 
   const load = async () => {
@@ -44,19 +68,36 @@ export function FieldWorkPage() {
 
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
-    const map = L.map(mapContainerRef.current).setView([19.08, 72.9], 11);
-    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
-      attribution: 'Tiles &copy; Esri &mdash; Source: Esri, DeLorme, NAVTEQ',
-      maxZoom: 19,
+    const map = L.map(mapContainerRef.current, { zoomControl: true }).setView([18.5204, 73.8567], 11);
+    const initial = MAP_TILE_STYLES.voyager;
+    tileLayerRef.current = L.tileLayer(initial.url, {
+      attribution: initial.attribution,
+      ...(initial.subdomains ? { subdomains: initial.subdomains } : {}),
+      maxZoom: 20,
     }).addTo(map);
     mapRef.current = map;
 
     return () => {
       map.remove();
       mapRef.current = null;
+      tileLayerRef.current = null;
       markersRef.current = {};
     };
   }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+    }
+    const cfg = MAP_TILE_STYLES[mapStyle];
+    tileLayerRef.current = L.tileLayer(cfg.url, {
+      attribution: cfg.attribution,
+      ...(cfg.subdomains ? { subdomains: cfg.subdomains } : {}),
+      maxZoom: 20,
+    }).addTo(map);
+  }, [mapStyle]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -195,7 +236,23 @@ export function FieldWorkPage() {
           )}
         </div>
 
-        <Card className="overflow-hidden p-2 lg:col-span-2">
+        <Card className="relative overflow-hidden p-2 lg:col-span-2">
+          <div className="absolute right-4 top-4 z-[400] flex items-center gap-1 rounded-xl border border-border bg-bg-surface/95 p-1 shadow-sm backdrop-blur-xs">
+            {(Object.keys(MAP_TILE_STYLES) as MapStyleKey[]).map((key) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setMapStyle(key)}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  mapStyle === key
+                    ? 'bg-primary text-primary-foreground'
+                    : 'text-text-secondary hover:bg-bg-muted hover:text-text'
+                }`}
+              >
+                {MAP_TILE_STYLES[key].label}
+              </button>
+            ))}
+          </div>
           <div
             ref={mapContainerRef}
             aria-label="Live Field Officer Map"
