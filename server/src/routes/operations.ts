@@ -18,12 +18,21 @@ import {
   authenticate,
   AuthedRequest,
   isSuperAdminRole,
+  requireActiveSubscription,
   requireRole,
   sanitizeString,
 } from '../middleware/auth.ts';
 import { isSimulatorEnabled, setSimulatorEnabled } from '../socket/realtime.ts';
 
 const router = Router();
+
+router.use(authenticate, (req: AuthedRequest, res, next) => {
+  if (req.path.startsWith('/superadmin')) {
+    next();
+    return;
+  }
+  requireActiveSubscription(req, res, next);
+});
 
 async function assertVobizOwnership(phoneE164: string): Promise<string | null> {
   if (process.env.TELEPHONY_PROVIDER !== 'vobiz') return null;
@@ -749,6 +758,15 @@ router.post('/superadmin/agencies', authenticate, requireRole('Super Admin'), as
     defaultDid: normalizedDid || null,
     maxSeats: effectiveSeats,
     status: parsed.data.status,
+    subscriptionStatus: (selectedPlan ? 'active' : 'pending') as 'active' | 'pending',
+    planId: selectedPlan ? selectedPlan.id : null,
+    planName: selectedPlan ? selectedPlan.planName : null,
+    planStartDate: selectedPlan ? now.slice(0, 10) : null,
+    renewalDate: selectedPlan
+      ? new Date(Date.now() + (billingCycle === 'annual' ? 365 : 30) * 86400000).toISOString().slice(0, 10)
+      : null,
+    seatsTotal: selectedPlan ? selectedPlan.maxEmployeeSeats : effectiveSeats,
+    seatsUsed: 1,
     createdAt: now,
     updatedAt: now,
   };
@@ -1071,6 +1089,15 @@ router.post('/superadmin/agencies/onboard-full', authenticate, requireRole('Supe
     defaultDid: normalizedDid || null,
     maxSeats: effectiveSeats,
     status: parsed.data.status,
+    subscriptionStatus: (selectedPlan ? 'active' : 'pending') as 'active' | 'pending',
+    planId: selectedPlan ? selectedPlan.id : null,
+    planName: selectedPlan ? selectedPlan.planName : null,
+    planStartDate: selectedPlan ? now.slice(0, 10) : null,
+    renewalDate: selectedPlan
+      ? new Date(Date.now() + (billingCycle === 'annual' ? 365 : 30) * 86400000).toISOString().slice(0, 10)
+      : null,
+    seatsTotal: selectedPlan ? selectedPlan.maxEmployeeSeats : effectiveSeats,
+    seatsUsed: 1,
     createdAt: now,
     updatedAt: now,
   };

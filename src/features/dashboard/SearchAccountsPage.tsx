@@ -38,7 +38,7 @@ export function SearchAccountsPage({ mode }: { mode: 'AC' | 'CR' }) {
         breadcrumbs={['Dashboard', mode === 'AC' ? 'Search AC' : 'Search CR']}
       />
 
-      <Card className="p-4">
+      <Card data-tour="search-input" className="p-4">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -64,7 +64,7 @@ export function SearchAccountsPage({ mode }: { mode: 'AC' | 'CR' }) {
         </form>
       </Card>
 
-      <Card className="p-5">
+      <Card data-tour="search-results" className="p-5">
         {loading ? (
           <div className="space-y-2">
             {Array.from({ length: 5 }).map((_, i) => (

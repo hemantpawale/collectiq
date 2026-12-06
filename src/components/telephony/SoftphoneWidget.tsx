@@ -710,7 +710,7 @@ export function SoftphoneWidget() {
           />
         </button>
       ) : (
-        <Card className="fixed bottom-4 right-4 z-40 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden border-border bg-bg-surface text-text shadow-elevated">
+        <Card data-tour="softphone-trigger" className="fixed bottom-4 right-4 z-40 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden border-border bg-bg-surface text-text shadow-elevated">
           {/* Dark Obsidian Header */}
           <div className="flex items-center justify-between bg-navy-900 px-4 py-3 text-white">
             <div className="flex items-center gap-2">

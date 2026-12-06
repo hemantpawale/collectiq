@@ -40,7 +40,7 @@ export function ReportsPage() {
         refreshing={loading}
       />
 
-      <Card className="p-5">
+      <Card data-tour="reports-controls" className="p-5">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="flex flex-wrap gap-3">
             <div>
@@ -111,7 +111,7 @@ export function ReportsPage() {
         </div>
       </Card>
 
-      <Card className="p-5">
+      <Card data-tour="reports-controls" className="p-5">
         {loading ? (
           <Skeleton className="h-64 w-full" />
         ) : (

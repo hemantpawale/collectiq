@@ -142,7 +142,7 @@ export function AllocationsPage() {
       />
 
       {/* Allocation Filter & Date Limit Gate (prevents opening all accounts directly) */}
-      <Card className="p-5">
+      <Card data-tour="allocations-filters" className="p-5">
         <form onSubmit={handleOpenQueue} className="grid grid-cols-1 gap-3 md:grid-cols-4">
           <div>
             <label className="mb-1 block text-xs font-medium text-text-muted">Portfolio / Campaign</label>

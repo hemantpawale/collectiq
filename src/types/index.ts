@@ -16,6 +16,8 @@ export interface SubscriptionPlan {
   includedCallingDids: number;
   includedVoiceCredits: number;
   overageRatePerMin?: number;
+  recommended?: boolean;
+  isCustom?: boolean;
   featuresJson: string[];
   status: PlanStatus;
   createdAt: string;
@@ -54,6 +56,13 @@ export interface Agency {
   defaultDid?: string | null;
   maxSeats: number;
   status: AgencyStatus;
+  subscriptionStatus?: 'pending' | 'active' | 'suspended';
+  planId?: string | null;
+  planName?: string | null;
+  planStartDate?: string | null;
+  renewalDate?: string | null;
+  seatsTotal?: number;
+  seatsUsed?: number;
   createdAt: string;
   updatedAt: string;
   usedSeats?: number;
@@ -114,8 +123,21 @@ export interface SafeUser {
   active: boolean;
   lastLogin: string;
   hasCompletedOnboarding?: boolean;
+  toursDisabled?: boolean;
+  subscriptionStatus?: 'pending' | 'active' | 'suspended';
   createdAt?: string;
   updatedAt?: string;
+}
+
+export type TourProgressStatus = 'completed' | 'skipped' | 'pending';
+
+export interface UserTourProgress {
+  id: string;
+  userId: string;
+  pageKey: string;
+  status: TourProgressStatus;
+  lastStep: number;
+  updatedAt: string;
 }
 
 export interface MyPlanSummary {

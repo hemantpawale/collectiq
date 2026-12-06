@@ -347,7 +347,11 @@ export function DashboardPage() {
       {error && <ErrorState message={error} onRetry={() => void fetchDashboard()} />}
 
       {/* 4 KPI Gradient Cards — single source of truth, click drills into /dashboard/accounts */}
-      <section aria-label="Key Performance Indicators" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section
+        data-tour="dashboard-kpis"
+        aria-label="Key Performance Indicators"
+        className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
+      >
         {loading && !data
           ? Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-36 w-full rounded-card" />)
           : kpiList.map((kpi) => (
@@ -361,7 +365,7 @@ export function DashboardPage() {
       </section>
 
       {/* Filter Bar (Desktop) / Trigger (Mobile) */}
-      <Card className="p-4">
+      <Card data-tour="dashboard-filters" className="p-4">
         {isMobile ? (
           <div className="flex items-center justify-between gap-2">
             <Button variant="outline" className="flex-1" onClick={() => setMobileFilterOpen(true)}>
@@ -478,7 +482,7 @@ export function DashboardPage() {
       </div>
 
       {/* DP Code Summary Cards */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+      <div data-tour="dashboard-chart" className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         {loading && !data ? (
           <>
             <Skeleton className="h-72 w-full rounded-card" />

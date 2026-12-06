@@ -27,8 +27,19 @@ export interface AuthedRequest extends Request {
   user?: AuthPayload;
 }
 
+export function resolveAgencySubscriptionStatus(agencyId?: string | null): 'pending' | 'active' | 'suspended' {
+  if (!agencyId) return 'active';
+  const agency = mockDb.agencies.find((a) => a.id === agencyId);
+  if (!agency) return 'pending';
+  if (agency.subscriptionStatus) return agency.subscriptionStatus;
+  const sub = mockDb.agencySubscriptions.find((s) => s.agencyId === agencyId);
+  if (!sub) return 'pending';
+  return sub.subscriptionStatus === 'suspended' ? 'suspended' : 'active';
+}
+
 export function toSafeUser(user: User): SafeUser {
-  const { passwordHash: _, ...safe } = user;
+  const { passwordHash: _, ...rest } = user;
+  const safe: SafeUser = { ...rest };
   if (user.role !== 'Super Admin') {
     const activeDid = mockDb.assignedNumbers.find(
       (n) =>
@@ -37,7 +48,11 @@ export function toSafeUser(user: User): SafeUser {
         n.status === 'active',
     );
     safe.assignedMobileNumber = activeDid?.phoneNumber;
+    safe.subscriptionStatus = resolveAgencySubscriptionStatus(user.agencyId);
+  } else {
+    safe.subscriptionStatus = 'active';
   }
+  safe.toursDisabled = Boolean(user.toursDisabled);
   return safe;
 }
 
@@ -69,6 +84,27 @@ export function authenticate(req: AuthedRequest, res: Response, next: NextFuncti
   } catch {
     res.status(401).json({ error: 'Invalid or expired token' });
   }
+}
+
+export function requireActiveSubscription(req: AuthedRequest, res: Response, next: NextFunction): void {
+  if (!req.user) {
+    res.status(401).json({ error: 'Authentication required' });
+    return;
+  }
+  if (req.user.role === 'Super Admin' || !req.user.agencyId) {
+    next();
+    return;
+  }
+  const status = resolveAgencySubscriptionStatus(req.user.agencyId);
+  if (status !== 'active') {
+    res.status(403).json({
+      error: 'Active subscription required before accessing workspace endpoints.',
+      code: 'SUBSCRIPTION_REQUIRED',
+      subscriptionStatus: status,
+    });
+    return;
+  }
+  next();
 }
 
 export function requireRole(...roles: Role[]) {

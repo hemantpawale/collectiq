@@ -95,7 +95,7 @@ export function SmartObdPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div data-tour="smart-obd-header" className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex-1">
           <PageHeader
             title="Smart OBD & Direct Dialer"

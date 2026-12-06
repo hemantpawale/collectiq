@@ -81,7 +81,7 @@ export function TasksPage() {
     <div className="space-y-6">
       <PageHeader title="Collection Tasks" breadcrumbs={['Operations', 'Tasks']} />
 
-      <Card className="p-4">
+      <Card data-tour="tasks-create" className="p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <form onSubmit={handleCreate} className="flex flex-1 flex-wrap items-center gap-2">
             <div className="min-w-[220px] flex-1">

@@ -87,7 +87,7 @@ export function PaymentsPage() {
       />
 
       {creating && (
-        <Card className="p-5">
+        <Card data-tour="payments-content" className="p-5">
           <form onSubmit={handleRecordPayment} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <FloatingInput label="Account Number" value={accountNumber} onChange={(e) => setAccountNumber(e.target.value)} required />
             <FloatingInput label="Customer Name" value={customerName} onChange={(e) => setCustomerName(e.target.value)} required />
@@ -114,7 +114,7 @@ export function PaymentsPage() {
         </Card>
       )}
 
-      <Card className="p-5">
+      <Card data-tour="payments-content" className="p-5">
         <h2 className="mb-1 text-base font-semibold text-text">Collection vs Target (₹ Lakhs)</h2>
         <p className="mb-4 text-xs text-text-muted">Weekly recovery performance against target</p>
         {loading ? (
@@ -150,7 +150,7 @@ export function PaymentsPage() {
         )}
       </Card>
 
-      <Card className="p-5">
+      <Card data-tour="payments-content" className="p-5">
         {payments.length === 0 ? (
           <EmptyState
             title="No payment receipts recorded yet"

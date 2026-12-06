@@ -91,7 +91,7 @@ export function ModulePage({ moduleKey, title, group }: ModulePageProps) {
             refreshing={loading}
           />
         </div>
-        <Button onClick={() => setCreating((v) => !v)}>
+        <Button data-tour="module-create-btn" onClick={() => setCreating((v) => !v)}>
           <Plus className="h-4 w-4" />
           New {title}
         </Button>
@@ -121,7 +121,7 @@ export function ModulePage({ moduleKey, title, group }: ModulePageProps) {
           ))}
         </div>
       ) : items.length === 0 ? (
-        <Card className="p-6">
+        <Card data-tour="module-list" className="p-6">
           <EmptyState
             title={`No ${title} configurations yet`}
             description={`Click "New ${title}" above to create and activate your first rule or workflow.`}

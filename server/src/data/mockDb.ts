@@ -37,6 +37,7 @@ import {
   TaskItem,
   UploadJob,
   User,
+  UserTourProgress,
 } from '../types.ts';
 import { generateDefaultSubscriptionPlans } from './seedGenerator.ts';
 
@@ -92,6 +93,7 @@ export const mockDb = {
   subscriptionPlans: generateDefaultSubscriptionPlans() as SubscriptionPlan[],
   agencySubscriptions: [] as AgencySubscription[],
   credentialAuditLogs: [] as CredentialAuditLog[],
+  userTourProgress: [] as UserTourProgress[],
   users: [superAdminUser] as User[],
   agents: [] as AgentPerformance[],
   fos: [] as FosOfficer[],

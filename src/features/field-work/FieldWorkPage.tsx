@@ -236,7 +236,7 @@ export function FieldWorkPage() {
           )}
         </div>
 
-        <Card className="relative overflow-hidden p-2 lg:col-span-2">
+        <Card data-tour="field-work-map" className="relative overflow-hidden p-2 lg:col-span-2">
           <div className="absolute right-4 top-4 z-[400] flex items-center gap-1 rounded-xl border border-border bg-bg-surface/95 p-1 shadow-sm backdrop-blur-xs">
             {(Object.keys(MAP_TILE_STYLES) as MapStyleKey[]).map((key) => (
               <button

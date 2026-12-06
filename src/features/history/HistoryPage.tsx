@@ -74,7 +74,7 @@ export function HistoryPage() {
         </div>
       </Card>
 
-      <Card className="p-5">
+      <Card data-tour="history-list" className="p-5">
         {loading ? (
           <div className="space-y-3">
             {Array.from({ length: 6 }).map((_, i) => (

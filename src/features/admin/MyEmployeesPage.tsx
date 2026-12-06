@@ -105,7 +105,9 @@ export function MyEmployeesPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="My Employees & Team" breadcrumbs={['System', 'My Employees']} />
+      <div data-tour="employees-header">
+        <PageHeader title="My Employees & Team" breadcrumbs={['System', 'My Employees']} />
+      </div>
 
       {agency && (
         <Card className="flex flex-wrap items-center justify-between gap-4 p-4">

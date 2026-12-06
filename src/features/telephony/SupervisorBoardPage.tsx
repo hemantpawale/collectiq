@@ -94,7 +94,7 @@ export function SupervisorBoardPage() {
         </Card>
       </div>
 
-      <Card className="p-5">
+      <Card data-tour="supervisor-content" className="p-5">
         <h2 className="mb-4 text-base font-semibold text-text">Live Calls ({activeCalls.length})</h2>
         {loading ? (
           <Skeleton className="h-32 w-full" />
@@ -141,7 +141,7 @@ export function SupervisorBoardPage() {
         )}
       </Card>
 
-      <Card className="p-5">
+      <Card data-tour="supervisor-content" className="p-5">
         <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-text">
           <Users className="h-4 w-4 text-primary" /> Agent SIP Endpoint Health
         </h2>

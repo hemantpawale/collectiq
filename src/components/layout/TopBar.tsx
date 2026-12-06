@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell,
   CheckCheck,
+  Compass,
   Crown,
   HelpCircle,
   LogOut,
@@ -11,9 +12,11 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Phone,
+  RotateCcw,
   ScreenShare,
   Search,
 } from 'lucide-react';
+import { useTour } from '@/components/onboarding/TourProvider';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useUIStore } from '@/store/useUIStore';
 import { useRealtimeStore } from '@/store/useRealtimeStore';
@@ -53,6 +56,13 @@ export function TopBar() {
   const location = useLocation();
   const headerRef = useRef<HTMLElement>(null);
   const { user, updateStatus, logout } = useAuthStore();
+  const {
+    currentPageKey,
+    toursDisabled,
+    startPageTour,
+    resetAllTours,
+    toggleToursDisabled,
+  } = useTour();
   const {
     sidebarCollapsed,
     toggleSidebar,
@@ -155,7 +165,6 @@ export function TopBar() {
   ];
 
   const myPlan = useAuthStore((s) => s.myPlan);
-  const setTourOpen = useAuthStore((s) => s.setTourOpen);
   const isAgencyAdmin = user?.role === 'Agency Admin' || user?.role === 'Admin';
 
   return (
@@ -181,6 +190,7 @@ export function TopBar() {
 
         <button
           type="button"
+          data-tour="search-trigger"
           onClick={() => setCommandPaletteOpen(true)}
           aria-label="Open global search"
           className="flex min-h-[40px] w-full max-w-[130px] flex-1 items-center justify-between gap-2 rounded-control border border-border bg-bg px-2.5 text-xs text-text-muted transition-colors hover:border-border-strong sm:max-w-[190px] sm:px-3 lg:max-w-[320px]"
@@ -199,6 +209,7 @@ export function TopBar() {
         {/* Read-Only My Plan & Usage Indicator (Agency Admin) */}
         {isAgencyAdmin && myPlan && (
           <div
+            data-tour="plan-badge"
             title={`Active Plan: ${myPlan.planName} (${myPlan.billingCycle}) • Renews ${myPlan.endDate}`}
             className="hidden min-h-[34px] items-center gap-1.5 rounded-full border border-border bg-bg px-2.5 text-[11px] font-medium text-text-secondary lg:inline-flex"
           >
@@ -216,8 +227,9 @@ export function TopBar() {
         {user?.role !== 'Super Admin' && (
           <button
             type="button"
-            onClick={() => setTourOpen(true)}
-            title="Take a Tour"
+            data-tour="tour-button"
+            onClick={() => startPageTour(currentPageKey, { manual: true })}
+            title="Take a Tour of this page"
             aria-label="Take a Tour"
             className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-border bg-bg-surface px-2.5 text-xs font-medium text-text-secondary hover:bg-bg-muted hover:text-primary"
           >
@@ -435,6 +447,7 @@ export function TopBar() {
         <div className="relative">
           <button
             type="button"
+            data-tour="profile-menu"
             onClick={() => {
               setStatusOpen(false);
               setActivePanel(null);
@@ -471,6 +484,43 @@ export function TopBar() {
                   )}
                 </div>
               </div>
+              {user?.role !== 'Super Admin' && (
+                <div className="mt-1 space-y-0.5 border-b border-border pb-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileOpen(false);
+                      void resetAllTours();
+                      addToast({ title: 'All product tours restarted', variant: 'success' });
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-text hover:bg-bg-muted"
+                  >
+                    <RotateCcw className="h-4 w-4 text-primary" />
+                    Restart all tours
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileOpen(false);
+                      const nextDisabled = !toursDisabled;
+                      void toggleToursDisabled(nextDisabled);
+                      addToast({
+                        title: nextDisabled ? 'Auto-tours turned off' : 'Auto-tours turned on',
+                        variant: 'default',
+                      });
+                    }}
+                    className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium text-text hover:bg-bg-muted"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Compass className="h-4 w-4 text-primary" />
+                      Turn tours {toursDisabled ? 'on' : 'off'}
+                    </span>
+                    <span className="text-[10px] font-semibold text-text-muted">
+                      {toursDisabled ? 'OFF' : 'ON'}
+                    </span>
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => {

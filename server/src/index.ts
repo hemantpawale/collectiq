@@ -9,9 +9,11 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { Server as SocketIOServer } from 'socket.io';
 import authRoutes from './routes/auth.ts';
+import onboardingRoutes from './routes/onboarding.ts';
 import dashboardRoutes from './routes/dashboard.ts';
 import accountRoutes from './routes/accounts.ts';
 import operationsRoutes from './routes/operations.ts';
+import { authenticate, requireActiveSubscription } from './middleware/auth.ts';
 import { createPortfolioRouter } from './routes/portfolios.ts';
 import { createPortfolioSettingsRouter, startRevertPolicyScheduler } from './routes/portfolioSettings.ts';
 import { setupRealtime } from './socket/realtime.ts';
@@ -108,8 +110,9 @@ app.get('/api/health', (_req, res) => {
 
 // API Routes
 app.use('/api/auth', authRoutes);
-app.use('/api/dashboard', dashboardRoutes);
-app.use('/api/accounts', accountRoutes);
+app.use('/api', onboardingRoutes);
+app.use('/api/dashboard', authenticate, requireActiveSubscription, dashboardRoutes);
+app.use('/api/accounts', authenticate, requireActiveSubscription, accountRoutes);
 app.use('/api', operationsRoutes);
 
 // Socket.IO
@@ -121,8 +124,8 @@ const io = new SocketIOServer(server, {
 });
 
 const ticker = setupRealtime(io);
-app.use('/api/portfolios', createPortfolioRouter(io));
-app.use('/api/portfolio-settings', createPortfolioSettingsRouter(io));
+app.use('/api/portfolios', authenticate, requireActiveSubscription, createPortfolioRouter(io));
+app.use('/api/portfolio-settings', authenticate, requireActiveSubscription, createPortfolioSettingsRouter(io));
 startRevertPolicyScheduler(io);
 
 // Telephony (VOBIZ Real-Time WebRTC & Webhooks)
@@ -132,9 +135,9 @@ const telephonyRouter = createTelephonyRouter(telephonyProvider, io);
 app.use('/webhooks/vobiz', vobizWebhookRouter);
 app.use('/api/webhooks/vobiz', vobizWebhookRouter);
 app.use('/api/telephony/webhook', vobizWebhookRouter);
-app.use('/api/telephony', telephonyRouter);
-app.use('/api/call-logs', createCallLogsRouter(telephonyProvider, io));
-app.use('/api/dids', createDidRouter(telephonyProvider));
+app.use('/api/telephony', authenticate, requireActiveSubscription, telephonyRouter);
+app.use('/api/call-logs', authenticate, requireActiveSubscription, createCallLogsRouter(telephonyProvider, io));
+app.use('/api/dids', authenticate, requireActiveSubscription, createDidRouter(telephonyProvider));
 
 const didSyncInterval =
   NODE_ENV !== 'test'

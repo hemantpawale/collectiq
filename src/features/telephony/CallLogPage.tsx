@@ -254,7 +254,7 @@ export function CallLogPage() {
   }));
 
   return (
-    <div className="space-y-6">
+    <div data-tour="call-logs-table" className="space-y-6">
       <PageHeader
         title="Call Logs & Recordings"
         breadcrumbs={['Telephony', 'Call Logs']}

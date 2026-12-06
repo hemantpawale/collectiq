@@ -26,6 +26,7 @@ export interface PersistedDatabase {
     subscriptionPlans?: typeof mockDb.subscriptionPlans;
     agencySubscriptions?: typeof mockDb.agencySubscriptions;
     credentialAuditLogs?: typeof mockDb.credentialAuditLogs;
+    userTourProgress?: typeof mockDb.userTourProgress;
     users: typeof mockDb.users;
     telephonyConfig: {
       numbers: typeof telephonyStore.numbers;
@@ -82,6 +83,7 @@ export function snapshotDatabase(): PersistedDatabase {
       subscriptionPlans: mockDb.subscriptionPlans,
       agencySubscriptions: mockDb.agencySubscriptions,
       credentialAuditLogs: mockDb.credentialAuditLogs,
+      userTourProgress: mockDb.userTourProgress,
       users: mockDb.users,
       telephonyConfig: {
         numbers: telephonyStore.numbers,
@@ -181,10 +183,8 @@ function resetMemoryToBlankSlate(): void {
   mockDb.assignedNumbers = [];
   mockDb.agencySubscriptions = [];
   mockDb.credentialAuditLogs = [];
-  mockDb.subscriptionPlans =
-    mockDb.subscriptionPlans.length > 0
-      ? mockDb.subscriptionPlans
-      : generateDefaultSubscriptionPlans();
+  mockDb.userTourProgress = [];
+  mockDb.subscriptionPlans = generateDefaultSubscriptionPlans();
   mockDb.users = [superAdmin];
   mockDb.agents = [];
   mockDb.fos = [];
@@ -256,6 +256,35 @@ export function applySnapshotToMemory(db: PersistedDatabase): void {
   mockDb.credentialAuditLogs = Array.isArray(db.preserved.credentialAuditLogs)
     ? db.preserved.credentialAuditLogs
     : [];
+  mockDb.userTourProgress = Array.isArray(db.preserved.userTourProgress)
+    ? db.preserved.userTourProgress
+    : [];
+  // Ensure Pro plan exists if upgrading from 3-plan seed without clobbering custom edits
+  const defaultPlans = generateDefaultSubscriptionPlans();
+  if (!mockDb.subscriptionPlans.some((p) => p.id === 'plan-pro')) {
+    const proDefault = defaultPlans.find((p) => p.id === 'plan-pro');
+    if (proDefault) {
+      mockDb.subscriptionPlans.splice(2, 0, proDefault);
+    }
+  }
+  for (const ag of mockDb.agencies) {
+    if (!ag.subscriptionStatus) {
+      const sub = mockDb.agencySubscriptions.find((s) => s.agencyId === ag.id);
+      if (sub && sub.subscriptionStatus !== 'suspended') {
+        const plan = mockDb.subscriptionPlans.find((p) => p.id === sub.planId);
+        ag.subscriptionStatus = 'active';
+        ag.planId = sub.planId;
+        ag.planName = plan?.planName || ag.planName || null;
+        ag.planStartDate = sub.startDate;
+        ag.renewalDate = sub.endDate;
+        ag.seatsTotal = sub.customMaxSeats;
+      } else {
+        ag.subscriptionStatus = 'pending';
+        ag.planId = null;
+        ag.planName = null;
+      }
+    }
+  }
   mockDb.users =
     Array.isArray(db.preserved.users) && db.preserved.users.length > 0
       ? db.preserved.users

@@ -5,6 +5,7 @@ import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { CommandPalette } from './CommandPalette';
 import { SpotlightTour } from '@/components/onboarding/SpotlightTour';
+import { TourProvider } from '@/components/onboarding/TourProvider';
 import { ToastContainer } from '@/components/ui/Primitives';
 import { SoftphoneWidget } from '@/components/telephony/SoftphoneWidget';
 import { useRealtimeConnection } from '@/hooks/useRealtimeConnection';
@@ -19,27 +20,35 @@ export function AppShell() {
   const token = useAuthStore((s) => s.token);
   const user = useAuthStore((s) => s.user);
   const setMyPlan = useAuthStore((s) => s.setMyPlan);
-  const setTourOpen = useAuthStore((s) => s.setTourOpen);
   const userRole = user?.role;
   const { walletBalanceInr, lowWalletWarningInr } = useTelephonyStore();
   const accountDetailOpen = useUIStore((s) => s.accountDetailOpen);
 
   useEffect(() => {
     if (!token || !user || user.role === 'Super Admin') return;
-    void apiFetch<{ plan: MyPlanSummary | null }>('/auth/my-plan')
-      .then((res) => setMyPlan(res.plan))
+    void apiFetch<{
+      subscriptionStatus?: 'pending' | 'active' | 'suspended';
+      plan: MyPlanSummary | null;
+    }>('/subscription/status')
+      .then((res) => {
+        setMyPlan(res.plan);
+        if (res.subscriptionStatus && res.subscriptionStatus !== user.subscriptionStatus) {
+          useAuthStore.getState().setUser({
+            ...user,
+            subscriptionStatus: res.subscriptionStatus,
+          });
+        }
+      })
       .catch(() => {});
-    if (user.hasCompletedOnboarding === false) {
-      setTourOpen(true);
-    }
-  }, [token, user, setMyPlan, setTourOpen]);
+  }, [token, user, setMyPlan]);
   const showLowCreditBanner =
     userRole === 'Super Admin' &&
     lowWalletWarningInr > 0 &&
     walletBalanceInr < lowWalletWarningInr;
 
   return (
-    <div className="flex min-h-screen bg-bg text-text">
+    <TourProvider>
+      <div className="flex min-h-screen bg-bg text-text">
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar />
@@ -74,5 +83,6 @@ export function AppShell() {
       <SpotlightTour />
       <ToastContainer />
     </div>
+    </TourProvider>
   );
 }

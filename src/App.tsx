@@ -126,6 +126,17 @@ const SmartObdPage = lazy(() =>
   })),
 );
 
+const SelectPlanPage = lazy(() =>
+  import('@/features/onboarding/SelectPlanPage').then((m) => ({
+    default: m.SelectPlanPage,
+  })),
+);
+const WorkspaceSetupPendingPage = lazy(() =>
+  import('@/features/onboarding/WorkspaceSetupPendingPage').then((m) => ({
+    default: m.WorkspaceSetupPendingPage,
+  })),
+);
+
 function PageLoader() {
   return (
     <div className="space-y-4">
@@ -135,9 +146,35 @@ function PageLoader() {
   );
 }
 
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
+function ProtectedRoute({
+  children,
+  allowPendingPlanRoute = false,
+}: {
+  children: React.ReactNode;
+  allowPendingPlanRoute?: boolean;
+}) {
   const token = useAuthStore((s) => s.token);
+  const user = useAuthStore((s) => s.user);
   if (!token) return <Navigate to="/login" replace />;
+
+  const isSuperAdmin = user?.role === 'Super Admin';
+  const isAgencyAdmin = user?.role === 'Agency Admin' || user?.role === 'Admin';
+  const isPendingPlan = !isSuperAdmin && user?.subscriptionStatus === 'pending';
+
+  if (isPendingPlan) {
+    if (isAgencyAdmin) {
+      if (!allowPendingPlanRoute) {
+        return <Navigate to="/select-plan" replace />;
+      }
+      return <>{children}</>;
+    }
+    return <WorkspaceSetupPendingPage />;
+  }
+
+  if (allowPendingPlanRoute) {
+    return <Navigate to="/" replace />;
+  }
+
   return <>{children}</>;
 }
 
@@ -152,6 +189,14 @@ export function App() {
       <Suspense fallback={<PageLoader />}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route
+            path="/select-plan"
+            element={
+              <ProtectedRoute allowPendingPlanRoute>
+                <SelectPlanPage />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="/"
             element={

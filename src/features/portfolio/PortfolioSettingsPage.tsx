@@ -301,7 +301,7 @@ export function PortfolioSettingsPage() {
       </div>
 
       {/* Sub-navigation Tabs */}
-      <div className="flex flex-wrap gap-2">
+      <div data-tour="portfolio-upload" className="flex flex-wrap gap-2">
         {(
           [
             { id: 'portfolios', label: 'Portfolios & Value Set', Icon: Sliders },

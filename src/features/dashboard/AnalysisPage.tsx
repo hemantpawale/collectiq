@@ -44,16 +44,18 @@ export function AnalysisPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Portfolio & Dialer Analysis"
-        breadcrumbs={['Dashboard', 'Analysis']}
-        onRefresh={() => void load()}
-        refreshing={loading}
-      />
+      <div data-tour="analysis-header">
+        <PageHeader
+          title="Portfolio & Dialer Analysis"
+          breadcrumbs={['Dashboard', 'Analysis']}
+          onRefresh={() => void load()}
+          refreshing={loading}
+        />
+      </div>
 
       {error && <ErrorState message={error} onRetry={() => void load()} />}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <div data-tour="analysis-content" className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card className="p-5">
           <h2 className="mb-1 text-base font-semibold text-text">Bucket Overdue vs PTP (₹ Lakhs)</h2>
           <p className="mb-4 text-xs text-text-muted">Comparison across delinquency buckets</p>
