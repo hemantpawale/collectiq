@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Calendar, Columns3, Lock, Search, Unlock, UserPlus } from 'lucide-react';
+import { useAppMode } from '@/hooks/useAppMode';
+import { ResponsiveCardList } from '@/components/mobile/ResponsiveCardList';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge, Button, Card, Skeleton } from '@/components/ui/Primitives';
 import { AccountDetailDrawer } from '@/components/drawers/AccountDetailDrawer';
@@ -18,6 +20,7 @@ interface AllocationsResponse {
 }
 
 export function AllocationsPage() {
+  const { isMobileApp } = useAppMode();
   const addToast = useUIStore((s) => s.addToast);
   const today = new Date().toISOString().slice(0, 10);
   const defaultTo = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
@@ -299,6 +302,25 @@ export function AllocationsPage() {
                   <Skeleton key={i} className="h-12 w-full" />
                 ))}
               </div>
+            ) : isMobileApp ? (
+              <ResponsiveCardList
+                emptyText="No accounts in this allocation filter"
+                items={(data?.items || []).map((acc) => {
+                  const expired = acc.allocationTo ? acc.allocationTo < today : false;
+                  return {
+                    id: acc.id,
+                    primary: `${acc.accountNumber} • ${acc.customerName}`,
+                    secondary: `${acc.campaign} • ${acc.bucket} • Agent: ${acc.agentName}`,
+                    meta: `Overdue ${formatCurrency(acc.overdueAmount)}`,
+                    status:
+                      acc.allocationFrom && acc.allocationTo
+                        ? `${acc.allocationFrom} → ${acc.allocationTo}`
+                        : 'Not set',
+                    statusVariant: expired ? 'danger' : 'info',
+                    onClick: () => setSelectedAccountId(acc.id),
+                  };
+                })}
+              />
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">

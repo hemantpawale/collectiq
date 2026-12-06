@@ -58,9 +58,12 @@
   --selection-bg: #CCFBF1;
   --selection-fg: #0F2427;
 
-  --glass-bg: rgba(255, 255, 255, 0.94);
-  --glass-border: #DBE8E8;
+  --glass-bg: rgba(255, 255, 255, 0.85);
+  --glass-border: rgba(0, 0, 0, 0.06);
   --backdrop: rgba(15, 36, 39, 0.35);
+  --nav-h: 64px;
+  --radius-pill: 9999px;
+  --shadow-float: 0 8px 30px rgba(0, 0, 0, 0.12);
 
   /* Status (KPI) colours */
   --ptp: #16A34A;     /* Promise to Pay */
@@ -111,4 +114,41 @@
   --color-warning: var(--warning-fg);
   --color-danger: var(--danger-fg);
   --color-info: var(--info-fg);
+}
+
+/* Mobile App Mode Light Surface (#F5F5F7) */
+body.app-mode {
+  --bg-page: #F5F5F7;
+  --background: #F5F5F7;
+  --glass-bg: rgba(255, 255, 255, 0.85);
+  --glass-border: rgba(0, 0, 0, 0.06);
+  --shadow-float: 0 8px 30px rgba(0, 0, 0, 0.12);
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Dark Mode Tokens (mobile / user-selected dark theme) */
+html.dark {
+  color-scheme: dark;
+  --bg-page: #0B0B0D;
+  --bg-card: #16161A;
+  --background: #0B0B0D;
+  --surface: #16161A;
+  --surface-2: #1E1E24;
+  --border: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --text-primary: #F4F4F6;
+  --text-secondary: #B4B4BE;
+  --text-muted: #8E8E98;
+  --foreground: #F4F4F6;
+  --foreground-secondary: #B4B4BE;
+  --muted-foreground: #8E8E98;
+  --placeholder: #71717A;
+  --topbar-bg: #16161A;
+  --topbar-icon: #E6E6E6;
+  --glass-bg: rgba(30, 30, 34, 0.75);
+  --glass-border: rgba(255, 255, 255, 0.08);
+  --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.35);
+  --shadow-float: 0 8px 30px rgba(0, 0, 0, 0.48);
+  --primary-soft: rgba(13, 148, 136, 0.18);
+  --chart-grid: rgba(255, 255, 255, 0.08);
 }

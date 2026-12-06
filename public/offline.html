@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Solvance — Offline</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
+        background: #F5F5F7;
+        color: #0F2427;
+        display: flex;
+        min-height: 100dvh;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        text-align: center;
+      }
+      .card {
+        max-width: 340px;
+        background: #fff;
+        border-radius: 20px;
+        padding: 28px 22px;
+        box-shadow: 0 8px 30px rgba(0, 0, 0, 0.08);
+      }
+      button {
+        margin-top: 16px;
+        background: #0D9488;
+        color: #fff;
+        border: 0;
+        border-radius: 12px;
+        padding: 12px 20px;
+        font-weight: 600;
+        font-size: 14px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1 style="font-size:18px;margin:0 0 8px;">You're offline</h1>
+      <p style="font-size:14px;color:#4B6468;margin:0;">
+        Reconnect to Wi-Fi or mobile data to sync live recovery accounts and calls.
+      </p>
+      <button onclick="location.reload()">Try Again</button>
+    </div>
+  </body>
+</html>

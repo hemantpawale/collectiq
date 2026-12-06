@@ -9,12 +9,22 @@ export interface ToastMessage {
   variant?: 'default' | 'success' | 'error' | 'warning';
 }
 
-export function applyAppearanceToDom(_appearance?: AppearanceMode): void {
+export function applyAppearanceToDom(appearance: AppearanceMode = 'light'): void {
   if (typeof document === 'undefined') return;
-  document.documentElement.classList.remove('dark');
-  const meta = document.querySelector('meta[name="theme-color"]');
+  const prefersDark =
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+  const isDark = appearance === 'dark' || (appearance === 'system' && prefersDark);
+  document.documentElement.classList.toggle('dark', isDark);
+  try {
+    localStorage.setItem('solvance-appearance', appearance);
+  } catch {
+    // ignore storage errors
+  }
+  const meta = document.querySelector('meta[name="theme-color"]:not([media])') ||
+    document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute('content', CLEAN_DAYLIGHT_THEME.metaThemeColor);
+    meta.setAttribute('content', isDark ? '#0B0B0D' : CLEAN_DAYLIGHT_THEME.metaThemeColor);
   }
 }
 
@@ -44,9 +54,9 @@ export const useUIStore = create<UIState>()(
       commandPaletteOpen: false,
       accountDetailOpen: false,
       toasts: [],
-      setAppearance: () => {
-        applyAppearanceToDom('light');
-        set({ appearance: 'light' });
+      setAppearance: (mode) => {
+        applyAppearanceToDom(mode);
+        set({ appearance: mode });
       },
       setSidebarCollapsed: (v) => set({ sidebarCollapsed: v }),
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
@@ -64,10 +74,12 @@ export const useUIStore = create<UIState>()(
     }),
     {
       name: 'solvance-ui',
-      version: 3,
+      version: 4,
       migrate: (persistedState: unknown) => {
         const state = (persistedState as Partial<UIState>) || {};
-        return { sidebarCollapsed: Boolean(state.sidebarCollapsed), appearance: 'light' as const };
+        const appearance: AppearanceMode =
+          state.appearance === 'dark' || state.appearance === 'system' ? state.appearance : 'light';
+        return { sidebarCollapsed: Boolean(state.sidebarCollapsed), appearance };
       },
       partialize: (state) => ({ appearance: state.appearance, sidebarCollapsed: state.sidebarCollapsed }),
     },

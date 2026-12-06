@@ -1,5 +1,5 @@
 export type ThemePresetId = 'solvance-violet';
-export type AppearanceMode = 'light';
+export type AppearanceMode = 'light' | 'dark' | 'system';
 
 export interface ThemePalette {
   primary: string;

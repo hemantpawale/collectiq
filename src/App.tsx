@@ -3,7 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from '@/components/layout/AppShell';
 import { Skeleton } from '@/components/ui/Primitives';
 import { useAuthStore } from '@/store/useAuthStore';
-import { applyAppearanceToDom } from '@/store/useUIStore';
+import { applyAppearanceToDom, useUIStore } from '@/store/useUIStore';
 import { LoginPage } from '@/features/auth/LoginPage';
 
 const DashboardPage = lazy(() =>
@@ -120,6 +120,9 @@ const CampaignFormatPage = lazy(() =>
 const ManualFormatPage = lazy(() =>
   import('@/features/portfolio/pages/AllocationAndFormatPages').then((m) => ({ default: m.ManualFormatPage })),
 );
+const MorePage = lazy(() =>
+  import('@/components/mobile/MorePage').then((m) => ({ default: m.MorePage })),
+);
 const SmartObdPage = lazy(() =>
   import('@/features/smart-obd/SmartObdPage').then((m) => ({
     default: m.SmartObdPage,
@@ -180,9 +183,15 @@ function ProtectedRoute({
 
 export function App() {
   const user = useAuthStore((s) => s.user);
+  const appearance = useUIStore((s) => s.appearance);
   useEffect(() => {
-    applyAppearanceToDom('light');
-  }, []);
+    applyAppearanceToDom(appearance);
+    if (appearance !== 'system' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => applyAppearanceToDom('system');
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [appearance]);
 
   return (
     <BrowserRouter>
@@ -222,6 +231,7 @@ export function App() {
             <Route path="call-logs" element={<CallLogPage />} />
             <Route path="supervisor-board" element={<SupervisorBoardPage />} />
             <Route path="reports" element={<ReportsPage />} />
+            <Route path="more" element={<MorePage />} />
             <Route path="history" element={<HistoryPage />} />
             <Route path="voice-credits" element={<VoiceCreditsPage />} />
             <Route path="my-employees" element={<MyEmployeesPage />} />

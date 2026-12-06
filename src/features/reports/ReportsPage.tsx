@@ -11,6 +11,8 @@ import {
   Square,
   X,
 } from 'lucide-react';
+import { useAppMode } from '@/hooks/useAppMode';
+import { ResponsiveCardList } from '@/components/mobile/ResponsiveCardList';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge, Button, Card, Skeleton } from '@/components/ui/Primitives';
 import { apiFetch } from '@/services/api';
@@ -37,6 +39,7 @@ interface ReportCallDetail {
 type ReportType = 'dpd-summary' | 'agent-performance' | 'payments' | 'calling-report';
 
 export function ReportsPage() {
+  const { isMobileApp } = useAppMode();
   const navigate = useNavigate();
   const token = useAuthStore((s) => s.token);
   const addToast = useUIStore((s) => s.addToast);
@@ -236,6 +239,30 @@ export function ReportsPage() {
       <Card data-tour="reports-controls" className="p-5">
         {loading ? (
           <Skeleton className="h-64 w-full" />
+        ) : isMobileApp ? (
+          <ResponsiveCardList
+            emptyText="No report rows found"
+            items={rows.slice(0, 20).map((row, idx) => {
+              const callUuid = String(row.CallUuid ?? row.callUuid ?? '');
+              const primary = callUuid || String(Object.values(row)[0] ?? `Row ${idx + 1}`);
+              const secondary = callUuid
+                ? `${String(row.CustomerName ?? 'Caller')} • ${String(row.AgentName ?? 'Agent')} • ${String(row.DurationSec ?? 0)}s`
+                : Object.entries(row)
+                    .slice(1, 4)
+                    .map(([k, v]) => `${k}: ${String(v ?? '-')}`)
+                    .join(' • ');
+              const statusVal = String(row.Recording ?? row.Status ?? '');
+              return {
+                id: `${primary}-${idx}`,
+                primary,
+                secondary,
+                meta: row.StartedAt ? String(row.StartedAt) : undefined,
+                status: statusVal || undefined,
+                statusVariant: statusVal === 'Recorded' ? 'success' : 'neutral',
+                onClick: callUuid ? () => void openCallDetails(row) : undefined,
+              };
+            })}
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">

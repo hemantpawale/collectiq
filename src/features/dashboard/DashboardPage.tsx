@@ -334,6 +334,18 @@ export function DashboardPage() {
 
   const kpiList = data ? [data.kpis.ptp, data.kpis.cbk, data.kpis.bptp, data.kpis.lptp] : [];
 
+  useEffect(() => {
+    const onRefresh = () => void fetchDashboard();
+    window.addEventListener('solvance:refresh', onRefresh);
+    return () => window.removeEventListener('solvance:refresh', onRefresh);
+  }, [fetchDashboard]);
+
+  useEffect(() => {
+    if (searchParams.get('openFilters') === '1') {
+      setMobileFilterOpen(true);
+    }
+  }, [searchParams]);
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -346,26 +358,43 @@ export function DashboardPage() {
 
       {error && <ErrorState message={error} onRetry={() => void fetchDashboard()} />}
 
-      {/* 4 KPI Gradient Cards — single source of truth, click drills into /dashboard/accounts */}
+      {/* 4 KPI Cards — horizontal scroll-snap carousel on mobile, 4-col grid on desktop */}
       <section
         data-tour="dashboard-kpis"
         aria-label="Key Performance Indicators"
-        className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
+        className={
+          isMobile
+            ? 'flex snap-x snap-mandatory gap-3 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4'
+            : 'grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4'
+        }
       >
         {loading && !data
-          ? Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-36 w-full rounded-card" />)
-          : kpiList.map((kpi) => (
-              <KpiCard
-                key={kpi.key}
-                data={kpi}
-                active={disposition === kpi.key}
-                onClick={() => drillToAccounts({ type: kpi.key })}
+          ? Array.from({ length: 4 }).map((_, i) => (
+              <Skeleton
+                key={i}
+                className={
+                  isMobile
+                    ? 'h-36 w-[78%] shrink-0 snap-start rounded-[20px]'
+                    : 'h-36 w-full rounded-card'
+                }
               />
+            ))
+          : kpiList.map((kpi) => (
+              <div key={kpi.key} className={isMobile ? 'w-[78%] shrink-0 snap-start' : undefined}>
+                <KpiCard
+                  data={kpi}
+                  active={disposition === kpi.key}
+                  onClick={() => drillToAccounts({ type: kpi.key })}
+                />
+              </div>
             ))}
       </section>
 
-      {/* Filter Bar (Desktop) / Trigger (Mobile) */}
-      <Card data-tour="dashboard-filters" className="p-4">
+      {/* Filter Bar (Desktop) / Sticky Trigger (Mobile) */}
+      <Card
+        data-tour="dashboard-filters"
+        className={isMobile ? 'sticky top-14 z-20 p-3 backdrop-blur-md bg-[var(--glass-bg)]' : 'p-4'}
+      >
         {isMobile ? (
           <div className="flex items-center justify-between gap-2">
             <Button variant="outline" className="flex-1" onClick={() => setMobileFilterOpen(true)}>

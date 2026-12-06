@@ -28,6 +28,7 @@ import {
   stopSipRegistration,
 } from '@/services/sipClient';
 import { TelephonyCall, useTelephonyStore, VobizNumberOption } from '@/store/useTelephonyStore';
+import { useAppMode } from '@/hooks/useAppMode';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useUIStore } from '@/store/useUIStore';
 import { formatCurrency } from '@/lib/utils';
@@ -51,6 +52,7 @@ const MIC_STORAGE_KEY = 'solvance_mic_device_id';
 const SPEAKER_STORAGE_KEY = 'solvance_speaker_device_id';
 
 export function SoftphoneWidget() {
+  const { isMobileApp } = useAppMode();
   const token = useAuthStore((s) => s.token);
   const addToast = useUIStore((s) => s.addToast);
 
@@ -686,6 +688,7 @@ export function SoftphoneWidget() {
 
       {/* Dockable Softphone Widget — Obsidian Header + Clean White Keypad + Violet CTA */}
       {!softphoneOpen ? (
+        isMobileApp ? null : (
         <button
           type="button"
           data-tour="softphone-trigger"
@@ -709,8 +712,24 @@ export function SoftphoneWidget() {
             }`}
           />
         </button>
+        )
       ) : (
-        <Card data-tour="softphone-trigger" className="fixed bottom-4 right-4 z-40 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden border-border bg-bg-surface text-text shadow-elevated">
+        <Card
+          data-tour="softphone-trigger"
+          style={
+            isMobileApp
+              ? {
+                  paddingTop: 'env(safe-area-inset-top)',
+                  paddingBottom: 'env(safe-area-inset-bottom)',
+                }
+              : undefined
+          }
+          className={
+            isMobileApp
+              ? 'fixed inset-0 z-50 flex flex-col rounded-none border-0 bg-bg-surface text-text overflow-y-auto'
+              : 'fixed bottom-4 right-4 z-40 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden border-border bg-bg-surface text-text shadow-elevated'
+          }
+        >
           {/* Dark Obsidian Header */}
           <div className="flex items-center justify-between bg-navy-900 px-4 py-3 text-white">
             <div className="flex items-center gap-2">
@@ -1064,7 +1083,11 @@ export function SoftphoneWidget() {
                       key={digit}
                       type="button"
                       onClick={() => setDialInput((prev) => `${prev}${digit}`)}
-                      className="flex h-11 flex-col items-center justify-center rounded-xl border border-border bg-bg-surface font-semibold text-text shadow-2xs transition-colors hover:bg-bg-muted"
+                      className={
+                        isMobileApp
+                          ? 'flex min-h-[64px] flex-col items-center justify-center rounded-2xl border border-border bg-bg-surface font-semibold text-text shadow-2xs transition-transform active:scale-95'
+                          : 'flex h-11 flex-col items-center justify-center rounded-xl border border-border bg-bg-surface font-semibold text-text shadow-2xs transition-colors hover:bg-bg-muted'
+                      }
                     >
                       <span className="text-sm leading-none">{digit}</span>
                       {sub && <span className="mt-0.5 text-[9px] font-semibold tracking-wider text-text-placeholder">{sub}</span>}
