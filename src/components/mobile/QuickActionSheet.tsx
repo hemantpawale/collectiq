@@ -209,8 +209,8 @@ export function QuickActionSheet({
                     }
                     className="flex flex-col items-center gap-1.5 rounded-2xl p-1.5 text-center active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   >
-                    <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-border/60 bg-primary-soft text-primary shadow-2xs">
-                      <Icon className="h-5 w-5" strokeWidth={1.75} />
+                    <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[#115E59]/40 bg-[#0B2A2F] text-white shadow-sm">
+                      <Icon className="h-5 w-5 text-white" strokeWidth={1.85} />
                     </span>
                     <span className="text-[11px] font-medium leading-tight text-text">
                       {tile.label}

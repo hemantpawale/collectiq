@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Bell, ChevronLeft } from 'lucide-react';
+import { Bell, ChevronLeft, Phone } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useRealtimeStore } from '@/store/useRealtimeStore';
+import { useTelephonyStore } from '@/store/useTelephonyStore';
 import { apiFetch } from '@/services/api';
 import { NotificationItem } from '@/types';
 import { formatTimeAgo, cn } from '@/lib/utils';
@@ -38,6 +39,8 @@ export function MobileHeader() {
   const user = useAuthStore((s) => s.user);
   const badgeCounts = useRealtimeStore((s) => s.badgeCounts);
   const setBadgeCounts = useRealtimeStore((s) => s.setBadgeCounts);
+  const sipStatus = useTelephonyStore((s) => s.sipStatus);
+  const setSoftphoneOpen = useTelephonyStore((s) => s.setSoftphoneOpen);
 
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -69,7 +72,7 @@ export function MobileHeader() {
         className="sticky top-0 z-30 border-b border-border/60 bg-[var(--glass-bg)] backdrop-blur-[20px] backdrop-saturate-[180%] supports-[not(backdrop-filter:blur(1px))]:bg-bg-surface"
       >
         <div className="flex h-12 items-center justify-between px-4">
-          <div className="flex w-20 items-center justify-start">
+          <div className="flex flex-1 items-center justify-start">
             {!isRootTab && (
               <button
                 type="button"
@@ -89,7 +92,29 @@ export function MobileHeader() {
             {title}
           </h1>
 
-          <div className="flex w-20 items-center justify-end gap-1">
+          <div className="flex flex-1 items-center justify-end gap-1">
+            <button
+              type="button"
+              aria-label="Open Softphone"
+              onClick={() => {
+                triggerHaptic();
+                setSoftphoneOpen(true);
+              }}
+              className="relative flex h-10 items-center gap-1.5 rounded-full bg-[#0B2A2F] px-2.5 text-xs font-semibold text-white active:scale-95"
+            >
+              <Phone className="h-3.5 w-3.5" strokeWidth={2} />
+              <span>Call</span>
+              <span
+                className={cn(
+                  'h-2 w-2 rounded-full',
+                  sipStatus === 'registered'
+                    ? 'bg-[var(--ptp)]'
+                    : sipStatus === 'error'
+                      ? 'bg-red-400'
+                      : 'bg-amber-400',
+                )}
+              />
+            </button>
             <button
               type="button"
               aria-label="Notifications"

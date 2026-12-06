@@ -96,20 +96,20 @@ export function FloatingTabBar({
                       ? { duration: 0 }
                       : { type: 'spring', stiffness: 420, damping: 28, mass: 0.75 }
                   }
-                  className="absolute inset-x-1 inset-y-0.5 rounded-full bg-primary-soft"
+                  className="absolute inset-x-1 inset-y-0.5 rounded-full bg-[#0B2A2F]"
                 />
               )}
               <Icon
                 strokeWidth={isActive ? 2.1 : 1.75}
                 className={cn(
                   'relative z-10 h-5 w-5 transition-colors duration-150',
-                  isActive ? 'text-primary' : 'text-text-secondary',
+                  isActive ? 'text-white' : 'text-text-secondary',
                 )}
               />
               <span
                 className={cn(
                   'relative z-10 text-[10px] leading-none transition-colors duration-150',
-                  isActive ? 'font-bold text-primary' : 'font-medium text-text-secondary',
+                  isActive ? 'font-bold text-white' : 'font-medium text-text-secondary',
                 )}
               >
                 {tab.label}
@@ -129,7 +129,7 @@ export function FloatingTabBar({
           triggerHaptic(12);
           onToggleQuick();
         }}
-        className="pointer-events-auto flex h-[var(--nav-h)] w-[var(--nav-h)] shrink-0 items-center justify-center rounded-full bg-primary text-white shadow-[0_8px_24px_rgba(13,148,136,0.38)] transition-transform duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+        className="pointer-events-auto flex h-[var(--nav-h)] w-[var(--nav-h)] shrink-0 items-center justify-center rounded-full bg-[#0B2A2F] text-white shadow-[0_8px_24px_rgba(11,42,47,0.38)] transition-transform duration-150 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B2A2F] focus-visible:ring-offset-2"
       >
         <motion.span
           animate={{ rotate: quickOpen ? 45 : 0 }}
