@@ -2,7 +2,13 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { mockDb } from '../data/mockDb.ts';
-import { saveDatabase } from '../data/persistence.ts';
+import {
+  applySnapshotToMemory,
+  DB_FILE_PATH,
+  PersistedDatabase,
+  saveDatabase,
+  snapshotDatabase,
+} from '../data/persistence.ts';
 import { CredentialAuditAction } from '../types.ts';
 import { telephonyStore } from '../telephony/store.ts';
 import { canAccessCallRecord } from '../telephony/access.ts';
@@ -157,6 +163,7 @@ router.post('/tasks', authenticate, (req: AuthedRequest, res) => {
     tags: [parsed.data.priority],
   };
   mockDb.tasks.unshift(newTask);
+  saveDatabase();
   res.status(201).json({ task: newTask });
 });
 
@@ -178,6 +185,7 @@ router.patch('/tasks/:id', authenticate, (req, res) => {
   }
   if (parsed.data.column) task.column = parsed.data.column;
   if (parsed.data.priority) task.priority = parsed.data.priority;
+  saveDatabase();
   res.json({ task });
 });
 
@@ -188,6 +196,7 @@ router.delete('/tasks/:id', authenticate, (req, res) => {
     return;
   }
   mockDb.tasks.splice(idx, 1);
+  saveDatabase();
   res.json({ deleted: true });
 });
 
@@ -2037,6 +2046,7 @@ router.post('/modules/:moduleName', authenticate, (req, res) => {
     description: sanitizeString(parsed.data.description),
   };
   items.unshift(newItem);
+  saveDatabase();
   res.status(201).json({ item: newItem });
 });
 
@@ -2055,8 +2065,27 @@ router.patch('/modules/:moduleName/:id', authenticate, (req, res) => {
   if (req.body.status && ['Active', 'Paused', 'Draft', 'Completed'].includes(req.body.status)) {
     item.status = req.body.status;
     item.updatedAt = new Date().toISOString().slice(0, 10);
+    saveDatabase();
   }
   res.json({ item });
+});
+
+router.get('/admin/db-backup', authenticate, requireRole('Super Admin'), (_req, res) => {
+  res.json({
+    dbFilePath: DB_FILE_PATH,
+    snapshot: snapshotDatabase(),
+  });
+});
+
+router.post('/admin/db-restore', authenticate, requireRole('Super Admin'), (req, res) => {
+  const snap = req.body?.snapshot as PersistedDatabase | undefined;
+  if (!snap || !snap.preserved || !snap.business) {
+    res.status(400).json({ error: 'Invalid backup snapshot payload' });
+    return;
+  }
+  applySnapshotToMemory(snap);
+  saveDatabase(snap);
+  res.json({ ok: true, accounts: mockDb.accounts.length, portfolios: mockDb.portfolios.length });
 });
 
 export default router;

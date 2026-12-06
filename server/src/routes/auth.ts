@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { mockDb } from '../data/mockDb.ts';
+import { saveDatabase } from '../data/persistence.ts';
 import {
   authenticate,
   AuthedRequest,
@@ -79,6 +80,7 @@ router.patch('/status', authenticate, (req: AuthedRequest, res) => {
     return;
   }
   user.status = parsed.data.status;
+  saveDatabase();
   res.json({ user: toSafeUser(user) });
 });
 
@@ -98,6 +100,7 @@ router.patch('/theme', authenticate, (req: AuthedRequest, res) => {
     return;
   }
   user.appearance = parsed.data.appearance;
+  saveDatabase();
   res.json({ user: toSafeUser(user) });
 });
 
@@ -108,6 +111,7 @@ router.patch('/onboarding-complete', authenticate, (req: AuthedRequest, res) => 
     return;
   }
   user.hasCompletedOnboarding = true;
+  saveDatabase();
   res.json({ user: toSafeUser(user) });
 });
 

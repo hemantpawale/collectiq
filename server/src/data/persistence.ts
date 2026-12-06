@@ -11,7 +11,9 @@ const __dirname = path.dirname(__filename);
 
 export const DB_FILE_PATH = process.env.DB_FILE_PATH
   ? path.resolve(process.env.DB_FILE_PATH)
-  : path.resolve(__dirname, '../../data/collectiq-db.json');
+  : fs.existsSync('/var/data')
+    ? '/var/data/collectiq-db.json'
+    : path.resolve(__dirname, '../../data/collectiq-db.json');
 
 export interface PersistedDatabase {
   version: number;
@@ -123,6 +125,20 @@ export function snapshotDatabase(): PersistedDatabase {
       rawWebhookEvents: telephonyStore.rawWebhookEvents,
     },
   };
+}
+
+let pendingSaveTimer: NodeJS.Timeout | null = null;
+
+export function scheduleSaveDatabase(delayMs = 200): void {
+  if (pendingSaveTimer) clearTimeout(pendingSaveTimer);
+  pendingSaveTimer = setTimeout(() => {
+    pendingSaveTimer = null;
+    try {
+      saveDatabase();
+    } catch (err) {
+      console.error('[DB] Scheduled save failed:', err);
+    }
+  }, delayMs);
 }
 
 export function saveDatabase(snap?: PersistedDatabase): void {

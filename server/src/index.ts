@@ -16,7 +16,7 @@ import { createPortfolioRouter } from './routes/portfolios.ts';
 import { createPortfolioSettingsRouter, startRevertPolicyScheduler } from './routes/portfolioSettings.ts';
 import { setupRealtime } from './socket/realtime.ts';
 import { mockDb } from './data/mockDb.ts';
-import { initPersistence } from './data/persistence.ts';
+import { initPersistence, saveDatabase, scheduleSaveDatabase } from './data/persistence.ts';
 import { createTelephonyProvider, startRecordingFallbackSync } from './telephony/provider.ts';
 import { createVobizWebhookRouter } from './telephony/webhooks.ts';
 import { createCallLogsRouter, createDidRouter, createTelephonyRouter } from './telephony/routes.ts';
@@ -84,6 +84,18 @@ const apiLimiter = rateLimit({
   legacyHeaders: false,
 });
 app.use('/api', apiLimiter);
+
+// Guarantee every successful mutating API request persists to disk
+app.use('/api', (req, res, next) => {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    res.on('finish', () => {
+      if (res.statusCode < 400 && NODE_ENV !== 'test') {
+        scheduleSaveDatabase(150);
+      }
+    });
+  }
+  next();
+});
 
 // Health checks (before static fallback)
 app.get('/healthz', (_req, res) => {
@@ -155,6 +167,11 @@ process.on('SIGTERM', () => {
   clearInterval(ticker);
   if (didSyncInterval) clearInterval(didSyncInterval);
   if (recordingFallbackInterval) clearInterval(recordingFallbackInterval);
+  try {
+    saveDatabase();
+  } catch {
+    // ignore shutdown save error
+  }
   server.close();
 });
 
