@@ -511,7 +511,12 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
       const rowNum = i + 2;
       let acNo = normalizeAccountNo(r.account_no ?? r.accountNumber ?? '');
       const custName = sanitizeString(r.customer_name || r.customerName || '');
-      const mobileRaw = String(r.mobile || r.phone || '').trim();
+      let mobileRaw = String(r.mobile || r.phone || '').trim();
+      const altMobileRaw = String(r.alt_mobile || r.altPhone || '').trim();
+      if (!isValidPhone10(mobileRaw) && isValidPhone10(altMobileRaw)) {
+        mobileRaw = altMobileRaw;
+        r.mobile = altMobileRaw;
+      }
       const outAmt = parseNumericAmount(r.outstanding_amount ?? r.principalAmount ?? 0);
       const dueAmt = parseNumericAmount(r.due_amount ?? r.overdueAmount ?? 0);
       const parsedDueDate = parseFlexibleDate(r.due_date ?? r.dueDate);
@@ -524,7 +529,7 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
         errors.push({ row: rowNum, accountNo: acNo, field: 'customer_name', message: 'Missing customer_name' });
         continue;
       }
-      if (!isValidPhone10(mobileRaw)) {
+      if (mobileRaw !== '' && !isValidPhone10(mobileRaw)) {
         errors.push({ row: rowNum, accountNo: acNo, field: 'mobile', message: `Invalid mobile: ${mobileRaw}` });
         continue;
       }

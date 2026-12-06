@@ -55,8 +55,9 @@ function normColName(h: string): string {
 function isHeaderSemanticallyAllowed(targetKey: string, header: string): boolean {
   const nh = normColName(header);
   if (targetKey === 'due_date') return /date|dt$/.test(nh) && !/code|amount|id|dealer|branch|emi(?!date)/.test(nh);
-  if (targetKey === 'email') return /email|mail/.test(nh) && !/emi/.test(nh);
+  if (targetKey === 'email') return /email|mail/.test(nh) && !/emi|expir|status/.test(nh);
   if (targetKey === 'mobile') return !/alt|alternate|secondary|dealer|branch|code/.test(nh);
+  if (targetKey === 'alt_mobile') return /alt|alternate|secondary|other|2$/.test(nh);
   if (targetKey === 'state') return /state|region|zone/.test(nh) && !/charge|due|amount|emi/.test(nh);
   return true;
 }
@@ -268,7 +269,13 @@ export function CreatePortfolioPage() {
       }
       setFileName(file.name);
       setRawRows(rows);
-      const hdrs = Object.keys(rows[0]);
+      const headerSet = new Set<string>();
+      rows.slice(0, 100).forEach((row) => {
+        Object.keys(row).forEach((k) => {
+          if (k && k.trim()) headerSet.add(k);
+        });
+      });
+      const hdrs = Array.from(headerSet);
       setSourceHeaders(hdrs);
       autoDetectMapping(hdrs);
       addToast({ title: `Loaded ${rows.length} rows from ${file.name}`, variant: 'success' });
@@ -318,6 +325,11 @@ export function CreatePortfolioPage() {
           val = val.toISOString().slice(0, 10);
         }
         out[tf.key] = val;
+      }
+      const primMob = normalizePhone10(out.mobile);
+      const altMob = normalizePhone10(out.alt_mobile);
+      if (!/^\d{10}$/.test(primMob) && /^\d{10}$/.test(altMob)) {
+        out.mobile = altMob;
       }
       return out;
     });
@@ -401,8 +413,9 @@ export function CreatePortfolioPage() {
         errs.push({ row: rowNum, accountNo: ac, field: 'customer_name', message: 'Required customer_name missing' });
         rowBad = true;
       }
-      if (!/^\d{10}$/.test(mob)) {
-        errs.push({ row: rowNum, accountNo: ac, field: 'mobile', message: `Invalid 10-digit mobile (${String(r.mobile ?? '')})` });
+      const rawMobStr = String(r.mobile ?? '').trim();
+      if (rawMobStr !== '' && !/^\d{10}$/.test(mob)) {
+        errs.push({ row: rowNum, accountNo: ac, field: 'mobile', message: `Invalid 10-digit mobile (${rawMobStr})` });
         rowBad = true;
       }
       if (!Number.isFinite(outAmt) || outAmt < 0 || !Number.isFinite(dueAmt) || dueAmt < 0) {
@@ -744,7 +757,18 @@ export function CreatePortfolioPage() {
                     : [];
                   return (
                     <div key={tf.key} className="rounded-control border border-border p-2.5">
-                      <label className="mb-1 block font-medium text-text">{tf.label}</label>
+                      <label className="mb-1 flex items-center justify-between font-medium text-text">
+                        <span>{tf.label}</span>
+                        {!tf.required && chosen && (
+                          <button
+                            type="button"
+                            onClick={() => setMapping((m) => ({ ...m, [tf.key]: '' }))}
+                            className="text-[10px] font-normal text-primary hover:underline"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </label>
                       <select
                         aria-label={tf.label}
                         value={chosen}
