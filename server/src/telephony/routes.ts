@@ -99,6 +99,17 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
   // Softphone config for logged-in agent (never exposes VOBIZ_AUTH_ID / VOBIZ_AUTH_TOKEN)
   router.get('/softphone-config', authenticate, async (req: AuthedRequest, res) => {
     const user = mockDb.users.find((u) => u.id === req.user?.sub);
+    const shouldReprovision = req.query.reprovision === '1';
+    if (shouldReprovision && user) {
+      telephonyStore.endpoints = telephonyStore.endpoints.filter(
+        (e) => e.agentId !== user.id && e.agentName !== user.name,
+      );
+      if (provider.mode === 'vobiz') {
+        const pass = `Sv${Math.random().toString(36).slice(2, 10)}A1`;
+        const uname = `solvance${(user.id || 'u').replace(/[^a-zA-Z0-9]/g, '').slice(0, 6)}${Date.now().toString().slice(-5)}`;
+        await provider.createEndpoint(uname, pass, user.id, user.name).catch(() => undefined);
+      }
+    }
     let realEndpoints = telephonyStore.endpoints.filter(
       (e) => e.endpointId !== 'vobiz-ep-01' && !e.endpointId?.startsWith('mock-'),
     );

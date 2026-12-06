@@ -1262,37 +1262,12 @@ export class VobizProvider implements TelephonyProvider {
         (e) => e.endpointId !== 'vobiz-ep-01' && !e.endpointId?.startsWith('mock-'),
       );
       if (realLocal.length === 0) {
-        const remoteEps = await this.listRemoteEndpoints().catch(() => []);
-        const reusable = remoteEps.find((e) => e.username.startsWith('solvance'));
+        // Do not reuse a remote endpoint whose plaintext password is unknown after an ephemeral disk reset,
+        // because VOBIZ's endpoint POST does not reliably overwrite the SIP password.
+        // Instead, create a fresh SIP endpoint with known credentials.
         const generatedPass = `Sv${Math.random().toString(36).slice(2, 10)}A1`;
-        if (reusable) {
-          await this.request(
-            `/api/v1/Account/${this.authId}/Endpoint/${encodeURIComponent(reusable.endpointId)}/`,
-            {
-              method: 'POST',
-              body: JSON.stringify({
-                password: generatedPass,
-                ...(appId && appId !== 'app-solvance-main' ? { app_id: appId } : {}),
-              }),
-            },
-          );
-          telephonyStore.endpoints.push({
-            id: `ep-${Date.now()}`,
-            endpointId: reusable.endpointId,
-            username: reusable.username,
-            password: encryptSecret(generatedPass),
-            sipUri: reusable.sipUri,
-            agentId: 'usr-0',
-            agentName: 'Super Admin',
-            registered: false,
-            lastRegisteredAt: new Date().toISOString(),
-          });
-          saveDatabase();
-        } else {
-          // Alphanumeric ONLY (VOBIZ rejects underscores with 400)
-          const uname = `solvancesa${Date.now().toString().slice(-4)}`;
-          await this.createEndpoint(uname, generatedPass, 'usr-0', 'Super Admin');
-        }
+        const uname = `solvancesa${Date.now().toString().slice(-6)}`;
+        await this.createEndpoint(uname, generatedPass, 'usr-0', 'Super Admin');
       }
       await this.syncCdrs().catch(() => undefined);
       console.log('[Vobiz] Auto-provisioning complete (App + Endpoints + DIDs + CDRs).');

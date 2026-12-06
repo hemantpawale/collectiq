@@ -946,15 +946,18 @@ export function SoftphoneWidget() {
                         type="button"
                         onClick={async () => {
                           try {
+                            setSipStatus('registering', null);
                             const cfg = await apiFetch<{
                               endpoint: { username: string; password: string } | null;
-                            }>('/telephony/softphone-config');
+                            }>('/telephony/softphone-config?reprovision=1');
                             if (cfg.endpoint) {
                               startSipRegistration({
                                 username: cfg.endpoint.username,
                                 password: cfg.endpoint.password,
                                 onState: (st, err) => setSipStatus(st, err || null),
                               });
+                            } else {
+                              setSipStatus('unregistered', 'No VOBIZ SIP endpoint assigned');
                             }
                           } catch {
                             setSipStatus('error', 'Retry failed — check server connectivity');
