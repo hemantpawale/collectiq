@@ -767,14 +767,18 @@ export function AccountDetailDrawer({
   if (mainBodySlot) {
     return createPortal(
       <div className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+        <div className="space-y-2 border-b border-border pb-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex items-center gap-1.5 rounded-xl border-2 border-primary/80 bg-primary/5 px-3.5 py-1.5 text-xs font-semibold text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> Back to List (Esc)
+          </button>
           <div>
             <p className="text-xs text-text-muted">Account Workspace / Details</p>
             <h1 className="text-lg font-bold text-text">{titleText}</h1>
           </div>
-          <Button variant="outline" size="sm" onClick={onClose}>
-            <ArrowLeft className="h-4 w-4" /> Back to List (Esc)
-          </Button>
         </div>
         {workspaceContent}
       </div>,
