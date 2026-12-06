@@ -71,7 +71,8 @@ export function TopBar() {
     addToast,
   } = useUIStore();
   const { badgeCounts, setBadgeCounts } = useRealtimeStore();
-  const { callStatusOverride, walletBalanceInr, lowWalletWarningInr, sipStatus } = useTelephonyStore();
+  const { callStatusOverride, walletBalanceInr, lowWalletWarningInr, sipStatus, setSoftphoneOpen } =
+    useTelephonyStore();
   const displayStatus = callStatusOverride || user?.status || 'Available';
   const lowBalance = walletBalanceInr <= lowWalletWarningInr;
 
@@ -79,6 +80,8 @@ export function TopBar() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [activePanel, setActivePanel] = useState<PanelKey>(null);
   const [panelsData, setPanelsData] = useState<PanelsPayload | null>(null);
+  const [sharingScreenId, setSharingScreenId] = useState<string | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
 
   const closeAllMenus = () => {
     setStatusOpen(false);
@@ -141,6 +144,56 @@ export function TopBar() {
     setPanelsData((prev) => (prev ? { ...prev, notifications: res.notifications } : prev));
     setBadgeCounts(res.badgeCounts);
     addToast({ title: 'All notifications marked read', variant: 'success' });
+  };
+
+  const stopScreenShare = async (shareId?: string) => {
+    if (screenStreamRef.current) {
+      screenStreamRef.current.getTracks().forEach((t) => t.stop());
+      screenStreamRef.current = null;
+    }
+    const idToRemove = shareId || sharingScreenId;
+    setSharingScreenId(null);
+    if (idToRemove) {
+      await apiFetch(`/topbar/screen-share/${encodeURIComponent(idToRemove)}`, { method: 'DELETE' }).catch(
+        () => undefined,
+      );
+    }
+    const res = await apiFetch<PanelsPayload>('/topbar/panels').catch(() => null);
+    if (res) {
+      setPanelsData(res);
+      setBadgeCounts(res.badgeCounts);
+    }
+  };
+
+  const startScreenShare = async () => {
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      addToast({ title: 'Screen sharing not supported in this browser', variant: 'error' });
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      screenStreamRef.current = stream;
+      const created = await apiFetch<{ screenShare: ScreenShareItem }>('/topbar/screen-share/start', {
+        method: 'POST',
+        body: JSON.stringify({ accountNumber: 'Live Session' }),
+      });
+      setSharingScreenId(created.screenShare.id);
+      stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+        void stopScreenShare(created.screenShare.id);
+      });
+      const res = await apiFetch<PanelsPayload>('/topbar/panels').catch(() => null);
+      if (res) {
+        setPanelsData(res);
+        setBadgeCounts(res.badgeCounts);
+      }
+      addToast({ title: 'Screen sharing started', variant: 'success' });
+    } catch (err) {
+      addToast({
+        title: 'Screen share cancelled',
+        description: err instanceof Error ? err.message : undefined,
+        variant: 'default',
+      });
+    }
   };
 
   const handleStatusChange = async (next: AgentStatus) => {
@@ -338,69 +391,177 @@ export function TopBar() {
             </div>
 
             <div className="max-h-72 space-y-2 overflow-y-auto text-xs">
-              {activePanel === 'calls' &&
-                panelsData?.activeCalls.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => {
-                      setActivePanel(null);
-                      navigate(`/search-ac?q=${encodeURIComponent(c.accountNumber)}`);
-                    }}
-                    className="flex w-full items-center justify-between rounded-lg border border-border p-2.5 text-left hover:border-primary"
-                  >
-                    <div>
-                      <p className="font-semibold text-text">{c.agentName}</p>
-                      <p className="text-text-muted">
-                        {c.accountNumber} • {c.customerName}
-                      </p>
+              {activePanel === 'calls' && (
+                <>
+                  {panelsData?.activeCalls.length ? (
+                    panelsData.activeCalls.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          setActivePanel(null);
+                          navigate(`/search-ac?q=${encodeURIComponent(c.accountNumber)}`);
+                        }}
+                        className="flex w-full items-center justify-between rounded-lg border border-border p-2.5 text-left hover:border-primary"
+                      >
+                        <div>
+                          <p className="font-semibold text-text">{c.agentName}</p>
+                          <p className="text-text-muted">
+                            {c.accountNumber} • {c.customerName}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <Badge variant={c.status === 'Connected' ? 'success' : 'warning'}>{c.status}</Badge>
+                          <p className="mt-1 text-[11px] text-text-muted">{c.durationSec}s ({c.direction})</p>
+                        </div>
+                      </button>
+                    ))
+                  ) : (
+                    <div className="rounded-lg border border-dashed border-border bg-bg p-4 text-center space-y-2">
+                      <p className="font-medium text-text-secondary">No active calls right now</p>
+                      <div className="flex items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActivePanel(null);
+                            setSoftphoneOpen(true);
+                          }}
+                          className="rounded-lg bg-primary px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-primary-hover"
+                        >
+                          Open Softphone
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActivePanel(null);
+                            navigate('/supervisor-board');
+                          }}
+                          className="rounded-lg border border-border bg-bg-surface px-3 py-1.5 text-[11px] font-semibold text-text hover:bg-bg"
+                        >
+                          Supervisor Board
+                        </button>
+                      </div>
                     </div>
-                    <div className="text-right">
-                      <Badge variant={c.status === 'Connected' ? 'success' : 'warning'}>{c.status}</Badge>
-                      <p className="mt-1 text-[11px] text-text-muted">{c.durationSec}s ({c.direction})</p>
-                    </div>
-                  </button>
-                ))}
+                  )}
+                </>
+              )}
 
-              {activePanel === 'devices' &&
-                panelsData?.devices.map((d) => (
-                  <div
-                    key={d.id}
-                    className="flex items-center justify-between rounded-lg border border-border p-2.5"
-                  >
-                    <div>
-                      <p className="font-semibold text-text">{d.label}</p>
-                      <p className="text-text-muted">
-                        {d.type} • {d.owner}
-                      </p>
+              {activePanel === 'devices' && (
+                <>
+                  {panelsData?.devices.length ? (
+                    panelsData.devices.map((d) => (
+                      <div
+                        key={d.id}
+                        className="flex items-center justify-between rounded-lg border border-border p-2.5"
+                      >
+                        <div>
+                          <p className="font-semibold text-text">{d.label}</p>
+                          <p className="text-text-muted">
+                            {d.type} • {d.owner}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <Badge variant={d.status === 'Online' ? 'success' : 'warning'}>{d.status}</Badge>
+                          <p className="mt-1 text-[11px] text-text-muted">
+                            {d.latencyMs > 0 ? `${d.latencyMs}ms` : 'Standby'}
+                          </p>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="rounded-lg border border-dashed border-border bg-bg p-4 text-center space-y-2">
+                      <p className="font-medium text-text-secondary">No SIP/audio devices connected</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActivePanel(null);
+                          setSoftphoneOpen(true);
+                        }}
+                        className="rounded-lg bg-primary px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-primary-hover"
+                      >
+                        Open Softphone
+                      </button>
                     </div>
-                    <div className="text-right">
-                      <Badge variant={d.status === 'Online' ? 'success' : 'warning'}>{d.status}</Badge>
-                      <p className="mt-1 text-[11px] text-text-muted">{d.latencyMs}ms</p>
-                    </div>
+                  )}
+                  <div className="flex items-center justify-between pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActivePanel(null);
+                        setSoftphoneOpen(true);
+                      }}
+                      className="text-[11px] font-semibold text-primary hover:underline"
+                    >
+                      Check Mic / Speaker
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActivePanel(null);
+                        navigate('/telephony-settings');
+                      }}
+                      className="text-[11px] font-semibold text-text-secondary hover:text-text"
+                    >
+                      Telephony Settings
+                    </button>
                   </div>
-                ))}
+                </>
+              )}
 
-              {activePanel === 'screenShare' &&
-                panelsData?.screenShares.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => {
-                      setActivePanel(null);
-                      navigate(`/search-ac?q=${encodeURIComponent(s.accountNumber)}`);
-                    }}
-                    className="flex w-full items-center justify-between rounded-lg border border-border p-2.5 text-left hover:border-primary"
-                  >
-                    <div>
-                      <p className="font-semibold text-text">{s.agentName}</p>
-                      <p className="text-text-muted">
-                        Supervisor: {s.supervisorName} • {s.accountNumber}
-                      </p>
+              {activePanel === 'screenShare' && (
+                <>
+                  {panelsData?.screenShares.length ? (
+                    panelsData.screenShares.map((s) => (
+                      <div
+                        key={s.id}
+                        className="flex items-center justify-between rounded-lg border border-border p-2.5"
+                      >
+                        <div>
+                          <p className="font-semibold text-text">{s.agentName}</p>
+                          <p className="text-text-muted">
+                            {s.supervisorName} • {s.accountNumber}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] text-text-muted">{formatTimeAgo(s.startedAt)}</span>
+                          {sharingScreenId === s.id && (
+                            <button
+                              type="button"
+                              onClick={() => void stopScreenShare(s.id)}
+                              className="rounded bg-danger-soft px-2 py-1 text-[10px] font-semibold text-danger-fg"
+                            >
+                              Stop
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="rounded-lg border border-dashed border-border bg-bg p-4 text-center">
+                      <p className="font-medium text-text-secondary">No active screen share sessions</p>
                     </div>
-                    <span className="text-[11px] text-text-muted">{formatTimeAgo(s.startedAt)}</span>
-                  </button>
-                ))}
+                  )}
+                  <div className="pt-1 flex justify-end gap-2">
+                    {sharingScreenId ? (
+                      <button
+                        type="button"
+                        onClick={() => void stopScreenShare()}
+                        className="w-full rounded-lg bg-danger px-3 py-2 text-[11px] font-semibold text-white hover:opacity-90"
+                      >
+                        Stop Sharing Screen
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void startScreenShare()}
+                        className="w-full rounded-lg bg-primary px-3 py-2 text-[11px] font-semibold text-white hover:bg-primary-hover"
+                      >
+                        Start Screen Share
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
 
               {activePanel === 'notifications' &&
                 panelsData?.notifications.map((n) => (

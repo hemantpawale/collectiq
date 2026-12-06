@@ -97,13 +97,77 @@ router.get('/topbar/panels', authenticate, (req: AuthedRequest, res) => {
   const matchAgency = (item: { agencyId?: string | null }) =>
     !userAgencyId ? true : (item.agencyId || 'ag-1') === userAgencyId;
 
+  const liveTelephonyCalls = telephonyStore.calls
+    .filter((c) => ['initiated', 'ringing', 'in-progress', 'queued'].includes(c.status))
+    .filter((c) => !userAgencyId || !c.agencyId || c.agencyId === userAgencyId)
+    .map((c) => ({
+      id: c.id,
+      agencyId: c.agencyId || userAgencyId,
+      agentName: c.agentName || 'Agent',
+      accountNumber: c.accountNumber || c.maskedTo || 'Outbound',
+      customerName: c.customerName || c.maskedTo || 'Caller',
+      status: c.status === 'in-progress' ? ('Connected' as const) : ('Ringing' as const),
+      durationSec: c.durationSec || 0,
+      direction: c.direction === 'inbound' ? ('Inbound' as const) : ('Outbound' as const),
+    }));
+
+  const combinedCalls = [
+    ...liveTelephonyCalls,
+    ...mockDb.activeCalls.filter(
+      (a) => matchAgency(a) && !liveTelephonyCalls.some((l) => l.id === a.id),
+    ),
+  ];
+
+  const liveEndpoints = telephonyStore.endpoints
+    .filter((ep) => ep.endpointId !== 'vobiz-ep-01' && !ep.endpointId?.startsWith('mock-'))
+    .map((ep) => ({
+      id: ep.id,
+      agencyId: userAgencyId,
+      label: `WebRTC Softphone (${ep.username})`,
+      type: 'SIP / WebRTC' as const,
+      owner: ep.agentName || 'Agent',
+      status: ep.registered ? ('Online' as const) : ('Offline' as const),
+      latencyMs: ep.registered ? 28 : 0,
+    }));
+
+  const combinedDevices = [...liveEndpoints, ...mockDb.devices.filter(matchAgency)];
+  const activeShares = mockDb.screenShares.filter(matchAgency);
+
   res.json({
     notifications: mockDb.notifications.filter(matchAgency),
-    activeCalls: mockDb.activeCalls.filter(matchAgency),
-    devices: mockDb.devices.filter(matchAgency),
-    screenShares: mockDb.screenShares.filter(matchAgency),
-    badgeCounts: mockDb.getBadgeCounts(userAgencyId),
+    activeCalls: combinedCalls,
+    devices: combinedDevices,
+    screenShares: activeShares,
+    badgeCounts: {
+      calls: combinedCalls.length,
+      devices: combinedDevices.filter((d) => d.status === 'Online').length,
+      screenShare: activeShares.length,
+      notifications: mockDb.notifications.filter((n) => !n.read && matchAgency(n)).length,
+    },
   });
+});
+
+router.post('/topbar/screen-share/start', authenticate, (req: AuthedRequest, res) => {
+  const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
+  const accountNumber = sanitizeString(req.body?.accountNumber) || 'Workspace';
+  const entry = {
+    id: `ss-${Date.now()}`,
+    agencyId: userAgencyId,
+    agentName: req.user?.name || 'Agent',
+    supervisorName: 'Live Monitor',
+    accountNumber,
+    startedAt: new Date().toISOString(),
+  };
+  mockDb.screenShares = [
+    entry,
+    ...mockDb.screenShares.filter((s) => s.agentName !== entry.agentName),
+  ];
+  res.status(201).json({ screenShare: entry, screenShares: mockDb.screenShares });
+});
+
+router.delete('/topbar/screen-share/:id', authenticate, (req: AuthedRequest, res) => {
+  mockDb.screenShares = mockDb.screenShares.filter((s) => s.id !== req.params.id);
+  res.json({ ok: true, screenShares: mockDb.screenShares });
 });
 
 router.patch('/topbar/notifications/:id/read', authenticate, (req: AuthedRequest, res) => {
