@@ -61,6 +61,28 @@ function parseFlexibleDate(raw: unknown): string | null {
   return new Date(ts).toISOString().slice(0, 10);
 }
 
+function normalizeAccountNo(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw)) return '';
+    return Number.isInteger(raw)
+      ? raw.toFixed(0)
+      : raw.toLocaleString('fullwide', { useGrouping: false });
+  }
+  const cleaned = String(raw)
+    .replace(/[\u200B-\u200D\uFEFF\u00A0]/g, '')
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (!cleaned) return '';
+  if (/^\d+(?:\.\d+)?e[+-]?\d+$/i.test(cleaned)) {
+    const num = Number(cleaned);
+    if (Number.isFinite(num)) {
+      return num.toLocaleString('fullwide', { useGrouping: false });
+    }
+  }
+  return cleaned;
+}
+
 function isValidPhone10(raw: unknown): boolean {
   const n = normalizePhone10(raw);
   return /^[6-9]\d{9}$/.test(n) || /^\d{10}$/.test(n);
@@ -416,6 +438,11 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
     const existingPortfolioId = typeof req.body.portfolioId === 'string' ? req.body.portfolioId : '';
     const rows = Array.isArray(req.body.rows) ? req.body.rows : [];
     const importOnlyValid = Boolean(req.body.importOnlyValid);
+    const duplicateStrategy = (
+      ['reject', 'keep_first', 'keep_last', 'merge_sum', 'keep_all_suffixed'].includes(String(req.body.duplicateStrategy))
+        ? String(req.body.duplicateStrategy)
+        : 'keep_first'
+    ) as 'reject' | 'keep_first' | 'keep_last' | 'merge_sum' | 'keep_all_suffixed';
     const fileName = sanitizeString(req.body.fileName || 'upload.xlsx');
 
     if (rows.length > 100000) {
@@ -468,19 +495,21 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
     }
 
     const errors: UploadJob['errors'] = [];
-    const seenInFile = new Set<string>();
+    const seenInFile = new Map<string, number>();
+    const suffixCounts = new Map<string, number>();
     const existingAccountNos = new Map<string, Account>();
     for (const acc of mockDb.accounts) {
       if (acc.portfolioId === targetPortfolio.id) {
-        existingAccountNos.set(acc.accountNumber.toLowerCase(), acc);
+        const normExisting = normalizeAccountNo(acc.accountNumber).toLowerCase();
+        if (normExisting) existingAccountNos.set(normExisting, acc);
       }
     }
 
     const validRows: { rowIdx: number; data: Record<string, unknown> }[] = [];
     for (let i = 0; i < rows.length; i += 1) {
-      const r = rows[i] as Record<string, unknown>;
+      const r = { ...(rows[i] as Record<string, unknown>) };
       const rowNum = i + 2;
-      const acNo = sanitizeString(r.account_no || r.accountNumber || '');
+      let acNo = normalizeAccountNo(r.account_no ?? r.accountNumber ?? '');
       const custName = sanitizeString(r.customer_name || r.customerName || '');
       const mobileRaw = String(r.mobile || r.phone || '').trim();
       const outAmt = parseNumericAmount(r.outstanding_amount ?? r.principalAmount ?? 0);
@@ -507,15 +536,59 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
         errors.push({ row: rowNum, accountNo: acNo, field: 'due_date', message: `Invalid date: ${String(r.due_date ?? r.dueDate ?? '')}` });
         continue;
       }
-      if (seenInFile.has(acNo.toLowerCase())) {
-        errors.push({ row: rowNum, accountNo: acNo, field: 'account_no', message: 'Duplicate account_no in file' });
-        continue;
-      }
-      if (mode !== 'update_accounts' && existingAccountNos.has(acNo.toLowerCase())) {
+
+      const key = acNo.toLowerCase();
+      if (mode !== 'update_accounts' && existingAccountNos.has(key) && duplicateStrategy !== 'keep_all_suffixed') {
         errors.push({ row: rowNum, accountNo: acNo, field: 'account_no', message: 'Duplicate account_no in portfolio' });
         continue;
       }
-      seenInFile.add(acNo.toLowerCase());
+
+      if (seenInFile.has(key)) {
+        if (duplicateStrategy === 'reject') {
+          errors.push({ row: rowNum, accountNo: acNo, field: 'account_no', message: 'Duplicate account_no in file' });
+          continue;
+        }
+        const existingIdx = seenInFile.get(key)!;
+        if (duplicateStrategy === 'keep_first') {
+          continue;
+        }
+        if (duplicateStrategy === 'keep_last') {
+          r.account_no = acNo;
+          validRows[existingIdx] = { rowIdx: rowNum, data: r };
+          continue;
+        }
+        if (duplicateStrategy === 'merge_sum') {
+          const prev = validRows[existingIdx].data;
+          const prevOut = parseNumericAmount(prev.outstanding_amount ?? prev.principalAmount ?? 0) || 0;
+          const prevDue = parseNumericAmount(prev.due_amount ?? prev.overdueAmount ?? 0) || 0;
+          const prevDpd = Math.max(0, Math.round(Number(prev.dpd ?? 0) || 0));
+          const curDpd = Math.max(0, Math.round(Number(r.dpd ?? 0) || 0));
+          prev.outstanding_amount = prevOut + outAmt;
+          prev.due_amount = prevDue + dueAmt;
+          prev.dpd = Math.max(prevDpd, curDpd);
+          if (parsedDueDate) prev.due_date = parsedDueDate;
+          continue;
+        }
+        if (duplicateStrategy === 'keep_all_suffixed') {
+          const nextNum = (suffixCounts.get(key) || 1) + 1;
+          suffixCounts.set(key, nextNum);
+          acNo = `${acNo}-${nextNum}`;
+        }
+      } else {
+        suffixCounts.set(key, 1);
+      }
+
+      r.account_no = acNo;
+      if (duplicateStrategy === 'keep_all_suffixed' && existingAccountNos.has(acNo.toLowerCase())) {
+        let idxSuffix = suffixCounts.get(key) || 2;
+        while (existingAccountNos.has(`${acNo}-${idxSuffix}`.toLowerCase())) {
+          idxSuffix += 1;
+        }
+        acNo = `${acNo}-${idxSuffix}`;
+        r.account_no = acNo;
+      }
+
+      seenInFile.set(acNo.toLowerCase(), validRows.length);
       validRows.push({ rowIdx: rowNum, data: r });
     }
 

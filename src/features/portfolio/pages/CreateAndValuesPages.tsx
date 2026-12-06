@@ -120,6 +120,28 @@ interface ValidationErrorRow {
   message: string;
 }
 
+function normalizeAccountNo(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw)) return '';
+    return Number.isInteger(raw)
+      ? raw.toFixed(0)
+      : raw.toLocaleString('fullwide', { useGrouping: false });
+  }
+  const cleaned = String(raw)
+    .replace(/[\u200B-\u200D\uFEFF\u00A0]/g, '')
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (!cleaned) return '';
+  if (/^\d+(?:\.\d+)?e[+-]?\d+$/i.test(cleaned)) {
+    const num = Number(cleaned);
+    if (Number.isFinite(num)) {
+      return num.toLocaleString('fullwide', { useGrouping: false });
+    }
+  }
+  return cleaned;
+}
+
 function normalizePhone10(raw: unknown): string {
   const digits = String(raw ?? '').replace(/\D/g, '');
   if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
@@ -152,6 +174,9 @@ export function CreatePortfolioPage() {
   const [rawRows, setRawRows] = useState<Record<string, unknown>[]>([]);
   const [sourceHeaders, setSourceHeaders] = useState<string[]>([]);
   const [mapping, setMapping] = useState<Record<string, string>>({});
+  const [duplicateStrategy, setDuplicateStrategy] = useState<
+    'keep_first' | 'keep_last' | 'merge_sum' | 'keep_all_suffixed' | 'reject'
+  >('keep_first');
   const [importOnlyValid, setImportOnlyValid] = useState(true);
 
   const [submitting, setSubmitting] = useState(false);
@@ -281,7 +306,9 @@ export function CreatePortfolioPage() {
       for (const tf of TARGET_FIELDS) {
         const srcCol = mapping[tf.key];
         let val = srcCol ? r[srcCol] : '';
-        if (tf.key === 'due_date') {
+        if (tf.key === 'account_no') {
+          val = normalizeAccountNo(val);
+        } else if (tf.key === 'due_date') {
           const parsedDate = parseFlexibleDate(val);
           val = parsedDate === null ? String(val ?? '') : parsedDate;
         } else if (tf.key === 'outstanding_amount' || tf.key === 'due_amount' || tf.key === 'dpd') {
@@ -296,14 +323,49 @@ export function CreatePortfolioPage() {
     });
   }, [rawRows, mapping]);
 
+  const accountNoStats = useMemo(() => {
+    const col = mapping.account_no;
+    if (!col || rawRows.length === 0) return null;
+    const vals = rawRows.map((r) => normalizeAccountNo(r[col])).filter(Boolean);
+    const total = vals.length;
+    const uniqueSet = new Set(vals.map((v) => v.toLowerCase()));
+    const unique = uniqueSet.size;
+    const duplicates = total - unique;
+    const uniquePct = total > 0 ? Math.round((unique / total) * 1000) / 10 : 100;
+
+    let suggestions: Array<{ header: string; uniquePct: number; uniqueCount: number }> = [];
+    if (uniquePct < 95 && rawRows.length > 0) {
+      suggestions = sourceHeaders
+        .filter((h) => h !== col)
+        .map((h) => {
+          const colVals = rawRows.map((r) => normalizeAccountNo(r[h])).filter(Boolean);
+          if (colVals.length === 0) return { header: h, uniquePct: 0, uniqueCount: 0, score: 0 };
+          const uniq = new Set(colVals.map((v) => v.toLowerCase())).size;
+          const pct = Math.round((uniq / colVals.length) * 1000) / 10;
+          const idAffinity = /account|loan|lan|agreement|contract|crn|id|no|num/i.test(h) ? 15 : 0;
+          return { header: h, uniquePct: pct, uniqueCount: uniq, score: pct + idAffinity };
+        })
+        .filter((s) => s.uniquePct > uniquePct)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 3)
+        .map(({ header, uniquePct: pct, uniqueCount }) => ({ header, uniquePct: pct, uniqueCount }));
+    }
+
+    return { total, unique, duplicates, uniquePct, suggestions };
+  }, [rawRows, mapping.account_no, sourceHeaders]);
+
   const validation = useMemo(() => {
     const errs: ValidationErrorRow[] = [];
     const seen = new Set<string>();
+    const groupMeta = new Map<
+      string,
+      { count: number; firstSig: string; trueDupCount: number; partialDupCount: number }
+    >();
     let validCount = 0;
 
     mappedRows.forEach((r, idx) => {
       const rowNum = idx + 2;
-      const ac = String(r.account_no ?? '').trim();
+      const ac = normalizeAccountNo(r.account_no);
       const name = String(r.customer_name ?? '').trim();
       const mob = normalizePhone10(r.mobile);
       const outAmt = parseNumericAmount(r.outstanding_amount);
@@ -315,11 +377,25 @@ export function CreatePortfolioPage() {
       if (!ac) {
         errs.push({ row: rowNum, field: 'account_no', message: 'Required account_no missing' });
         rowBad = true;
-      } else if (seen.has(ac.toLowerCase())) {
-        errs.push({ row: rowNum, accountNo: ac, field: 'account_no', message: 'Duplicate account_no in file' });
-        rowBad = true;
       } else {
-        seen.add(ac.toLowerCase());
+        const key = ac.toLowerCase();
+        const sig = `${name.toLowerCase()}|${mob}|${outAmt}|${dueAmt}|${parsedDueDate || ''}`;
+        const existingGroup = groupMeta.get(key);
+        if (!existingGroup) {
+          groupMeta.set(key, { count: 1, firstSig: sig, trueDupCount: 0, partialDupCount: 0 });
+        } else {
+          existingGroup.count += 1;
+          if (existingGroup.firstSig === sig) existingGroup.trueDupCount += 1;
+          else existingGroup.partialDupCount += 1;
+        }
+        if (seen.has(key)) {
+          if (duplicateStrategy === 'reject') {
+            errs.push({ row: rowNum, accountNo: ac, field: 'account_no', message: 'Duplicate account_no in file' });
+            rowBad = true;
+          }
+        } else {
+          seen.add(key);
+        }
       }
       if (!name) {
         errs.push({ row: rowNum, accountNo: ac, field: 'customer_name', message: 'Required customer_name missing' });
@@ -340,8 +416,34 @@ export function CreatePortfolioPage() {
       if (!rowBad) validCount += 1;
     });
 
-    return { errors: errs, validCount, failedCount: mappedRows.length - validCount };
-  }, [mappedRows]);
+    let trueDupRows = 0;
+    let partialDupRows = 0;
+    let multiRowAccounts = 0;
+    groupMeta.forEach((g) => {
+      if (g.count > 1) {
+        multiRowAccounts += 1;
+        trueDupRows += g.trueDupCount;
+        partialDupRows += g.partialDupCount;
+      }
+    });
+
+    const resolvedValidCount =
+      duplicateStrategy === 'keep_first' || duplicateStrategy === 'keep_last' || duplicateStrategy === 'merge_sum'
+        ? Math.max(0, validCount - (trueDupRows + partialDupRows))
+        : validCount;
+
+    return {
+      errors: errs,
+      validCount: resolvedValidCount,
+      failedCount: Math.max(0, mappedRows.length - validCount),
+      duplicateSummary: {
+        totalDuplicateRows: trueDupRows + partialDupRows,
+        trueDupRows,
+        partialDupRows,
+        multiRowAccounts,
+      },
+    };
+  }, [mappedRows, duplicateStrategy]);
 
   const downloadErrorReport = () => {
     const ws = XLSX.utils.json_to_sheet(validation.errors);
@@ -371,6 +473,7 @@ export function CreatePortfolioPage() {
           fileName: fileName || 'manual-upload.xlsx',
           rows: mappedRows,
           importOnlyValid,
+          duplicateStrategy,
         }),
       });
 
@@ -660,6 +763,47 @@ export function CreatePortfolioPage() {
                   );
                 })}
               </div>
+              {accountNoStats && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-3 rounded-control border border-border bg-bg-subtle/40 px-3 py-2 text-[11px]">
+                    <span>
+                      <strong>{mapping.account_no}</strong> stats:
+                    </span>
+                    <span>Total rows: <strong>{accountNoStats.total}</strong></span>
+                    <span>Unique values: <strong>{accountNoStats.unique}</strong></span>
+                    <span>Duplicates: <strong>{accountNoStats.duplicates}</strong></span>
+                    <Badge variant={accountNoStats.uniquePct >= 95 ? 'success' : 'warning'}>
+                      {accountNoStats.uniquePct}% unique
+                    </Badge>
+                  </div>
+                  {accountNoStats.uniquePct < 95 && (
+                    <div className="space-y-2 rounded-control border border-warning/30 bg-warning-soft p-3 text-xs text-warning-fg">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                        <p>
+                          <strong>Account No</strong> has <strong>{accountNoStats.duplicates}</strong> duplicate values across{' '}
+                          <strong>{accountNoStats.total}</strong> rows. You may have mapped the wrong column, or this file has multiple rows per account.
+                        </p>
+                      </div>
+                      {accountNoStats.suggestions.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-2 pl-6">
+                          <span className="text-[11px] font-medium">More unique columns in this file:</span>
+                          {accountNoStats.suggestions.map((s) => (
+                            <Button
+                              key={s.header}
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setMapping((m) => ({ ...m, account_no: s.header }))}
+                            >
+                              Use &ldquo;{s.header}&rdquo; ({s.uniquePct}% unique)
+                            </Button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="flex justify-between">
                 <Button size="sm" variant="outline" onClick={() => setStep(2)}>Back</Button>
                 <Button
@@ -698,6 +842,30 @@ export function CreatePortfolioPage() {
                   </Button>
                 )}
               </div>
+
+              {validation.duplicateSummary.totalDuplicateRows > 0 && (
+                <div className="space-y-2 rounded-control border border-warning/30 bg-warning-soft/50 p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-text">
+                      Detected {validation.duplicateSummary.totalDuplicateRows} duplicate row(s) across{' '}
+                      {validation.duplicateSummary.multiRowAccounts} account(s)
+                      {' '}(True duplicates: {validation.duplicateSummary.trueDupRows}, Partial/multi-row: {validation.duplicateSummary.partialDupRows})
+                    </span>
+                    <select
+                      aria-label="Duplicate handling strategy"
+                      value={duplicateStrategy}
+                      onChange={(e) => setDuplicateStrategy(e.target.value as typeof duplicateStrategy)}
+                      className="min-h-[34px] rounded-control border border-border bg-bg-surface px-2.5 text-xs"
+                    >
+                      <option value="keep_first">Keep first row per account (skip duplicates)</option>
+                      <option value="keep_last">Keep latest row per account</option>
+                      <option value="merge_sum">Merge per account (sum amounts, max DPD)</option>
+                      <option value="keep_all_suffixed">Import all rows (suffix -2, -3...)</option>
+                      <option value="reject">Reject duplicates as errors</option>
+                    </select>
+                  </div>
+                </div>
+              )}
 
               {validation.errors.length > 0 && (
                 <div className="max-h-56 overflow-auto rounded-control border border-danger/30 bg-danger-soft/20 p-2">
@@ -753,6 +921,30 @@ export function CreatePortfolioPage() {
                 <p><strong>Portfolio:</strong> {mode === 'create_portfolio' ? details.name : portfolios.find((p) => p.id === existingPortfolioId)?.name}</p>
                 <p><strong>File:</strong> {fileName} ({rawRows.length} total, {validation.validCount} valid, {validation.failedCount} invalid)</p>
               </div>
+              {validation.duplicateSummary.totalDuplicateRows > 0 && (
+                <div className="space-y-2 rounded-control border border-warning/30 bg-warning-soft/50 p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-text">
+                      Detected {validation.duplicateSummary.totalDuplicateRows} duplicate row(s) across{' '}
+                      {validation.duplicateSummary.multiRowAccounts} account(s)
+                      {' '}(True duplicates: {validation.duplicateSummary.trueDupRows}, Partial/multi-row: {validation.duplicateSummary.partialDupRows})
+                    </span>
+                    <select
+                      aria-label="Duplicate handling strategy"
+                      value={duplicateStrategy}
+                      onChange={(e) => setDuplicateStrategy(e.target.value as typeof duplicateStrategy)}
+                      className="min-h-[34px] rounded-control border border-border bg-bg-surface px-2.5 text-xs"
+                    >
+                      <option value="keep_first">Keep first row per account (skip duplicates)</option>
+                      <option value="keep_last">Keep latest row per account</option>
+                      <option value="merge_sum">Merge per account (sum amounts, max DPD)</option>
+                      <option value="keep_all_suffixed">Import all rows (suffix -2, -3...)</option>
+                      <option value="reject">Reject duplicates as errors</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
               {validation.errors.length > 0 && (
                 <div className="flex items-center gap-2 rounded-control bg-warning-soft px-3 py-2 text-warning-fg">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
