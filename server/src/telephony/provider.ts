@@ -633,28 +633,61 @@ export class VobizProvider implements TelephonyProvider {
 
     const [cdrRes, recRes] = await Promise.all([
       this.request<{
-        objects?: Array<{
+        data?: Array<{
           uuid?: string;
           call_uuid?: string;
+          bridge_uuid?: string;
           parent_call_uuid?: string;
           from_number?: string;
+          caller_id_number?: string;
+          actual_cli?: string;
           to_number?: string;
+          destination_number?: string;
+          terminated_to?: string;
           call_direction?: string;
           direction?: string;
-          billsec?: number;
-          bill_duration?: number;
-          duration?: number;
+          billsec?: number | string;
+          bill_duration?: number | string;
+          duration?: number | string;
           total_cost?: number | string;
           cost?: number | string;
           total_amount?: number | string;
           initiation_time?: string;
+          start_time?: string;
           answer_time?: string;
           end_time?: string;
           hangup_cause?: string;
           hangup_cause_code?: string | number;
           hangup_source?: string;
         }>;
-      }>(`/api/v1/Account/${this.authId}/cdr?${cdrParams.toString()}`).catch(() => ({ objects: [] })),
+        objects?: Array<{
+          uuid?: string;
+          call_uuid?: string;
+          bridge_uuid?: string;
+          parent_call_uuid?: string;
+          from_number?: string;
+          caller_id_number?: string;
+          actual_cli?: string;
+          to_number?: string;
+          destination_number?: string;
+          terminated_to?: string;
+          call_direction?: string;
+          direction?: string;
+          billsec?: number | string;
+          bill_duration?: number | string;
+          duration?: number | string;
+          total_cost?: number | string;
+          cost?: number | string;
+          total_amount?: number | string;
+          initiation_time?: string;
+          start_time?: string;
+          answer_time?: string;
+          end_time?: string;
+          hangup_cause?: string;
+          hangup_cause_code?: string | number;
+          hangup_source?: string;
+        }>;
+      }>(`/api/v1/Account/${this.authId}/cdr?${cdrParams.toString()}`).catch(() => ({ data: [], objects: [] })),
       this.request<{
         objects?: Array<{
           call_uuid?: string;
@@ -666,30 +699,54 @@ export class VobizProvider implements TelephonyProvider {
           recording_url?: string;
           file_url?: string;
           url?: string;
-          recording_duration?: number;
-          recording_duration_ms?: number;
+          recording_duration?: number | string;
+          recording_duration_ms?: number | string;
+          recording_format?: string;
           file_format?: string;
+          add_time?: string;
           recording_start_time?: string;
         }>;
       }>(`/api/v1/Account/${this.authId}/Recording/?${recParams.toString()}`).catch(() => ({ objects: [] })),
     ]);
 
-    const rows = cdrRes.objects || [];
-    const recMap = new Map<string, { url: string; id?: string; durationSec?: number; format?: string }>();
+    const rows = cdrRes.data || cdrRes.objects || [];
+    const recMap = new Map<
+      string,
+      {
+        url: string;
+        id?: string;
+        durationSec?: number;
+        format?: string;
+        from?: string;
+        to?: string;
+        startedAt?: string;
+      }
+    >();
     for (const r of recRes.objects || []) {
-      const recUrl = r.record_url || r.recording_url || r.file_url || r.url ||
-        (r.recording_id ? `https://api.vobiz.ai/api/v1/Account/${this.authId}/Recording/${r.recording_id}` : '');
+      const recUrl =
+        r.record_url ||
+        r.recording_url ||
+        r.file_url ||
+        r.url ||
+        (r.recording_id
+          ? `https://media.vobiz.ai/v1/Account/${this.authId}/Recording/${r.recording_id}.${r.recording_format || r.file_format || 'mp3'}`
+          : '');
+      const durMs = Number(r.recording_duration_ms);
+      const durSecRaw = Number(r.recording_duration);
+      const durationSec = Number.isFinite(durMs) && durMs > 0
+        ? Math.round(durMs / 1000)
+        : Number.isFinite(durSecRaw) && durSecRaw > 0
+          ? Math.round(durSecRaw)
+          : undefined;
       if (r.call_uuid && recUrl) {
         recMap.set(r.call_uuid, {
           url: recUrl,
           id: r.recording_id,
-          durationSec:
-            typeof r.recording_duration === 'number'
-              ? Math.round(r.recording_duration)
-              : typeof r.recording_duration_ms === 'number'
-                ? Math.round(r.recording_duration_ms / 1000)
-                : undefined,
-          format: r.file_format || 'mp3',
+          durationSec,
+          format: r.recording_format || r.file_format || 'mp3',
+          from: r.from_number,
+          to: r.to_number,
+          startedAt: r.recording_start_time || r.add_time,
         });
       }
     }
@@ -700,8 +757,12 @@ export class VobizProvider implements TelephonyProvider {
 
     for (const row of rows) {
       const uid = row.call_uuid || row.uuid;
-      const parentUid = row.parent_call_uuid;
+      const parentUid = row.parent_call_uuid || row.bridge_uuid;
       if (!uid) continue;
+
+      const rowFrom = row.from_number || row.caller_id_number || row.actual_cli;
+      const rowTo = row.to_number || row.destination_number || row.terminated_to;
+      const rowStartedAt = row.initiation_time || row.start_time || row.answer_time;
 
       let existing = telephonyStore.calls.find(
         (c) =>
@@ -713,9 +774,9 @@ export class VobizProvider implements TelephonyProvider {
       );
 
       // Fallback time-window match (±60s) on normalized destination number
-      if (!existing && row.to_number && row.initiation_time) {
-        const normTo = normalizeToE164(row.to_number);
-        const initMs = Date.parse(row.initiation_time);
+      if (!existing && rowTo && rowStartedAt) {
+        const normTo = normalizeToE164(rowTo);
+        const initMs = Date.parse(rowStartedAt);
         if (normTo && Number.isFinite(initMs)) {
           existing = telephonyStore.calls.find((c) => {
             const cTo = normalizeToE164(c.to);
@@ -726,8 +787,8 @@ export class VobizProvider implements TelephonyProvider {
       }
 
       if (!existing) {
-        const fromE164 = row.from_number ? normalizeToE164(row.from_number) || row.from_number : 'sip:solvance';
-        const toE164 = row.to_number ? normalizeToE164(row.to_number) || row.to_number : '';
+        const fromE164 = rowFrom ? normalizeToE164(rowFrom) || rowFrom : 'sip:solvance';
+        const toE164 = rowTo ? normalizeToE164(rowTo) || rowTo : '';
         const billsec = Number(row.billsec ?? row.bill_duration ?? row.duration ?? 0);
         const dirRaw = (row.call_direction || row.direction || 'outbound').toLowerCase();
         const direction = dirRaw.includes('inbound') ? 'inbound' : 'outbound';
@@ -750,7 +811,7 @@ export class VobizProvider implements TelephonyProvider {
           customerName: 'Vobiz Synced Call',
           agentName: 'Super Admin',
           status: billsec > 0 ? 'completed' : direction === 'inbound' ? 'missed' : 'no_answer',
-          startedAt: row.initiation_time || row.answer_time || new Date().toISOString(),
+          startedAt: rowStartedAt || new Date().toISOString(),
           answeredAt: row.answer_time,
           endedAt: row.end_time,
           durationSec: billsec,
@@ -840,8 +901,65 @@ export class VobizProvider implements TelephonyProvider {
       }
     }
 
+    // Reconcile any recordings from /Recording/ that weren't in /cdr rows
+    for (const [recCallUuid, recMeta] of recMap.entries()) {
+      let existing = telephonyStore.calls.find(
+        (c) =>
+          c.providerCallId === recCallUuid ||
+          c.vobizCallUuid === recCallUuid ||
+          c.callUuid === recCallUuid ||
+          c.parentCallUuid === recCallUuid,
+      );
+      if (!existing) {
+        const fromE164 = recMeta.from ? normalizeToE164(recMeta.from) || recMeta.from : 'sip:solvance';
+        const toE164 = recMeta.to ? normalizeToE164(recMeta.to) || recMeta.to : '';
+        const dur = recMeta.durationSec || 0;
+        existing = {
+          id: `tcall-rec-${recCallUuid.slice(0, 12)}-${Date.now().toString().slice(-4)}`,
+          callUuid: recCallUuid,
+          internalCallId: recCallUuid,
+          providerCallId: recCallUuid,
+          vobizCallUuid: recCallUuid,
+          source: fromE164.startsWith('sip:') ? 'webrtc' : 'api',
+          direction: 'outbound',
+          from: fromE164,
+          to: toE164,
+          maskedFrom: fromE164,
+          maskedTo: toE164 ? maskPhoneNumber(toE164) : '-',
+          customerName: 'Vobiz Recording Sync',
+          agentName: 'Super Admin',
+          status: 'completed',
+          startedAt: recMeta.startedAt || new Date().toISOString(),
+          durationSec: dur,
+          durationSeconds: dur,
+          talkSeconds: dur,
+          billsec: dur,
+          billableSeconds: dur,
+          providerConfirmedDuration: dur > 0,
+          costInr: 0,
+          remoteRecordingUrl: recMeta.url,
+          recordingId: recMeta.id,
+          recordingProviderId: recMeta.id,
+          recordingDuration: dur,
+          recordingFormat: recMeta.format,
+          recordingAttempts: 0,
+          recordingReady: false,
+          recordingStatus: 'processing',
+        };
+        telephonyStore.calls.unshift(existing);
+        imported += 1;
+      }
+      if (existing.recordingStatus !== 'available' && existing.recordingStatus !== 'ready') {
+        existing.remoteRecordingUrl = existing.remoteRecordingUrl || recMeta.url;
+        const fetched = await this.fetchRecordingAudio(existing).catch(() => null);
+        if (fetched) {
+          recordingsFetched += 1;
+        }
+      }
+    }
+
     if (updated > 0 || imported > 0 || recordingsFetched > 0) saveDatabase();
-    return { synced: rows.length, updated, imported, recordingsFetched };
+    return { synced: rows.length || recMap.size, updated, imported, recordingsFetched };
   }
 
   async supervisorControl(
@@ -1164,7 +1282,8 @@ export class VobizProvider implements TelephonyProvider {
           await this.createEndpoint(uname, generatedPass, 'usr-0', 'Super Admin');
         }
       }
-      console.log('[Vobiz] Auto-provisioning complete (App + Endpoints + DIDs).');
+      await this.syncCdrs().catch(() => undefined);
+      console.log('[Vobiz] Auto-provisioning complete (App + Endpoints + DIDs + CDRs).');
     } catch (err) {
       console.warn('[Vobiz] Auto-provisioning skipped:', err instanceof Error ? err.message : err);
     }

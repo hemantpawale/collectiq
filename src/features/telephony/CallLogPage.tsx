@@ -16,6 +16,7 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge, Button, Card, EmptyState, Skeleton } from '@/components/ui/Primitives';
 import { useTelephonyStore } from '@/store/useTelephonyStore';
 import { apiFetch } from '@/services/api';
+import { getSocket } from '@/services/socket';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useUIStore } from '@/store/useUIStore';
 import { TelephonyCall } from '@/store/useTelephonyStore';
@@ -92,6 +93,21 @@ export function CallLogPage() {
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  useEffect(() => {
+    const socket = getSocket();
+    const refreshSilent = () => {
+      void load({ silent: true });
+    };
+    socket.on('call:updated', refreshSilent);
+    socket.on('call:ended', refreshSilent);
+    socket.on('call:recording_ready', refreshSilent);
+    return () => {
+      socket.off('call:updated', refreshSilent);
+      socket.off('call:ended', refreshSilent);
+      socket.off('call:recording_ready', refreshSilent);
+    };
   }, [load]);
 
   // Auto-poll every 10s ONLY while any visible row is pending/processing
