@@ -4,11 +4,30 @@ import { TrendingDown, TrendingUp } from 'lucide-react';
 import { KpiCardData } from '@/types';
 import { cn, formatCompactCurrency } from '@/lib/utils';
 
-const GRADIENT_MAP: Record<KpiCardData['key'], string> = {
-  PTP: 'var(--kpi-ptp)',
-  CBK: 'var(--kpi-cbk)',
-  BPTP: 'var(--kpi-bptp)',
-  LPTP: 'var(--kpi-lptp)',
+const KPI_THEME: Record<
+  KpiCardData['key'],
+  { color: string; bgTint: string; pillBg: string }
+> = {
+  PTP: {
+    color: 'var(--ptp)',
+    bgTint: 'rgba(22, 163, 74, 0.10)',
+    pillBg: 'rgba(22, 163, 74, 0.15)',
+  },
+  CBK: {
+    color: 'var(--cbk)',
+    bgTint: 'rgba(2, 132, 199, 0.10)',
+    pillBg: 'rgba(2, 132, 199, 0.15)',
+  },
+  BPTP: {
+    color: 'var(--bptp)',
+    bgTint: 'rgba(225, 29, 72, 0.10)',
+    pillBg: 'rgba(225, 29, 72, 0.15)',
+  },
+  LPTP: {
+    color: 'var(--lptp)',
+    bgTint: 'rgba(202, 138, 4, 0.10)',
+    pillBg: 'rgba(202, 138, 4, 0.15)',
+  },
 };
 
 function useAnimatedNumber(target: number, duration = 450) {
@@ -47,7 +66,7 @@ export function KpiCard({
   const animatedCount = useAnimatedNumber(data.count);
   const sparkData = data.sparkline.map((v, idx) => ({ idx, v }));
   const isPositive = data.deltaPct >= 0;
-  const isLptp = data.key === 'LPTP';
+  const theme = KPI_THEME[data.key];
 
   return (
     <button
@@ -55,32 +74,29 @@ export function KpiCard({
       onClick={onClick}
       aria-pressed={active}
       style={{
-        background: GRADIENT_MAP[data.key],
-        color: isLptp ? 'var(--kpi-lptp-fg)' : '#FFFFFF',
+        backgroundColor: theme.bgTint,
+        borderLeft: `4px solid ${theme.color}`,
+        boxShadow: '0 1px 2px rgba(15, 36, 39, 0.06)',
       }}
       className={cn(
-        'group relative flex w-full flex-col justify-between overflow-hidden rounded-card p-5 text-left shadow-soft transition-all duration-200 hover:-translate-y-0.5 hover:shadow-elevated',
-        active && 'ring-4 ring-ring/50 ring-offset-2 ring-offset-bg',
+        'group relative flex w-full flex-col justify-between overflow-hidden rounded-card border border-border p-5 text-left transition-colors duration-150 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+        active && 'ring-2 ring-primary ring-offset-2 ring-offset-bg',
       )}
     >
       <div className="flex items-start justify-between gap-2">
         <div>
           <span
-            className={cn(
-              'inline-block rounded-full px-2.5 py-0.5 text-[11px] font-semibold tracking-wide',
-              isLptp ? 'bg-navy-900/15 text-navy-900' : 'bg-black/20 text-white',
-            )}
+            style={{ backgroundColor: theme.pillBg, color: theme.color }}
+            className="inline-block rounded-full px-2.5 py-0.5 text-[11px] font-semibold tracking-wide"
           >
             {data.key}
           </span>
-          <p className="mt-1.5 text-sm font-medium opacity-95">{data.label}</p>
+          <p className="mt-1.5 text-sm font-medium text-text-secondary">{data.label}</p>
         </div>
 
         <span
-          className={cn(
-            'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold',
-            isLptp ? 'bg-navy-900/15 text-navy-900' : 'bg-black/20 text-white',
-          )}
+          style={{ color: theme.color }}
+          className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-xs font-semibold shadow-2xs"
         >
           {isPositive ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
           {isPositive ? `+${data.deltaPct}%` : `${data.deltaPct}%`}
@@ -89,8 +105,13 @@ export function KpiCard({
 
       <div className="mt-4 flex items-end justify-between gap-3">
         <div>
-          <p className="text-3xl font-bold tracking-tight tabular-nums">{animatedCount}</p>
-          <p className="mt-0.5 text-xs font-medium opacity-90">
+          <p
+            style={{ color: theme.color }}
+            className="text-3xl font-bold tracking-tight tabular-nums"
+          >
+            {animatedCount}
+          </p>
+          <p className="mt-0.5 text-xs font-medium text-text-secondary">
             {formatCompactCurrency(data.amount)} vs yesterday
           </p>
         </div>
@@ -101,7 +122,7 @@ export function KpiCard({
               <Line
                 type="monotone"
                 dataKey="v"
-                stroke={isLptp ? 'var(--kpi-lptp-fg)' : 'currentColor'}
+                stroke={theme.color}
                 strokeWidth={2}
                 dot={false}
                 isAnimationActive={false}

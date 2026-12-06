@@ -41,7 +41,7 @@ export function MultiSelect({ label, options, selected, onChange }: MultiSelectP
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-control border border-border bg-bg-surface px-3 text-left text-sm text-text transition-colors hover:border-border-strong"
+        className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-control border border-border bg-bg-surface px-3 text-left text-sm text-text transition-colors duration-150 ease-in-out hover:border-border-strong focus:border-primary focus:outline-none focus:ring-[3px] focus:ring-[rgba(13,148,136,0.18)]"
       >
         <span className="truncate">
           <span className="text-text-muted">{label}: </span>

@@ -72,7 +72,7 @@ export function DpSummaryCard({
       <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="text-base font-semibold text-text">{title}</h3>
-          <p className="text-xs text-text-muted">{subtitle} • Click any item to drill down</p>
+          <p className="text-xs text-text-secondary">{subtitle} • Click any item to drill down</p>
         </div>
         <div className="flex items-center gap-1.5">
           <Button variant="outline" size="sm" onClick={handleExcel} aria-label={`Export ${title} to Excel`}>

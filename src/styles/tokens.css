@@ -1,84 +1,97 @@
 :root {
   color-scheme: light;
 
-  --primary: #6D28D9;
-  --primary-hover: #5B21B6;
-  --primary-foreground: #FFFFFF;
-  --brand: #7C3AED;
-  --accent: #7C3AED;
-  --primary-soft: #F5F3FF;
-  --ring: #7C3AED;
+  /* Surfaces */
+  --bg-page: #F3F8F8;
+  --bg-card: #FFFFFF;
+  --background: var(--bg-page);
+  --surface: var(--bg-card);
+  --surface-2: #E6EFEF;
+  --border: #DBE8E8;
+  --border-strong: #C5D9D9;
 
-  --navy-900: #131122;
-  --navy-800: #1E1B33;
-  --navy-700: #334155;
+  /* Sidebar */
+  --sidebar-bg: #0B2A2F;
+  --sidebar-text: #B8D4D6;
+  --sidebar-text-active: #FFFFFF;
+  --sidebar-active-bg: #115E59;
+  --sidebar-hover-bg: rgba(255, 255, 255, 0.06);
+  --sidebar-section-label: #6F9499;
 
-  --background: #F8FAFC;
-  --surface: #FFFFFF;
-  --surface-2: #F1F5F9;
-  --border: #E2E8F0;
-  --border-strong: #CBD5E1;
-
-  --foreground: #0F172A;
-  --foreground-secondary: #334155;
-  --muted-foreground: #64748B;
-  --placeholder: #94A3B8;
-
-  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.04);
-
-  /* Obsidian Indigo Sidebar Tokens */
-  --sidebar-bg: #131122;
-  --sidebar-fg: #CBD5E1;
-  --sidebar-muted: #94A3B8;
-  --sidebar-line: #1E1B33;
-  --sidebar-hover-bg: #1E1B33;
-  --sidebar-active-bg: #6D28D9;
-  --sidebar-active-fg: #FFFFFF;
-  --sidebar-indicator: #7C3AED;
+  --sidebar-fg: var(--sidebar-text);
+  --sidebar-muted: var(--sidebar-section-label);
+  --sidebar-line: rgba(255, 255, 255, 0.08);
+  --sidebar-active-fg: var(--sidebar-text-active);
+  --sidebar-indicator: var(--primary);
   --sidebar-active-icon: #FFFFFF;
 
+  /* Brand / actions */
+  --primary: #0D9488;
+  --primary-hover: #0F766E;
+  --primary-foreground: #FFFFFF;
+  --primary-soft: #CCFBF1;
+  --brand: #0D9488;
+  --accent: #0D9488;
+  --ring: #0D9488;
+
+  --navy-900: #0B2A2F;
+  --navy-800: #115E59;
+  --navy-700: #4B6468;
+
+  /* Text */
+  --text-primary: #0F2427;
+  --text-secondary: #4B6468;
+  --text-muted: #7C9396;
+
+  --foreground: var(--text-primary);
+  --foreground-secondary: var(--text-secondary);
+  --muted-foreground: var(--text-muted);
+  --placeholder: #7C9396;
+
+  --shadow-card: 0 1px 2px rgba(15, 36, 39, 0.06);
+
   --topbar-bg: #FFFFFF;
-  --topbar-icon: #475569;
-  --badge-bg: #6D28D9;
+  --topbar-icon: #4B6468;
+  --badge-bg: #0D9488;
   --badge-fg: #FFFFFF;
 
-  --selection-bg: #F5F3FF;
-  --selection-fg: #0F172A;
+  --selection-bg: #CCFBF1;
+  --selection-fg: #0F2427;
 
   --glass-bg: rgba(255, 255, 255, 0.94);
-  --glass-border: #E2E8F0;
-  --backdrop: rgba(15, 23, 42, 0.35);
+  --glass-border: #DBE8E8;
+  --backdrop: rgba(15, 36, 39, 0.35);
 
-  /* Semantic Status Badges (Soft Pill Style) */
-  --success: #15803D;
+  /* Status (KPI) colours */
+  --ptp: #16A34A;     /* Promise to Pay */
+  --cbk: #0284C7;     /* Callback */
+  --bptp: #E11D48;    /* Broken PTP */
+  --lptp: #CA8A04;    /* Late PTP */
+
+  /* Semantic Status Badges (Soft Pill Style — WCAG AA contrast) */
+  --success: #16A34A;
   --success-fg: #15803D;
-  --success-soft: #DCFCE7;
-  --warning: #B45309;
-  --warning-fg: #B45309;
-  --warning-soft: #FEF3C7;
-  --danger: #B91C1C;
-  --danger-fg: #B91C1C;
-  --danger-soft: #FEE2E2;
-  --info: #2563EB;
-  --info-fg: #334155;
-  --info-soft: #F1F5F9;
-
-  /* KPI Card Gradients */
-  --kpi-ptp: linear-gradient(135deg, #064E3B 0%, #059669 100%);
-  --kpi-cbk: linear-gradient(135deg, #1E3A8A 0%, #2563EB 100%);
-  --kpi-bptp: linear-gradient(135deg, #7F1D1D 0%, #B91C1C 100%);
-  --kpi-lptp: linear-gradient(135deg, #D97706 0%, #F59E0B 100%);
-  --kpi-lptp-fg: #0F172A;
+  --success-soft: rgba(22, 163, 74, 0.12);
+  --warning: #CA8A04;
+  --warning-fg: #854D0E;
+  --warning-soft: rgba(202, 138, 4, 0.14);
+  --danger: #E11D48;
+  --danger-fg: #BE123C;
+  --danger-soft: rgba(225, 29, 72, 0.12);
+  --info: #0284C7;
+  --info-fg: #0369A1;
+  --info-soft: rgba(2, 132, 199, 0.12);
 
   /* Chart Palette */
-  --chart-1: #6D28D9;
-  --chart-2: #DDD6FE;
-  --chart-3: #059669;
-  --chart-4: #D97706;
-  --chart-5: #2563EB;
-  --chart-6: #DB2777;
-  --chart-7: #15803D;
-  --chart-8: #64748B;
+  --chart-1: #0D9488;
+  --chart-2: #0284C7;
+  --chart-3: #16A34A;
+  --chart-4: #CA8A04;
+  --chart-5: #E11D48;
+  --chart-6: #6366F1;
+  --chart-7: #0F766E;
+  --chart-8: #4B6468;
+  --chart-grid: #E6EFEF;
 
   /* Semantic aliases */
   --color-primary: var(--primary);

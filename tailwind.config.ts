@@ -85,7 +85,7 @@ export default {
       },
       boxShadow: {
         soft: 'var(--shadow-card)',
-        elevated: '0 10px 30px -6px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(15, 23, 42, 0.08)',
+        elevated: '0 8px 24px -6px rgba(15, 36, 39, 0.12), 0 2px 8px -2px rgba(15, 36, 39, 0.06)',
       },
     },
   },

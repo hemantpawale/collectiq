@@ -34,7 +34,7 @@ import { cn, formatTimeAgo } from '@/lib/utils';
 import { Badge } from '@/components/ui/Primitives';
 
 const STATUS_DOT: Record<string, string> = {
-  Available: 'bg-success',
+  Available: 'bg-[var(--ptp)]',
   'On Call': 'bg-danger animate-pulse',
   'Wrap-up': 'bg-info',
   Break: 'bg-warning',
@@ -193,7 +193,7 @@ export function TopBar() {
           data-tour="search-trigger"
           onClick={() => setCommandPaletteOpen(true)}
           aria-label="Open global search"
-          className="flex min-h-[40px] w-full max-w-[130px] flex-1 items-center justify-between gap-2 rounded-control border border-border bg-bg px-2.5 text-xs text-text-muted transition-colors hover:border-border-strong sm:max-w-[190px] sm:px-3 lg:max-w-[320px]"
+          className="flex min-h-[40px] w-full max-w-[130px] flex-1 items-center justify-between gap-2 rounded-control border border-border bg-bg-surface px-2.5 text-xs text-text-muted transition-colors duration-150 ease-in-out hover:border-border-strong sm:max-w-[190px] sm:px-3 lg:max-w-[320px]"
         >
           <span className="flex items-center gap-2 truncate">
             <Search className="h-4 w-4 shrink-0 text-topbar-icon" />
@@ -245,13 +245,13 @@ export function TopBar() {
             onClick={() => navigate('/voice-credits')}
             title={`Vobiz Wallet Balance: ₹${walletBalanceInr} | SIP: ${sipStatus}`}
             className={cn(
-              'hidden min-h-[36px] items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold lg:inline-flex',
+              'hidden min-h-[36px] items-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold transition-colors duration-150 ease-in-out lg:inline-flex',
               lowBalance
                 ? 'border-warning/40 bg-warning-soft text-warning-fg'
-                : 'border-border bg-bg text-text',
+                : 'border-border bg-bg-surface text-text',
             )}
           >
-            <span className={cn('h-2 w-2 rounded-full', sipStatus === 'registered' ? 'bg-success' : 'bg-warning')} />
+            <span className={cn('h-2 w-2 rounded-full', sipStatus === 'registered' ? 'bg-[var(--ptp)]' : 'bg-warning')} />
             <span>₹{walletBalanceInr.toFixed(0)}</span>
           </button>
         )}

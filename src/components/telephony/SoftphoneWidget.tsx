@@ -691,7 +691,7 @@ export function SoftphoneWidget() {
           data-tour="softphone-trigger"
           onClick={() => setSoftphoneOpen(true)}
           aria-label="Open softphone"
-          className="fixed bottom-5 right-5 z-40 flex h-13 items-center gap-2.5 rounded-full border border-navy-800 bg-navy-900 py-2 pl-2.5 pr-4 text-sm font-semibold text-white shadow-elevated transition-transform hover:scale-105"
+          className="fixed bottom-5 right-5 z-40 flex h-13 items-center gap-2.5 rounded-full border border-[#0B2A2F] bg-[#0B2A2F] py-2 pl-2.5 pr-4 text-sm font-semibold text-white shadow-elevated transition-transform duration-150 ease-in-out hover:scale-105"
         >
           <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-white">
             <Phone className="h-4 w-4" />
@@ -700,7 +700,7 @@ export function SoftphoneWidget() {
           <span
             className={`h-2.5 w-2.5 rounded-full ${
               sipStatus === 'registered'
-                ? 'bg-emerald-400'
+                ? 'bg-[var(--ptp)]'
                 : sipStatus === 'error'
                   ? 'bg-red-500'
                   : sipStatus === 'unregistered'

@@ -254,7 +254,7 @@ export function DashboardPage() {
           type="date"
           value={startDate}
           onChange={(e) => setStartDate(e.target.value)}
-          className="min-h-[44px] w-full rounded-control border border-border bg-bg-surface px-3 text-sm text-text"
+          className="min-h-[44px] w-full rounded-control border border-border bg-bg-surface px-3 text-sm text-text transition-colors duration-150 ease-in-out focus:border-primary focus:outline-none focus:ring-[3px] focus:ring-[rgba(13,148,136,0.18)]"
         />
       </div>
       <div>
@@ -263,7 +263,7 @@ export function DashboardPage() {
           type="date"
           value={endDate}
           onChange={(e) => setEndDate(e.target.value)}
-          className="min-h-[44px] w-full rounded-control border border-border bg-bg-surface px-3 text-sm text-text"
+          className="min-h-[44px] w-full rounded-control border border-border bg-bg-surface px-3 text-sm text-text transition-colors duration-150 ease-in-out focus:border-primary focus:outline-none focus:ring-[3px] focus:ring-[rgba(13,148,136,0.18)]"
         />
       </div>
       <div className="sm:pt-5">
@@ -316,7 +316,7 @@ export function DashboardPage() {
           onChange={(e) => setSearchText(e.target.value)}
           placeholder="Search AC, CR, customer..."
           aria-label="Search accounts"
-          className="min-h-[44px] w-full rounded-control border border-border bg-bg-surface pl-9 pr-3 text-sm text-text"
+          className="min-h-[44px] w-full rounded-control border border-border bg-bg-surface pl-9 pr-3 text-sm text-text placeholder:text-text-muted transition-colors duration-150 ease-in-out focus:border-primary focus:outline-none focus:ring-[3px] focus:ring-[rgba(13,148,136,0.18)]"
         />
       </div>
       <div className="flex items-center gap-2">
@@ -438,16 +438,23 @@ export function DashboardPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-bg-surface px-3 py-1.5 text-xs font-medium">
+          <span
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium',
+              connected
+                ? 'border-primary/20 bg-primary-soft text-primary-hover'
+                : 'border-border bg-bg-surface text-warning-fg',
+            )}
+          >
             {connected ? (
               <>
-                <Wifi className="h-3.5 w-3.5 text-success-fg" />
-                <span className="text-success-fg">Live Socket</span>
+                <Wifi className="h-3.5 w-3.5 text-[var(--ptp)]" />
+                <span>Live Socket</span>
               </>
             ) : (
               <>
                 <WifiOff className="h-3.5 w-3.5 text-warning-fg" />
-                <span className="text-warning-fg">Connecting...</span>
+                <span>Connecting...</span>
               </>
             )}
           </span>

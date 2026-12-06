@@ -103,7 +103,7 @@ export function Sidebar() {
                         onClick={() => toggleGroup(item.label, isExpanded)}
                         aria-expanded={isExpanded}
                         className={cn(
-                          'relative flex min-h-[44px] w-full items-center justify-between rounded-[12px] px-[12px] py-[10px] text-sm font-medium transition-colors duration-150',
+                          'relative flex min-h-[44px] w-full items-center justify-between rounded-[10px] px-[12px] py-[10px] text-sm font-medium transition-colors duration-150 ease-in-out',
                           anyChildActive
                             ? 'bg-sidebar-active text-sidebar-activeFg shadow-xs'
                             : 'text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-activeFg',
@@ -111,7 +111,7 @@ export function Sidebar() {
                       >
                         <span className="flex items-center gap-3">
                           {item.accentBadge ? (
-                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-orange-500 text-white">
+                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-primary text-white">
                               <Icon className="h-3.5 w-3.5" />
                             </span>
                           ) : (
@@ -171,7 +171,7 @@ export function Sidebar() {
                       title={sidebarCollapsed ? item.label : undefined}
                       onClick={() => setMobileDrawerOpen(false)}
                       className={cn(
-                        'relative flex min-h-[44px] items-center gap-3 rounded-[12px] px-[12px] py-[10px] text-sm font-medium transition-colors duration-150',
+                        'relative flex min-h-[44px] items-center gap-3 rounded-[10px] px-[12px] py-[10px] text-sm font-medium transition-colors duration-150 ease-in-out',
                         anyChildActive
                           ? 'bg-sidebar-active text-sidebar-activeFg shadow-xs'
                           : 'text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-activeFg',
@@ -179,7 +179,7 @@ export function Sidebar() {
                       )}
                     >
                       {item.accentBadge ? (
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-orange-500 text-white">
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-primary text-white">
                           <Icon className="h-3.5 w-3.5" />
                         </span>
                       ) : (
