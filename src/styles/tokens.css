@@ -120,14 +120,21 @@
 body.app-mode {
   --bg-page: #F5F5F7;
   --background: #F5F5F7;
-  --glass-bg: rgba(255, 255, 255, 0.85);
+  --glass-bg: rgba(255, 255, 255, 0.88);
   --glass-border: rgba(0, 0, 0, 0.06);
   --shadow-float: 0 8px 30px rgba(0, 0, 0, 0.12);
   -webkit-tap-highlight-color: transparent;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+body.app-mode::-webkit-scrollbar {
+  display: none;
 }
 
 /* Dark Mode Tokens (mobile / user-selected dark theme) */
-html.dark {
+html.dark,
+html.dark body.app-mode {
   color-scheme: dark;
   --bg-page: #0B0B0D;
   --bg-card: #16161A;
@@ -145,10 +152,10 @@ html.dark {
   --placeholder: #71717A;
   --topbar-bg: #16161A;
   --topbar-icon: #E6E6E6;
-  --glass-bg: rgba(30, 30, 34, 0.75);
-  --glass-border: rgba(255, 255, 255, 0.08);
+  --glass-bg: rgba(26, 26, 30, 0.86);
+  --glass-border: rgba(255, 255, 255, 0.10);
   --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.35);
-  --shadow-float: 0 8px 30px rgba(0, 0, 0, 0.48);
-  --primary-soft: rgba(13, 148, 136, 0.18);
+  --shadow-float: 0 10px 32px rgba(0, 0, 0, 0.55);
+  --primary-soft: rgba(13, 148, 136, 0.22);
   --chart-grid: rgba(255, 255, 255, 0.08);
 }

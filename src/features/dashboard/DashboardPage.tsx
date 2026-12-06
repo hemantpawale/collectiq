@@ -390,44 +390,53 @@ export function DashboardPage() {
             ))}
       </section>
 
-      {/* Filter Bar (Desktop) / Sticky Trigger (Mobile) */}
-      <Card
-        data-tour="dashboard-filters"
-        className={isMobile ? 'sticky top-14 z-20 p-3 backdrop-blur-md bg-[var(--glass-bg)]' : 'p-4'}
-      >
-        {isMobile ? (
-          <div className="flex items-center justify-between gap-2">
-            <Button variant="outline" className="flex-1" onClick={() => setMobileFilterOpen(true)}>
-              <Filter className="h-4 w-4" />
-              Filters {activeChips.length > 0 && `(${activeChips.length})`}
-            </Button>
-            {activeChips.length > 0 && (
-              <Button variant="ghost" size="sm" onClick={handleReset}>
-                Reset
-              </Button>
-            )}
-          </div>
-        ) : (
-          filterControls
-        )}
+      {/* Filter Bar (Desktop) / Compact Chip Bar (Mobile) */}
+      {isMobile ? (
+        <div
+          data-tour="dashboard-filters"
+          className="flex items-center gap-2"
+        >
+          <button
+            type="button"
+            onClick={() => setMobileFilterOpen(true)}
+            className="flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-full border border-border bg-bg-surface px-4 text-xs font-semibold text-text shadow-soft active:scale-[0.98]"
+          >
+            <Filter className="h-3.5 w-3.5 text-primary" />
+            <span>Filters {activeChips.length > 0 ? `(${activeChips.length})` : ''}</span>
+          </button>
+          {activeChips.length > 0 && (
+            <button
+              type="button"
+              onClick={handleReset}
+              className="flex min-h-[42px] items-center gap-1 rounded-full border border-border bg-bg-surface px-3.5 text-xs font-medium text-text-secondary active:scale-[0.98]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reset
+            </button>
+          )}
+        </div>
+      ) : (
+        <Card data-tour="dashboard-filters" className="p-4">
+          {filterControls}
 
-        {activeChips.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
-            <span className="text-xs font-medium text-text-muted">Active filters:</span>
-            {activeChips.map((chip) => (
-              <button
-                key={chip.key}
-                type="button"
-                onClick={chip.onRemove}
-                className="inline-flex items-center gap-1 rounded-full border border-primary/25 bg-primary-soft px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/20"
-              >
-                {chip.label}
-                <X className="h-3 w-3" />
-              </button>
-            ))}
-          </div>
-        )}
-      </Card>
+          {activeChips.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
+              <span className="text-xs font-medium text-text-muted">Active filters:</span>
+              {activeChips.map((chip) => (
+                <button
+                  key={chip.key}
+                  type="button"
+                  onClick={chip.onRemove}
+                  className="inline-flex items-center gap-1 rounded-full border border-primary/25 bg-primary-soft px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/20"
+                >
+                  {chip.label}
+                  <X className="h-3 w-3" />
+                </button>
+              ))}
+            </div>
+          )}
+        </Card>
+      )}
 
       <BottomSheet open={mobileFilterOpen} onClose={() => setMobileFilterOpen(false)} title="Filter Accounts">
         {filterControls}

@@ -12,6 +12,8 @@ import {
   Search,
   Square,
 } from 'lucide-react';
+import { useAppMode } from '@/hooks/useAppMode';
+import { ResponsiveCardList } from '@/components/mobile/ResponsiveCardList';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge, Button, Card, EmptyState, Skeleton } from '@/components/ui/Primitives';
 import { useTelephonyStore } from '@/store/useTelephonyStore';
@@ -56,6 +58,7 @@ function getEffectiveRecordingStatus(call: TelephonyCall): 'pending' | 'processi
 }
 
 export function CallLogPage() {
+  const { isMobileApp } = useAppMode();
   const user = useAuthStore((s) => s.user);
   const token = useAuthStore((s) => s.token);
   const addToast = useUIStore((s) => s.addToast);
@@ -377,6 +380,19 @@ export function CallLogPage() {
                 Open Softphone to Make Your First Call
               </Button>
             }
+          />
+        ) : isMobileApp ? (
+          <ResponsiveCardList
+            emptyText="No call logs yet"
+            items={calls.map((c) => ({
+              id: c.id,
+              primary: `${c.customerName || c.maskedTo || c.maskedFrom} (${c.direction.toUpperCase()})`,
+              secondary: `${c.agentName || 'Agent'} • ${c.durationSec}s • ${c.disposition || 'PENDING'}`,
+              meta: c.startedAt,
+              status: c.recordingReady ? 'Recorded' : c.status,
+              statusVariant: c.recordingReady ? 'success' : c.status === 'completed' ? 'info' : 'warning',
+              onClick: c.recordingReady ? () => void handlePlayRecording(c) : undefined,
+            }))}
           />
         ) : (
           <div className="overflow-x-auto">

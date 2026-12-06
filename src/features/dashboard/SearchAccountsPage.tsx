@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Search } from 'lucide-react';
+import { useAppMode } from '@/hooks/useAppMode';
+import { ResponsiveCardList } from '@/components/mobile/ResponsiveCardList';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge, Button, Card, EmptyState, Skeleton } from '@/components/ui/Primitives';
 import { AccountDetailDrawer } from '@/components/drawers/AccountDetailDrawer';
@@ -9,6 +11,7 @@ import { Account } from '@/types';
 import { formatCurrency } from '@/lib/utils';
 
 export function SearchAccountsPage({ mode }: { mode: 'AC' | 'CR' }) {
+  const { isMobileApp } = useAppMode();
   const [searchParams] = useSearchParams();
   const [query, setQuery] = useState(searchParams.get('q') || '');
   const [items, setItems] = useState<Account[]>([]);
@@ -75,6 +78,19 @@ export function SearchAccountsPage({ mode }: { mode: 'AC' | 'CR' }) {
           <EmptyState
             title="No records found"
             description="Try searching with a different AC number, CR number, or customer name."
+          />
+        ) : isMobileApp ? (
+          <ResponsiveCardList
+            emptyText="No records found"
+            items={items.map((acc) => ({
+              id: acc.id,
+              primary: `${mode === 'AC' ? acc.accountNumber : acc.crNumber} • ${acc.customerName}`,
+              secondary: `${acc.bucket} • ${acc.disposition} • ${formatCurrency(acc.overdueAmount)}`,
+              meta: `Ref: ${mode === 'AC' ? acc.crNumber : acc.accountNumber}`,
+              status: acc.disposition,
+              statusVariant: 'info',
+              onClick: () => setSelectedAccountId(acc.id),
+            }))}
           />
         ) : (
           <div className="overflow-x-auto">
