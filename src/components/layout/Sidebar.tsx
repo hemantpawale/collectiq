@@ -68,7 +68,7 @@ export function Sidebar() {
         )}
       </div>
 
-      <nav aria-label="Main navigation" className="flex-1 space-y-5 overflow-y-auto px-[14px] py-[20px]">
+      <nav aria-label="Main navigation" className="no-scrollbar flex-1 space-y-5 overflow-y-auto px-[14px] py-[20px]">
         {NAV_GROUPS.map((group) => (
           <div key={group.title}>
             {(!sidebarCollapsed || isMobile) && (

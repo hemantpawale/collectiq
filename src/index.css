@@ -54,6 +54,15 @@
   }
 }
 
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 .glass-bar {
   background: var(--glass-bg);
   backdrop-filter: blur(12px);

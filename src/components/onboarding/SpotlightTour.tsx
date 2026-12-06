@@ -369,7 +369,7 @@ export function SpotlightTour() {
         style={getTooltipStyle()}
         className={`${
           isMobile
-            ? 'fixed inset-x-3 bottom-3 max-h-[80vh] overflow-y-auto'
+            ? 'fixed inset-x-3 bottom-3 w-auto max-h-[80vh] overflow-y-auto'
             : 'fixed w-[360px] max-w-[calc(100vw-2rem)]'
         } z-[95] rounded-2xl border border-slate-200 bg-white shadow-2xl outline-none overflow-hidden ${transitionClass}`}
       >
