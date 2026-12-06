@@ -23,12 +23,14 @@ interface UIState {
   sidebarCollapsed: boolean;
   mobileDrawerOpen: boolean;
   commandPaletteOpen: boolean;
+  accountDetailOpen: boolean;
   toasts: ToastMessage[];
   setAppearance: (mode: AppearanceMode) => void;
   setSidebarCollapsed: (v: boolean) => void;
   toggleSidebar: () => void;
   setMobileDrawerOpen: (v: boolean) => void;
   setCommandPaletteOpen: (v: boolean) => void;
+  setAccountDetailOpen: (v: boolean) => void;
   addToast: (toast: Omit<ToastMessage, 'id'>) => void;
   removeToast: (id: string) => void;
 }
@@ -40,6 +42,7 @@ export const useUIStore = create<UIState>()(
       sidebarCollapsed: false,
       mobileDrawerOpen: false,
       commandPaletteOpen: false,
+      accountDetailOpen: false,
       toasts: [],
       setAppearance: () => {
         applyAppearanceToDom('light');
@@ -49,6 +52,7 @@ export const useUIStore = create<UIState>()(
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
       setMobileDrawerOpen: (v) => set({ mobileDrawerOpen: v }),
       setCommandPaletteOpen: (v) => set({ commandPaletteOpen: v }),
+      setAccountDetailOpen: (v) => set({ accountDetailOpen: v }),
       addToast: (toast) => {
         const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         set((s) => ({ toasts: [...s.toasts, { ...toast, id }] }));

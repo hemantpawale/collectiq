@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
+  ArrowLeft,
   Calendar,
   CheckCircle2,
   CreditCard,
@@ -32,6 +34,7 @@ export function AccountDetailDrawer({
   onMutated,
 }: AccountDetailDrawerProps) {
   const addToast = useUIStore((s) => s.addToast);
+  const setAccountDetailOpen = useUIStore((s) => s.setAccountDetailOpen);
   const [detail, setDetail] = useState<AccountDetailPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState<TabKey>('actions');
@@ -88,13 +91,20 @@ export function AccountDetailDrawer({
   }, [accountIdOrNumber, loadDetail]);
 
   useEffect(() => {
-    if (!accountIdOrNumber) return;
+    if (!accountIdOrNumber) {
+      setAccountDetailOpen(false);
+      return;
+    }
+    setAccountDetailOpen(true);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [accountIdOrNumber, onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      setAccountDetailOpen(false);
+    };
+  }, [accountIdOrNumber, onClose, setAccountDetailOpen]);
 
   const runMutation = async (path: string, method: 'POST' | 'PATCH', body: unknown, successTitle: string) => {
     if (!detail) return;
@@ -118,23 +128,22 @@ export function AccountDetailDrawer({
     }
   };
 
-  return (
-    <Drawer
-      open={Boolean(accountIdOrNumber)}
-      onClose={onClose}
-      fullScreen
-      title={detail ? `${detail.account.accountNumber} — ${detail.account.customerName}` : 'Account Details'}
-    >
-      {loading || !detail ? (
-        <div className="mx-auto max-w-6xl space-y-4">
-          <Skeleton className="h-28 w-full" />
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            <Skeleton className="h-72 lg:col-span-4" />
-            <Skeleton className="h-72 lg:col-span-8" />
-          </div>
+  if (!accountIdOrNumber) return null;
+
+  const titleText = detail ? `${detail.account.accountNumber} — ${detail.account.customerName}` : 'Account Details';
+  const mainBodySlot = typeof document !== 'undefined' ? document.getElementById('solvance-main-detail-slot') : null;
+
+  const workspaceContent =
+    loading || !detail ? (
+      <div className="space-y-4">
+        <Skeleton className="h-28 w-full" />
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <Skeleton className="h-72 lg:col-span-4" />
+          <Skeleton className="h-72 lg:col-span-8" />
         </div>
-      ) : (
-        <div className="mx-auto max-w-6xl space-y-5 text-xs">
+      </div>
+    ) : (
+      <div className="space-y-5 text-xs">
           {/* Full-width Profile & Summary Header */}
           <div className="rounded-xl border border-border bg-bg-surface p-5 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
@@ -753,7 +762,29 @@ export function AccountDetailDrawer({
             </div>
           </div>
         </div>
-      )}
+    );
+
+  if (mainBodySlot) {
+    return createPortal(
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+          <div>
+            <p className="text-xs text-text-muted">Account Workspace / Details</p>
+            <h1 className="text-lg font-bold text-text">{titleText}</h1>
+          </div>
+          <Button variant="outline" size="sm" onClick={onClose}>
+            <ArrowLeft className="h-4 w-4" /> Back to List (Esc)
+          </Button>
+        </div>
+        {workspaceContent}
+      </div>,
+      mainBodySlot,
+    );
+  }
+
+  return (
+    <Drawer open={Boolean(accountIdOrNumber)} onClose={onClose} fullScreen title={titleText}>
+      {workspaceContent}
     </Drawer>
   );
 }

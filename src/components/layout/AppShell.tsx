@@ -11,6 +11,7 @@ import { useRealtimeConnection } from '@/hooks/useRealtimeConnection';
 import { apiFetch } from '@/services/api';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useTelephonyStore } from '@/store/useTelephonyStore';
+import { useUIStore } from '@/store/useUIStore';
 import { MyPlanSummary } from '@/types';
 
 export function AppShell() {
@@ -21,6 +22,7 @@ export function AppShell() {
   const setTourOpen = useAuthStore((s) => s.setTourOpen);
   const userRole = user?.role;
   const { walletBalanceInr, lowWalletWarningInr } = useTelephonyStore();
+  const accountDetailOpen = useUIStore((s) => s.accountDetailOpen);
 
   useEffect(() => {
     if (!token || !user || user.role === 'Super Admin') return;
@@ -60,7 +62,10 @@ export function AppShell() {
                 </Link>
               </div>
             )}
-            <Outlet />
+            <div className={accountDetailOpen ? 'hidden' : 'space-y-6'}>
+              <Outlet />
+            </div>
+            <div id="solvance-main-detail-slot" />
           </div>
         </main>
       </div>
