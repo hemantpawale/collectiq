@@ -1,21 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 64" fill="none">
-  <defs>
-    <linearGradient id="solvanceArrowPri" x1="16" y1="44" x2="48" y2="18" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#C2410C" />
-      <stop offset="100%" stop-color="#F97316" />
-    </linearGradient>
-  </defs>
-  <rect width="64" height="64" rx="16" fill="#0F172A" />
+  <rect width="64" height="64" rx="16" fill="#114650" />
   <path
     d="M17 34.5L26.5 44L46 21.5"
-    stroke="url(#solvanceArrowPri)"
+    stroke="#2DD4BF"
     stroke-width="6.5"
     stroke-linecap="round"
     stroke-linejoin="round"
   />
   <path
     d="M35.5 20.5H46.5V31.5"
-    stroke="url(#solvanceArrowPri)"
+    stroke="#2DD4BF"
     stroke-width="6.5"
     stroke-linecap="round"
     stroke-linejoin="round"
@@ -28,7 +22,7 @@
     font-weight="800"
     letter-spacing="-0.5"
   >
-    <tspan fill="#0F172A">Solv</tspan><tspan fill="#C2410C">ance</tspan>
+    <tspan fill="#0F2427">Solv</tspan><tspan fill="#0D9488">ance</tspan>
   </text>
   <text
     x="81"
@@ -37,7 +31,7 @@
     font-size="9.5"
     font-weight="600"
     letter-spacing="2.4"
-    fill="#4E5D73"
+    fill="#4B6468"
   >
     SMART RECOVERY PLATFORM
   </text>

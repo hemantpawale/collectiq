@@ -226,17 +226,11 @@ export function SelectPlanPage() {
       <header className="border-b border-border bg-surface px-4 py-3.5 sm:px-8">
         <div className="mx-auto flex max-w-6xl items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#F97316] to-[#6366F1] text-white font-bold text-lg shadow-sm">
-              S
-            </div>
-            <div>
-              <div className="font-heading text-base font-bold tracking-tight text-navy">
-                Solvance
-              </div>
-              <div className="text-[11px] font-medium text-text-muted">
-                Smart Recovery Platform
-              </div>
-            </div>
+            <img
+              src="/brand/solvance-logo-primary.svg"
+              alt="Solvance — Smart Recovery Platform"
+              className="h-9 w-auto"
+            />
           </div>
 
           <div className="flex items-center gap-3">
