@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  AlertCircle,
   Calendar,
+  CheckCircle2,
   CreditCard,
   FileText,
   History,
@@ -85,6 +87,15 @@ export function AccountDetailDrawer({
     }
   }, [accountIdOrNumber, loadDetail]);
 
+  useEffect(() => {
+    if (!accountIdOrNumber) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [accountIdOrNumber, onClose]);
+
   const runMutation = async (path: string, method: 'POST' | 'PATCH', body: unknown, successTitle: string) => {
     if (!detail) return;
     setSaving(true);
@@ -111,368 +122,490 @@ export function AccountDetailDrawer({
     <Drawer
       open={Boolean(accountIdOrNumber)}
       onClose={onClose}
+      fullScreen
       title={detail ? `${detail.account.accountNumber} — ${detail.account.customerName}` : 'Account Details'}
     >
       {loading || !detail ? (
-        <div className="space-y-3">
+        <div className="mx-auto max-w-6xl space-y-4">
           <Skeleton className="h-28 w-full" />
-          <Skeleton className="h-44 w-full" />
-          <Skeleton className="h-44 w-full" />
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <Skeleton className="h-72 lg:col-span-4" />
+            <Skeleton className="h-72 lg:col-span-8" />
+          </div>
         </div>
       ) : (
-        <div className="space-y-5 text-xs">
-          {/* Profile & Loan Summary */}
-          <div className="rounded-xl border border-border bg-bg p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+        <div className="mx-auto max-w-6xl space-y-5 text-xs">
+          {/* Full-width Profile & Summary Header */}
+          <div className="rounded-xl border border-border bg-bg-surface p-5 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
               <div>
-                <p className="text-sm font-bold text-text">{detail.account.customerName}</p>
+                <p className="text-base font-bold text-text">{detail.account.customerName}</p>
                 <p className="text-text-muted">
-                  {detail.account.accountNumber} • {detail.account.crNumber}
+                  Account: <span className="font-mono font-medium text-text">{detail.account.accountNumber}</span> • CR:{' '}
+                  <span className="font-mono">{detail.account.crNumber}</span>
+                  {detail.account.campaign ? ` • Portfolio/Campaign: ${detail.account.campaign}` : ''}
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <Badge variant="primary">{detail.account.disposition}</Badge>
+                <Badge variant="primary">{detail.account.disposition || 'NC'}</Badge>
                 <Badge variant={detail.account.status === 'Settled' ? 'success' : detail.account.status === 'Escalated' || detail.account.status === 'Legal' ? 'danger' : 'info'}>
                   {detail.account.status}
                 </Badge>
               </div>
             </div>
 
-            <div className="mt-3 grid grid-cols-2 gap-3">
+            <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
               <div>
                 <p className="text-text-muted">Primary / Alt Phone</p>
                 <div className="mt-1 flex flex-wrap items-center gap-1.5">
                   <ClickToCallButton phone={detail.account.phone} accountId={detail.account.id} />
-                  {detail.account.altPhone && (
+                  {detail.account.altPhone && detail.account.altPhone !== detail.account.phone && (
                     <ClickToCallButton phone={detail.account.altPhone} accountId={detail.account.id} />
                   )}
                 </div>
               </div>
               <div>
                 <p className="text-text-muted">Location</p>
-                <p className="flex items-center gap-1 font-medium text-text">
-                  <MapPin className="h-3 w-3 text-primary" />
-                  {detail.account.city}
+                <p className="mt-1 flex items-center gap-1 font-medium text-text">
+                  <MapPin className="h-3.5 w-3.5 text-primary" />
+                  {detail.account.city || 'Not provided'}
                 </p>
-                <p className="truncate text-text-muted">{detail.account.address}</p>
+                <p className="truncate text-text-muted">{detail.account.address || 'No address'}</p>
               </div>
               <div>
                 <p className="text-text-muted">Principal / Overdue</p>
-                <p className="font-medium text-text">{formatCurrency(detail.account.principalAmount)}</p>
+                <p className="mt-1 font-medium text-text">{formatCurrency(detail.account.principalAmount)}</p>
                 <p className="font-bold text-danger">{formatCurrency(detail.account.overdueAmount)} overdue</p>
               </div>
               <div>
                 <p className="text-text-muted">Bucket / Vintage</p>
-                <p className="font-medium text-text">{detail.account.bucket}</p>
+                <p className="mt-1 font-medium text-text">{detail.account.bucket}</p>
                 <p className="text-text-muted">Vintage {detail.account.vintage} • {detail.account.dpd}d DPD</p>
               </div>
               <div>
                 <p className="text-text-muted">Assigned Agent</p>
-                <p className="font-medium text-text">{detail.account.agentName}</p>
+                <p className={`mt-1 font-medium ${detail.account.agentName && detail.account.agentName !== 'Unassigned' ? 'text-text' : 'text-warning-fg'}`}>
+                  {detail.account.agentName || 'Unassigned'}
+                </p>
               </div>
               <div>
                 <p className="text-text-muted">Assigned FOS</p>
-                <p className="font-medium text-text">{detail.account.fosName}</p>
+                <p className={`mt-1 font-medium ${detail.account.fosName && detail.account.fosName !== 'Unassigned' ? 'text-text' : 'text-warning-fg'}`}>
+                  {detail.account.fosName || 'Unassigned'}
+                </p>
               </div>
             </div>
           </div>
 
-          {/* Tabs */}
-          <div className="flex gap-1 rounded-xl border border-border bg-bg p-1">
-            {(
-              [
-                { id: 'actions', label: 'Actions' },
-                { id: 'history', label: `Logs (${detail.callLogs.length + detail.notes.length})` },
-                { id: 'ptp', label: `PTPs & Pay (${detail.ptpHistory.length + detail.payments.length})` },
-                { id: 'docs', label: `Alloc & Docs` },
-              ] as const
-            ).map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={`min-h-[34px] flex-1 rounded-lg px-2 text-xs font-medium transition-colors ${
-                  tab === t.id ? 'bg-primary text-primary-foreground' : 'text-text-secondary hover:text-text'
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+          {/* 2-Column Workspace */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            {/* Left Sidebar: Field Completion Checklist */}
+            <div className="lg:col-span-4 space-y-4">
+              <div className="rounded-xl border border-border bg-bg-surface p-4 space-y-3">
+                <p className="text-sm font-semibold text-text">Account Field &amp; Workflow Checklist</p>
+                <div className="space-y-2">
+                  {[
+                    {
+                      label: 'Primary Mobile Number',
+                      done: Boolean(detail.account.phone),
+                      value: detail.account.phone ? 'Verified / Present' : 'Missing',
+                    },
+                    {
+                      label: 'Assigned Agent',
+                      done: Boolean(detail.account.agentId && detail.account.agentName && detail.account.agentName !== 'Unassigned'),
+                      value: detail.account.agentName && detail.account.agentName !== 'Unassigned' ? detail.account.agentName : 'Pending assignment',
+                    },
+                    {
+                      label: 'Assigned FOS (Field Officer)',
+                      done: Boolean(detail.account.fosId && detail.account.fosName && detail.account.fosName !== 'Unassigned'),
+                      value: detail.account.fosName && detail.account.fosName !== 'Unassigned' ? detail.account.fosName : 'Pending assignment',
+                    },
+                    {
+                      label: 'Call / Disposition Logged',
+                      done: detail.callLogs.length > 0 || (Boolean(detail.account.disposition) && detail.account.disposition !== 'NC'),
+                      value: detail.callLogs.length > 0 ? `${detail.callLogs.length} call(s) • ${detail.account.disposition}` : `Current: ${detail.account.disposition || 'NC'}`,
+                    },
+                    {
+                      label: 'PTP / Follow-up Scheduled',
+                      done: detail.ptpHistory.length > 0 || Boolean(detail.account.ptpAmount && detail.account.ptpAmount > 0),
+                      value: detail.ptpHistory.length > 0 ? `${detail.ptpHistory.length} PTP(s) logged` : 'No PTP set yet',
+                    },
+                    {
+                      label: 'Payment Recorded',
+                      done: detail.payments.length > 0,
+                      value: detail.payments.length > 0 ? `${detail.payments.length} payment(s)` : 'No payments yet',
+                    },
+                    {
+                      label: 'Account Notes',
+                      done: detail.notes.length > 0,
+                      value: detail.notes.length > 0 ? `${detail.notes.length} note(s)` : 'No notes yet',
+                    },
+                    {
+                      label: 'Documents Attached',
+                      done: detail.documents.length > 0,
+                      value: detail.documents.length > 0 ? `${detail.documents.length} file(s)` : 'None uploaded',
+                    },
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      className="flex items-center justify-between rounded-lg border border-border bg-bg px-3 py-2"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {item.done ? (
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-success-fg" />
+                        ) : (
+                          <AlertCircle className="h-4 w-4 shrink-0 text-warning-fg" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-medium text-text truncate">{item.label}</p>
+                          <p className="text-[11px] text-text-muted truncate">{item.value}</p>
+                        </div>
+                      </div>
+                      <Badge variant={item.done ? 'success' : 'warning'}>
+                        {item.done ? 'Completed' : 'Pending'}
+                      </Badge>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
 
-          {tab === 'actions' && (
-            <div className="space-y-4">
-              {/* Status & Reassign */}
-              <div className="rounded-xl border border-border p-3.5 space-y-3">
-                <p className="flex items-center gap-1.5 font-semibold text-text">
-                  <UserCheck className="h-4 w-4 text-primary" /> Status &amp; Allocation
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  <select
-                    aria-label="Account status"
-                    value={detail.account.status}
-                    disabled={saving}
-                    onChange={(e) =>
-                      void runMutation('/status', 'PATCH', { status: e.target.value }, 'Status updated')
-                    }
-                    className="min-h-[38px] rounded-lg border border-border bg-bg-surface px-2.5 text-xs"
+            {/* Right Main Area: Tabs & Spacious Action Forms */}
+            <div className="lg:col-span-8 space-y-4">
+              {/* Tabs */}
+              <div className="flex gap-1 rounded-xl border border-border bg-bg-surface p-1">
+                {(
+                  [
+                    { id: 'actions', label: 'Actions' },
+                    { id: 'history', label: `Logs (${detail.callLogs.length + detail.notes.length})` },
+                    { id: 'ptp', label: `PTPs & Pay (${detail.ptpHistory.length + detail.payments.length})` },
+                    { id: 'docs', label: `Alloc & Docs` },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTab(t.id)}
+                    className={`min-h-[36px] flex-1 rounded-lg px-3 text-xs font-medium transition-colors ${
+                      tab === t.id ? 'bg-primary text-primary-foreground' : 'text-text-secondary hover:text-text'
+                    }`}
                   >
-                    <option value="Active">Active</option>
-                    <option value="Settled">Settled</option>
-                    <option value="Escalated">Escalated</option>
-                    <option value="Legal">Legal</option>
-                  </select>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={saving}
-                    onClick={() =>
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              {tab === 'actions' && (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  {/* Status & Reassign */}
+                  <div className="rounded-xl border border-border bg-bg-surface p-4 space-y-3 md:col-span-2">
+                    <p className="flex items-center gap-1.5 font-semibold text-text">
+                      <UserCheck className="h-4 w-4 text-primary" /> Status &amp; Allocation
+                    </p>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-text-muted">Account Status</label>
+                        <select
+                          aria-label="Account status"
+                          value={detail.account.status}
+                          disabled={saving}
+                          onChange={(e) =>
+                            void runMutation('/status', 'PATCH', { status: e.target.value }, 'Status updated')
+                          }
+                          className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-2.5 text-xs"
+                        >
+                          <option value="Active">Active</option>
+                          <option value="Settled">Settled</option>
+                          <option value="Escalated">Escalated</option>
+                          <option value="Legal">Legal</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-text-muted">Assigned Agent</label>
+                        <select
+                          aria-label="Reassign Agent"
+                          value={assignAgentId}
+                          onChange={(e) => setAssignAgentId(e.target.value)}
+                          className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-2.5 text-xs"
+                        >
+                          <option value="">-- Unassigned (Select Agent) --</option>
+                          {detail.agents.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-text-muted">Assigned FOS</label>
+                        <select
+                          aria-label="Reassign FOS"
+                          value={assignFosId}
+                          onChange={(e) => setAssignFosId(e.target.value)}
+                          className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-2.5 text-xs"
+                        >
+                          <option value="">-- Unassigned (Select FOS) --</option>
+                          {detail.fos.map((f) => (
+                            <option key={f.id} value={f.id}>
+                              {f.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    <div className="flex justify-end">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={saving}
+                        onClick={() =>
+                          void runMutation(
+                            '/assign',
+                            'PATCH',
+                            { agentId: assignAgentId, fosId: assignFosId },
+                            'Account reassigned',
+                          )
+                        }
+                      >
+                        Save Reassign
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Set PTP */}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
                       void runMutation(
-                        '/assign',
-                        'PATCH',
-                        { agentId: assignAgentId, fosId: assignFosId },
-                        'Account reassigned',
-                      )
-                    }
+                        '/ptp',
+                        'POST',
+                        { date: ptpDate, amount: Number(ptpAmount), mode: ptpMode },
+                        'PTP commitment saved',
+                      );
+                    }}
+                    className="rounded-xl border border-border bg-bg-surface p-4 space-y-3"
                   >
-                    Save Reassign
-                  </Button>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <select
-                    aria-label="Reassign Agent"
-                    value={assignAgentId}
-                    onChange={(e) => setAssignAgentId(e.target.value)}
-                    className="min-h-[38px] rounded-lg border border-border bg-bg-surface px-2.5 text-xs"
-                  >
-                    {detail.agents.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        Agent: {a.name}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    aria-label="Reassign FOS"
-                    value={assignFosId}
-                    onChange={(e) => setAssignFosId(e.target.value)}
-                    className="min-h-[38px] rounded-lg border border-border bg-bg-surface px-2.5 text-xs"
-                  >
-                    {detail.fos.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        FOS: {f.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
+                    <p className="flex items-center gap-1.5 font-semibold text-text">
+                      <Calendar className="h-4 w-4 text-success-fg" /> Set Promise to Pay (PTP)
+                    </p>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] text-text-muted">Date</label>
+                        <input
+                          type="date"
+                          aria-label="PTP Date"
+                          value={ptpDate}
+                          onChange={(e) => setPtpDate(e.target.value)}
+                          className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-2 text-xs"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-text-muted">Amount (₹)</label>
+                        <input
+                          type="number"
+                          aria-label="PTP Amount"
+                          placeholder="Amount"
+                          value={ptpAmount}
+                          onChange={(e) => setPtpAmount(e.target.value)}
+                          className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-2 text-xs"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-text-muted">Mode</label>
+                        <select
+                          aria-label="PTP Mode"
+                          value={ptpMode}
+                          onChange={(e) => setPtpMode(e.target.value)}
+                          className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-2 text-xs"
+                        >
+                          <option value="UPI">UPI</option>
+                          <option value="NEFT">NEFT</option>
+                          <option value="Card">Card</option>
+                          <option value="Cash">Cash</option>
+                        </select>
+                      </div>
+                    </div>
+                    <Button type="submit" size="sm" className="w-full" disabled={saving}>
+                      Save PTP
+                    </Button>
+                  </form>
 
-              {/* Set PTP */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void runMutation(
-                    '/ptp',
-                    'POST',
-                    { date: ptpDate, amount: Number(ptpAmount), mode: ptpMode },
-                    'PTP commitment saved',
-                  );
-                }}
-                className="rounded-xl border border-border p-3.5 space-y-2.5"
-              >
-                <p className="flex items-center gap-1.5 font-semibold text-text">
-                  <Calendar className="h-4 w-4 text-success-fg" /> Set Promise to Pay (PTP)
-                </p>
-                <div className="grid grid-cols-3 gap-2">
-                  <input
-                    type="date"
-                    aria-label="PTP Date"
-                    value={ptpDate}
-                    onChange={(e) => setPtpDate(e.target.value)}
-                    className="min-h-[38px] rounded-lg border border-border bg-bg-surface px-2 text-xs"
-                    required
-                  />
-                  <input
-                    type="number"
-                    aria-label="PTP Amount"
-                    placeholder="Amount"
-                    value={ptpAmount}
-                    onChange={(e) => setPtpAmount(e.target.value)}
-                    className="min-h-[38px] rounded-lg border border-border bg-bg-surface px-2 text-xs"
-                    required
-                  />
-                  <select
-                    aria-label="PTP Mode"
-                    value={ptpMode}
-                    onChange={(e) => setPtpMode(e.target.value)}
-                    className="min-h-[38px] rounded-lg border border-border bg-bg-surface px-2 text-xs"
+                  {/* Schedule Callback */}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void runMutation(
+                        '/callback',
+                        'POST',
+                        { date: cbkDate, notes: cbkNotes || 'Customer requested callback' },
+                        'Callback scheduled',
+                      );
+                      setCbkNotes('');
+                    }}
+                    className="rounded-xl border border-border bg-bg-surface p-4 space-y-3"
                   >
-                    <option value="UPI">UPI</option>
-                    <option value="NEFT">NEFT</option>
-                    <option value="Card">Card</option>
-                    <option value="Cash">Cash</option>
-                  </select>
-                </div>
-                <Button type="submit" size="sm" className="w-full" disabled={saving}>
-                  Save PTP
-                </Button>
-              </form>
+                    <p className="flex items-center gap-1.5 font-semibold text-text">
+                      <PhoneCall className="h-4 w-4 text-info-fg" /> Schedule Callback
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] text-text-muted">Callback Date</label>
+                        <input
+                          type="date"
+                          aria-label="Callback Date"
+                          value={cbkDate}
+                          onChange={(e) => setCbkDate(e.target.value)}
+                          className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-2 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-text-muted">Reason</label>
+                        <input
+                          type="text"
+                          placeholder="Callback reason..."
+                          value={cbkNotes}
+                          onChange={(e) => setCbkNotes(e.target.value)}
+                          className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-2.5 text-xs"
+                        />
+                      </div>
+                    </div>
+                    <Button type="submit" variant="outline" size="sm" className="w-full" disabled={saving}>
+                      Schedule Callback
+                    </Button>
+                  </form>
 
-              {/* Schedule Callback */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void runMutation(
-                    '/callback',
-                    'POST',
-                    { date: cbkDate, notes: cbkNotes || 'Customer requested callback' },
-                    'Callback scheduled',
-                  );
-                  setCbkNotes('');
-                }}
-                className="rounded-xl border border-border p-3.5 space-y-2.5"
-              >
-                <p className="flex items-center gap-1.5 font-semibold text-text">
-                  <PhoneCall className="h-4 w-4 text-info-fg" /> Schedule Callback / Log Call
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="date"
-                    aria-label="Callback Date"
-                    value={cbkDate}
-                    onChange={(e) => setCbkDate(e.target.value)}
-                    className="min-h-[38px] rounded-lg border border-border bg-bg-surface px-2 text-xs"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Callback reason..."
-                    value={cbkNotes}
-                    onChange={(e) => setCbkNotes(e.target.value)}
-                    className="min-h-[38px] rounded-lg border border-border bg-bg-surface px-2.5 text-xs"
-                  />
-                </div>
-                <Button type="submit" variant="outline" size="sm" className="w-full" disabled={saving}>
-                  Schedule Callback
-                </Button>
-              </form>
-
-              {/* Log Call Disposition */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void runMutation(
-                    '/call-log',
-                    'POST',
-                    { disposition: callDisp, durationSec: 145, notes: callNotes.trim() || `Logged ${callDisp}` },
-                    'Call disposition logged',
-                  );
-                  setCallNotes('');
-                }}
-                className="rounded-xl border border-border p-3.5 space-y-2.5"
-              >
-                <p className="font-semibold text-text">Log Call Disposition</p>
-                <div className="grid grid-cols-3 gap-2">
-                  <select
-                    aria-label="Call Disposition"
-                    value={callDisp}
-                    onChange={(e) => setCallDisp(e.target.value as DispositionCode)}
-                    className="min-h-[38px] rounded-lg border border-border bg-bg-surface px-2 text-xs"
+                  {/* Log Call Disposition */}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void runMutation(
+                        '/call-log',
+                        'POST',
+                        { disposition: callDisp, durationSec: 145, notes: callNotes.trim() || `Logged ${callDisp}` },
+                        'Call disposition logged',
+                      );
+                      setCallNotes('');
+                    }}
+                    className="rounded-xl border border-border bg-bg-surface p-4 space-y-3"
                   >
-                    {(dpOptions.length > 0
-                      ? dpOptions.map((d) => ({ code: d.code, label: `${d.code} — ${d.label}` }))
-                      : (['PTP', 'CBK', 'BPTP', 'LPTP', 'PAID', 'NC', 'RNR', 'DISP'] as const).map((d) => ({
-                          code: d,
-                          label: d,
-                        }))
-                    ).map((d) => (
-                      <option key={d.code} value={d.code}>
-                        {d.label}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
-                    placeholder="Call summary (optional)..."
-                    value={callNotes}
-                    onChange={(e) => setCallNotes(e.target.value)}
-                    className="col-span-2 min-h-[38px] rounded-lg border border-border bg-bg-surface px-2.5 text-xs"
-                  />
-                </div>
-                <Button type="submit" variant="secondary" size="sm" className="w-full" disabled={saving}>
-                  Log Call
-                </Button>
-              </form>
+                    <p className="font-semibold text-text">Log Call Disposition</p>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] text-text-muted">Disposition</label>
+                        <select
+                          aria-label="Call Disposition"
+                          value={callDisp}
+                          onChange={(e) => setCallDisp(e.target.value as DispositionCode)}
+                          className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-2 text-xs"
+                        >
+                          {(dpOptions.length > 0
+                            ? dpOptions.map((d) => ({ code: d.code, label: `${d.code} — ${d.label}` }))
+                            : (['PTP', 'CBK', 'BPTP', 'LPTP', 'PAID', 'NC', 'RNR', 'DISP'] as const).map((d) => ({
+                                code: d,
+                                label: d,
+                              }))
+                          ).map((d) => (
+                            <option key={d.code} value={d.code}>
+                              {d.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="col-span-2">
+                        <label className="mb-1 block text-[11px] text-text-muted">Call Summary</label>
+                        <input
+                          type="text"
+                          placeholder="Call summary (optional)..."
+                          value={callNotes}
+                          onChange={(e) => setCallNotes(e.target.value)}
+                          className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-2.5 text-xs"
+                        />
+                      </div>
+                    </div>
+                    <Button type="submit" variant="secondary" size="sm" className="w-full" disabled={saving}>
+                      Log Call
+                    </Button>
+                  </form>
 
-              {/* Record Payment */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!payAmount) return;
-                  void runMutation(
-                    '/payment',
-                    'POST',
-                    { amount: Number(payAmount), mode: payMode },
-                    'Payment recorded',
-                  );
-                  setPayAmount('');
-                }}
-                className="rounded-xl border border-border p-3.5 space-y-2.5"
-              >
-                <p className="flex items-center gap-1.5 font-semibold text-text">
-                  <CreditCard className="h-4 w-4 text-success-fg" /> Record Payment
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="number"
-                    placeholder="Payment amount (₹)"
-                    value={payAmount}
-                    onChange={(e) => setPayAmount(e.target.value)}
-                    className="min-h-[38px] rounded-lg border border-border bg-bg-surface px-2.5 text-xs"
-                    required
-                  />
-                  <select
-                    aria-label="Payment Mode"
-                    value={payMode}
-                    onChange={(e) => setPayMode(e.target.value as typeof payMode)}
-                    className="min-h-[38px] rounded-lg border border-border bg-bg-surface px-2 text-xs"
+                  {/* Record Payment */}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!payAmount) return;
+                      void runMutation(
+                        '/payment',
+                        'POST',
+                        { amount: Number(payAmount), mode: payMode },
+                        'Payment recorded',
+                      );
+                      setPayAmount('');
+                    }}
+                    className="rounded-xl border border-border bg-bg-surface p-4 space-y-3"
                   >
-                    <option value="UPI">UPI</option>
-                    <option value="NEFT">NEFT</option>
-                    <option value="Card">Card</option>
-                    <option value="Cash">Cash</option>
-                    <option value="Cheque">Cheque</option>
-                  </select>
-                </div>
-                <Button type="submit" size="sm" className="w-full" disabled={saving}>
-                  Record Payment
-                </Button>
-              </form>
+                    <p className="flex items-center gap-1.5 font-semibold text-text">
+                      <CreditCard className="h-4 w-4 text-success-fg" /> Record Payment
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] text-text-muted">Amount (₹)</label>
+                        <input
+                          type="number"
+                          placeholder="Payment amount (₹)"
+                          value={payAmount}
+                          onChange={(e) => setPayAmount(e.target.value)}
+                          className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-2.5 text-xs"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-text-muted">Mode</label>
+                        <select
+                          aria-label="Payment Mode"
+                          value={payMode}
+                          onChange={(e) => setPayMode(e.target.value as typeof payMode)}
+                          className="min-h-[38px] w-full rounded-lg border border-border bg-bg px-2 text-xs"
+                        >
+                          <option value="UPI">UPI</option>
+                          <option value="NEFT">NEFT</option>
+                          <option value="Card">Card</option>
+                          <option value="Cash">Cash</option>
+                          <option value="Cheque">Cheque</option>
+                        </select>
+                      </div>
+                    </div>
+                    <Button type="submit" size="sm" className="w-full" disabled={saving}>
+                      Record Payment
+                    </Button>
+                  </form>
 
-              {/* Add Note */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (noteText.trim().length < 2) return;
-                  void runMutation('/notes', 'POST', { content: noteText.trim() }, 'Note added');
-                  setNoteText('');
-                }}
-                className="rounded-xl border border-border p-3.5 space-y-2.5"
-              >
-                <p className="flex items-center gap-1.5 font-semibold text-text">
-                  <MessageSquarePlus className="h-4 w-4 text-primary" /> Add Account Note
-                </p>
-                <textarea
-                  rows={2}
-                  placeholder="Enter note..."
-                  value={noteText}
-                  onChange={(e) => setNoteText(e.target.value)}
-                  className="w-full rounded-lg border border-border bg-bg-surface p-2.5 text-xs"
-                />
-                <Button type="submit" variant="outline" size="sm" className="w-full" disabled={saving}>
-                  Add Note
-                </Button>
-              </form>
-            </div>
-          )}
+                  {/* Add Note */}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (noteText.trim().length < 2) return;
+                      void runMutation('/notes', 'POST', { content: noteText.trim() }, 'Note added');
+                      setNoteText('');
+                    }}
+                    className="rounded-xl border border-border bg-bg-surface p-4 space-y-3 md:col-span-2"
+                  >
+                    <p className="flex items-center gap-1.5 font-semibold text-text">
+                      <MessageSquarePlus className="h-4 w-4 text-primary" /> Add Account Note
+                    </p>
+                    <textarea
+                      rows={2}
+                      placeholder="Enter note..."
+                      value={noteText}
+                      onChange={(e) => setNoteText(e.target.value)}
+                      className="w-full rounded-lg border border-border bg-bg p-2.5 text-xs"
+                    />
+                    <Button type="submit" variant="outline" size="sm" disabled={saving}>
+                      Add Note
+                    </Button>
+                  </form>
+                </div>
+              )}
 
           {tab === 'history' && (
             <div className="space-y-4">
@@ -617,6 +750,8 @@ export function AccountDetailDrawer({
               </div>
             </div>
           )}
+            </div>
+          </div>
         </div>
       )}
     </Drawer>

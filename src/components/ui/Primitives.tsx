@@ -244,35 +244,50 @@ export function Drawer({
   open,
   onClose,
   title,
+  fullScreen = false,
   children,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
+  fullScreen?: boolean;
   children: React.ReactNode;
 }) {
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-[var(--backdrop)] backdrop-blur-xs">
-      <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
+    <div
+      className={
+        fullScreen
+          ? 'fixed inset-0 z-50 flex flex-col bg-bg-surface'
+          : 'fixed inset-0 z-50 flex justify-end bg-[var(--backdrop)] backdrop-blur-xs'
+      }
+    >
+      {!fullScreen && <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />}
       <aside
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border bg-bg-surface shadow-elevated"
+        className={
+          fullScreen
+            ? 'relative z-10 flex h-full w-full flex-col bg-bg'
+            : 'relative z-10 flex h-full w-full max-w-lg flex-col border-l border-border bg-bg-surface shadow-elevated'
+        }
       >
-        <div className="flex items-center justify-between border-b border-border px-5 py-4">
+        <div className="flex items-center justify-between border-b border-border bg-bg-surface px-6 py-4">
           <h2 className="text-base font-semibold text-text">{title}</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close drawer"
-            className="flex h-11 w-11 items-center justify-center rounded-lg text-text-muted hover:bg-bg-muted hover:text-text"
+            className="flex h-10 items-center gap-1.5 rounded-lg border border-border px-3 text-xs font-medium text-text-muted hover:bg-bg-muted hover:text-text"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
+            {fullScreen && <span>Close (Esc)</span>}
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto p-5">{children}</div>
+        <div className={fullScreen ? 'flex-1 overflow-y-auto p-6' : 'flex-1 overflow-y-auto p-5'}>
+          {children}
+        </div>
       </aside>
     </div>
   );
