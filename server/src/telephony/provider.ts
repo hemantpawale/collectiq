@@ -795,6 +795,14 @@ export class VobizProvider implements TelephonyProvider {
         const rawCost = Number(row.total_cost ?? row.cost ?? row.total_amount ?? 0);
         const recMeta = recMap.get(uid) || (parentUid ? recMap.get(parentUid) : undefined);
 
+        // Skip importing duplicate B-leg CDR when the bridged A-leg is already in calls
+        if (parentUid && telephonyStore.calls.some((c) => c.providerCallId === parentUid || c.vobizCallUuid === parentUid)) {
+          continue;
+        }
+
+        const endedMs = Date.parse(row.end_time || rowStartedAt || '');
+        const isOlderThan30Min = Number.isFinite(endedMs) && Date.now() - endedMs > 30 * 60 * 1000;
+
         existing = {
           id: `tcall-vbz-${uid.slice(0, 12)}-${Date.now().toString().slice(-4)}`,
           callUuid: uid,
@@ -832,7 +840,11 @@ export class VobizProvider implements TelephonyProvider {
           recordingFormat: recMeta?.format,
           recordingAttempts: 0,
           recordingReady: false,
-          recordingStatus: recMeta ? 'processing' : billsec > 0 ? 'pending' : 'not_recorded',
+          recordingStatus: recMeta
+            ? 'processing'
+            : billsec > 0 && !isOlderThan30Min
+              ? 'pending'
+              : 'not_recorded',
         };
         telephonyStore.calls.unshift(existing);
         imported += 1;

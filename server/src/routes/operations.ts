@@ -285,19 +285,32 @@ router.get('/reports', authenticate, (req: AuthedRequest, res) => {
   if (type === 'calling-report') {
     const telephonyRows = telephonyStore.calls
       .filter((c) => canAccessCallRecord(req.user, c) && (!c.startedAt || c.startedAt >= cutoffIso))
-      .map((c) => ({
-        callUuid: c.callUuid,
-        startedAt: c.startedAt.slice(0, 19).replace('T', ' '),
-        direction: c.direction,
-        accountNumber: c.accountNumber || 'N/A',
-        customerName: c.customerName || c.maskedTo,
-        agentName: c.agentName,
-        status: c.status,
-        durationSec: c.durationSec,
-        disposition: c.disposition || 'PENDING',
-        remarks: c.wrapUpNotes || 'Pending remark',
-        recording: c.recordingReady ? 'Recorded' : 'Pending',
-      }));
+      .map((c) => {
+        const recStatus = c.recordingStatus;
+        const refMs = Date.parse(c.endedAt || c.startedAt || '');
+        const isExpired = Number.isFinite(refMs) && Date.now() - refMs > 30 * 60 * 1000;
+        const recordingLabel =
+          c.recordingReady || recStatus === 'available' || recStatus === 'ready'
+            ? 'Recorded'
+            : recStatus === 'failed' || recStatus === 'invalid'
+              ? 'Failed'
+              : recStatus === 'not_recorded' || recStatus === 'none' || isExpired
+                ? 'Not recorded'
+                : 'Pending';
+        return {
+          callUuid: c.callUuid,
+          startedAt: c.startedAt.slice(0, 19).replace('T', ' '),
+          direction: c.direction,
+          accountNumber: c.accountNumber || 'N/A',
+          customerName: c.customerName || c.maskedTo,
+          agentName: c.agentName,
+          status: c.status,
+          durationSec: c.billableSeconds ?? c.talkSeconds ?? c.durationSec,
+          disposition: c.disposition || 'PENDING',
+          remarks: c.wrapUpNotes || 'Pending remark',
+          recording: recordingLabel,
+        };
+      });
     res.json({ type, rows: telephonyRows });
     return;
   }

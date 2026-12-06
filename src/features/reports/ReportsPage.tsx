@@ -33,7 +33,12 @@ export function ReportsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Report Builder & Exports" breadcrumbs={['Operations', 'Reports']} />
+      <PageHeader
+        title="Report Builder & Exports"
+        breadcrumbs={['Operations', 'Reports']}
+        onRefresh={() => void load(reportType, preset)}
+        refreshing={loading}
+      />
 
       <Card className="p-5">
         <div className="flex flex-wrap items-end justify-between gap-4">
