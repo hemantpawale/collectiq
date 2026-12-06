@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { mockDb } from '../data/mockDb';
 import { maskPhoneNumber, normalizeToE164 } from './phone';
 import { buildInboundAnswerXml, runPreCallChecks } from './routing';
 import { telephonyStore } from './store';
@@ -123,6 +124,317 @@ describe('telephony utilities', () => {
     } finally {
       telephonyStore.calls = telephonyStore.calls.filter((c) => c.vobizCallUuid !== 'vbz-unit-1');
       srv.close();
+    }
+  });
+
+  it('normalizes 10-digit Indian mobiles, landlines, 0-prefix, spaced inputs, and rejects emergency codes', () => {
+    expect(normalizeToE164('90968-78708')).toBe('+919096878708');
+    expect(normalizeToE164('022 4000 1122')).toBe('+912240001122');
+    expect(normalizeToE164('8064272029')).toBe('+918064272029');
+    expect(normalizeToE164('0000000000')).toBeNull();
+    expect(normalizeToE164('112')).toBeNull();
+
+    const emerg = runPreCallChecks({ phone: '112', userRole: 'Super Admin', dryRun: true });
+    expect(emerg.allowed).toBe(false);
+    expect(emerg.code).toBe('EMERGENCY_NUMBER');
+
+    const emergPrefix = runPreCallChecks({ phone: '+91100', userRole: 'Super Admin', dryRun: true });
+    expect(emergPrefix.allowed).toBe(false);
+    expect(emergPrefix.code).toBe('EMERGENCY_NUMBER');
+  });
+
+  it('allows Super Admin unrestricted dialing in LIVE mode and enforces testAllowList only when TEST mode is enabled', () => {
+    const prevMode = telephonyStore.compliance.dialMode;
+    const prevAllow = [...telephonyStore.compliance.testAllowList];
+    try {
+      telephonyStore.compliance.dialMode = 'live';
+      const liveCheck = runPreCallChecks({
+        phone: '9096878708',
+        userRole: 'Super Admin',
+        agentStatus: 'Available',
+        dryRun: true,
+      });
+      expect(liveCheck.allowed).toBe(true);
+      expect(liveCheck.e164).toBe('+919096878708');
+
+      telephonyStore.compliance.dialMode = 'test';
+      telephonyStore.compliance.testAllowList = ['+919988776655'];
+      const blockedTest = runPreCallChecks({
+        phone: '9096878708',
+        userRole: 'Super Admin',
+        dryRun: true,
+      });
+      expect(blockedTest.allowed).toBe(false);
+      expect(blockedTest.code).toBe('TEST_MODE_BLOCKED');
+
+      const allowedTest = runPreCallChecks({
+        phone: '+919988776655',
+        userRole: 'Super Admin',
+        dryRun: true,
+      });
+      expect(allowedTest.allowed).toBe(true);
+    } finally {
+      telephonyStore.compliance.dialMode = prevMode;
+      telephonyStore.compliance.testAllowList = prevAllow;
+    }
+  });
+
+  it('enforces role allocation permissions for Employee vs freeDial and supports DNC override reason', () => {
+    const prevEmpPolicy = { ...telephonyStore.compliance.roleDialPolicy.Employee };
+    const prevAccountsLen = mockDb.accounts.length;
+    telephonyStore.dndList.add('+919820119988');
+    try {
+      mockDb.accounts.push({
+        id: 'acc-alloc-1',
+        accountNumber: 'AC-ALLOC-1',
+        customerName: 'Allocated Customer',
+        crNumber: 'CR-ALLOC-1',
+        phone: '+919820117766',
+        altPhone: '+919820117766',
+        email: 'alloc@test.invalid',
+        address: 'Mumbai',
+        city: 'Mumbai',
+        source: 'Test',
+        campaign: 'Test',
+        group: 'A',
+        bucket: 'B1',
+        tcl: 'T1',
+        fosId: 'fos-1',
+        fosName: 'FOS',
+        agentId: 'emp-1',
+        agentName: 'Agent One',
+        principalAmount: 10000,
+        overdueAmount: 5000,
+        ptpAmount: 0,
+        dpd: 30,
+        disposition: 'CBK',
+        dpCode: 'CBK-1',
+        vintage: '1-3M',
+        lastContactedAt: new Date().toISOString(),
+        nextFollowUpAt: new Date().toISOString(),
+        status: 'Active',
+      });
+
+      const unallocated = runPreCallChecks({
+        phone: '9096878708',
+        agentId: 'emp-1',
+        agentName: 'Agent One',
+        userRole: 'Employee',
+        dryRun: true,
+      });
+      expect(unallocated.allowed).toBe(false);
+      expect(unallocated.code).toBe('ALLOCATION_REQUIRED');
+
+      const allocated = runPreCallChecks({
+        phone: '9820117766',
+        agentId: 'emp-1',
+        agentName: 'Agent One',
+        userRole: 'Employee',
+        dryRun: true,
+      });
+      expect(allocated.allowed).toBe(true);
+
+      telephonyStore.compliance.roleDialPolicy.Employee = { canDial: true, freeDial: true };
+      const freeDialEnabled = runPreCallChecks({
+        phone: '9096878708',
+        agentId: 'emp-1',
+        agentName: 'Agent One',
+        userRole: 'Employee',
+        dryRun: true,
+      });
+      expect(freeDialEnabled.allowed).toBe(true);
+
+      const dncWarn = runPreCallChecks({
+        phone: '+919820119988',
+        userRole: 'Super Admin',
+        dryRun: true,
+      });
+      expect(dncWarn.allowed).toBe(false);
+      expect(dncWarn.code).toBe('DNC_WARNING');
+      expect(dncWarn.canOverride).toBe(true);
+
+      const dncOverridden = runPreCallChecks({
+        phone: '+919820119988',
+        userRole: 'Super Admin',
+        dncOverrideReason: 'Inbound customer callback requested',
+        dryRun: true,
+      });
+      expect(dncOverridden.allowed).toBe(true);
+      expect(dncOverridden.dncOverridden).toBe(true);
+    } finally {
+      telephonyStore.compliance.roleDialPolicy.Employee = prevEmpPolicy;
+      mockDb.accounts.length = prevAccountsLen;
+      telephonyStore.dndList.delete('+919820119988');
+    }
+  });
+
+  it('handles Vobiz hangup + recording webhooks idempotently, matches by from/to window, and stores raw events', async () => {
+    const express = (await import('express')).default;
+    const { createVobizWebhookRouter } = await import('./webhooks');
+    const fakeIo = { emit: () => true } as unknown as import('socket.io').Server;
+
+    const app = express();
+    app.use('/api/webhooks/vobiz', createVobizWebhookRouter(fakeIo));
+    const srv = app.listen(0);
+    const port = (srv.address() as import('net').AddressInfo).port;
+
+    const localCallId = `webrtc-test-${Date.now()}`;
+    telephonyStore.calls.unshift({
+      id: `tcall-wh-${Date.now()}`,
+      callUuid: localCallId,
+      internalCallId: localCallId,
+      source: 'webrtc',
+      direction: 'outbound',
+      from: '+918064272029',
+      to: '+919096878708',
+      maskedFrom: '+918064272029',
+      maskedTo: '+91 ••••• 8708',
+      status: 'in-progress',
+      startedAt: new Date().toISOString(),
+      answeredAt: new Date().toISOString(),
+      durationSec: 0,
+      billsec: 0,
+      costInr: 0,
+      recordingReady: false,
+      recordingStatus: 'pending',
+    });
+
+    try {
+      const hRes = await fetch(`http://127.0.0.1:${port}/api/webhooks/vobiz/hangup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          CallUUID: 'vbz-match-window-1',
+          To: '+919096878708',
+          BillDuration: 24,
+          TotalCost: 0.18,
+          HangupCause: 'NORMAL_CLEARING',
+        }),
+      });
+      expect(hRes.status).toBe(200);
+      await new Promise((r) => setTimeout(r, 80));
+
+      const matched = telephonyStore.calls.find((c) => c.callUuid === localCallId);
+      expect(matched?.providerCallId).toBe('vbz-match-window-1');
+      expect(matched?.billableSeconds).toBe(24);
+      expect(matched?.durationSec).toBe(24);
+      expect(matched?.providerConfirmedDuration).toBe(true);
+      expect(matched?.recordingStatus).toBe('processing');
+
+      // Duplicate recording webhook must be idempotent
+      const recPayload = {
+        CallUUID: 'vbz-match-window-1',
+        RecordingID: 'rec-abc-123',
+        RecordFile: 'https://api.vobiz.ai/api/v1/Account/acc/Recording/rec-abc-123',
+        RecordingDuration: 24,
+      };
+      const r1 = await fetch(`http://127.0.0.1:${port}/api/webhooks/vobiz/recording`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(recPayload),
+      });
+      const r2 = await fetch(`http://127.0.0.1:${port}/api/webhooks/vobiz/recording`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(recPayload),
+      });
+      expect(r1.status).toBe(200);
+      expect(r2.status).toBe(200);
+      await new Promise((r) => setTimeout(r, 80));
+      expect(matched?.recordingProviderId).toBe('rec-abc-123');
+      expect(matched?.recordingDuration).toBe(24);
+
+      // Unmatched webhook returns 200 fast and logs error in rawWebhookEvents
+      const unmatched = await fetch(`http://127.0.0.1:${port}/api/webhooks/vobiz/hangup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ CallUUID: 'vbz-unknown-999', BillDuration: 10 }),
+      });
+      expect(unmatched.status).toBe(200);
+      await new Promise((r) => setTimeout(r, 80));
+      const rawErr = telephonyStore.rawWebhookEvents.find((e) => e.error?.includes('vbz-unknown-999'));
+      expect(rawErr).toBeDefined();
+      expect(rawErr?.processed).toBe(false);
+    } finally {
+      telephonyStore.calls = telephonyStore.calls.filter((c) => c.callUuid !== localCallId);
+      srv.close();
+    }
+  });
+
+  it('recovers processing recordings via fallback sync and fails recordings older than 30 minutes', async () => {
+    const { runRecordingFallbackSync } = await import('./provider');
+    const idOk = `tcall-fb-ok-${Date.now()}`;
+    const idOld = `tcall-fb-old-${Date.now()}`;
+
+    telephonyStore.calls.unshift(
+      {
+        id: idOk,
+        callUuid: idOk,
+        providerCallId: 'vbz-fb-ok',
+        direction: 'outbound',
+        from: '+918064272029',
+        to: '+919096878708',
+        maskedFrom: '+918064272029',
+        maskedTo: '+91 ••••• 8708',
+        status: 'completed',
+        startedAt: new Date(Date.now() - 90_000).toISOString(),
+        endedAt: new Date(Date.now() - 45_000).toISOString(),
+        durationSec: 24,
+        billsec: 24,
+        costInr: 0.18,
+        recordingReady: false,
+        recordingStatus: 'processing',
+        recordingAttempts: 0,
+      },
+      {
+        id: idOld,
+        callUuid: idOld,
+        providerCallId: 'vbz-fb-old',
+        direction: 'outbound',
+        from: '+918064272029',
+        to: '+919096878708',
+        maskedFrom: '+918064272029',
+        maskedTo: '+91 ••••• 8708',
+        status: 'completed',
+        startedAt: new Date(Date.now() - 40 * 60_000).toISOString(),
+        endedAt: new Date(Date.now() - 35 * 60_000).toISOString(),
+        durationSec: 15,
+        billsec: 15,
+        costInr: 0.12,
+        recordingReady: false,
+        recordingStatus: 'processing',
+        recordingAttempts: 0,
+      },
+    );
+
+    const mockProvider = {
+      mode: 'vobiz',
+      syncCdrs: async () => ({ synced: 1, updated: 0 }),
+      fetchRecordingAudio: async (call: import('./types').TelephonyCallRecord) => {
+        if (call.id === idOk) {
+          call.recordingStatus = 'available';
+          call.recordingReady = true;
+          call.recordingUrl = `/api/call-logs/${call.id}/recording`;
+          return { buffer: Buffer.from('ID3mock'), contentType: 'audio/mpeg', ext: 'mp3' };
+        }
+        return null;
+      },
+    } as unknown as import('./provider').TelephonyProvider;
+
+    try {
+      const res = await runRecordingFallbackSync(mockProvider);
+      expect(res.checked).toBeGreaterThanOrEqual(2);
+      expect(res.recovered).toBeGreaterThanOrEqual(1);
+      expect(res.markedFailed).toBeGreaterThanOrEqual(1);
+
+      const okCall = telephonyStore.calls.find((c) => c.id === idOk);
+      const oldCall = telephonyStore.calls.find((c) => c.id === idOld);
+      expect(okCall?.recordingStatus).toBe('available');
+      expect(okCall?.recordingUrl).toBe(`/api/call-logs/${idOk}/recording`);
+      expect(oldCall?.recordingStatus).toBe('failed');
+      expect(oldCall?.lastError).toContain('30 minutes');
+    } finally {
+      telephonyStore.calls = telephonyStore.calls.filter((c) => c.id !== idOk && c.id !== idOld);
     }
   });
 });

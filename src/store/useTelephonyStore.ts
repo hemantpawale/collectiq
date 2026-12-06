@@ -15,6 +15,8 @@ import { useUIStore } from './useUIStore';
 export interface TelephonyCall {
   id: string;
   callUuid: string;
+  internalCallId?: string;
+  providerCallId?: string;
   vobizCallUuid?: string;
   sipCallId?: string;
   source?: 'webrtc' | 'softphone' | 'api' | 'inbound';
@@ -39,10 +41,15 @@ export interface TelephonyCall {
   durationSec: number;
   talkSeconds?: number;
   billsec: number;
+  billableSeconds?: number;
+  providerConfirmedDuration?: boolean;
   costInr: number;
   recordingUrl?: string;
-  recordingStatus?: 'none' | 'processing' | 'ready' | 'invalid' | 'failed';
+  recordingDuration?: number;
+  recordingFormat?: string;
+  recordingStatus?: 'pending' | 'processing' | 'available' | 'failed' | 'not_recorded' | 'none' | 'ready' | 'invalid';
   recordingValidationError?: string;
+  lastError?: string;
   recordingReady: boolean;
   hangupCause?: string;
   supervisorMode?: string;
@@ -62,12 +69,14 @@ interface TelephonyState {
   sipError: string | null;
   micPermission: 'granted' | 'denied' | 'prompt';
   softphoneOpen: boolean;
+  dialInFlight: boolean;
   activeCall: TelephonyCall | null;
   incomingCall: TelephonyCall | null;
   wrapUpCall: TelephonyCall | null;
   callerId: string;
   assignedMobileNumber: string | null;
   canEditCallerId: boolean;
+  dialMode: 'live' | 'test';
   numbers: VobizNumberOption[];
   muted: boolean;
   onHold: boolean;
@@ -82,6 +91,7 @@ interface TelephonyState {
     numbers: VobizNumberOption[];
     assignedMobileNumber?: string | null;
     canEditCallerId?: boolean;
+    dialMode?: 'live' | 'test';
     walletBalanceInr?: number;
     lowWalletWarningInr?: number;
   }) => void;
@@ -92,7 +102,7 @@ interface TelephonyState {
   setMuted: (m: boolean) => void;
   setOnHold: (h: boolean) => void;
   setCallStatusOverride: (s: TelephonyState['callStatusOverride']) => void;
-  dialOutbound: (params: { to: string; accountId?: string }) => Promise<void>;
+  dialOutbound: (params: { to: string; accountId?: string; dncOverrideReason?: string }) => Promise<void>;
   hangupActiveCall: () => Promise<void>;
   answerIncomingCall: () => Promise<void>;
   rejectIncomingCall: () => Promise<void>;
@@ -100,11 +110,15 @@ interface TelephonyState {
 
 function normalizePhoneToE164(raw: string): string | null {
   const cleaned = String(raw || '').trim();
-  if (!cleaned) return null;
+  if (!cleaned || /[a-zA-Z]/.test(cleaned)) return null;
   const digits = cleaned.replace(/\D/g, '');
-  if (digits.length === 10) return `+91${digits}`;
-  if (digits.length === 12 && digits.startsWith('91')) return `+${digits}`;
-  if (cleaned.startsWith('+') && digits.length >= 8 && digits.length <= 15) return `+${digits}`;
+  if (!digits || /^0+$/.test(digits)) return null;
+  if (digits.length === 10 && /^[1-9]/.test(digits)) return `+91${digits}`;
+  if (digits.length === 11 && digits.startsWith('0') && /^[1-9]/.test(digits.slice(1))) {
+    return `+91${digits.slice(1)}`;
+  }
+  if (digits.length === 12 && digits.startsWith('91') && /^[1-9]/.test(digits.slice(2))) return `+${digits}`;
+  if (cleaned.startsWith('+') && digits.length >= 10 && digits.length <= 15) return `+${digits}`;
   return null;
 }
 
@@ -114,12 +128,14 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
   sipError: null,
   micPermission: 'prompt',
   softphoneOpen: false,
+  dialInFlight: false,
   activeCall: null,
   incomingCall: null,
   wrapUpCall: null,
   callerId: '',
   assignedMobileNumber: null,
   canEditCallerId: true,
+  dialMode: 'live',
   numbers: [],
   muted: false,
   onHold: false,
@@ -130,7 +146,15 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
   setSoftphoneOpen: (softphoneOpen) => set({ softphoneOpen }),
   setSipStatus: (sipStatus, sipError = null) => set({ sipStatus, sipError }),
   setMicPermission: (micPermission) => set({ micPermission }),
-  setConfig: ({ providerMode, numbers, assignedMobileNumber, canEditCallerId, walletBalanceInr, lowWalletWarningInr }) =>
+  setConfig: ({
+    providerMode,
+    numbers,
+    assignedMobileNumber,
+    canEditCallerId,
+    dialMode,
+    walletBalanceInr,
+    lowWalletWarningInr,
+  }) =>
     set((s) => {
       let savedSelection = '';
       try {
@@ -153,6 +177,7 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
         numbers,
         assignedMobileNumber: assignedMobileNumber ?? null,
         canEditCallerId: canEditCallerId ?? true,
+        dialMode: dialMode === 'test' ? 'test' : 'live',
         callerId: stillValid ? s.callerId : assignedMobileNumber || savedSelection || numbers[0]?.number || '',
         walletBalanceInr: walletBalanceInr ?? s.walletBalanceInr,
         lowWalletWarningInr: lowWalletWarningInr ?? s.lowWalletWarningInr,
@@ -172,8 +197,11 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
   },
   setCallStatusOverride: (callStatusOverride) => set({ callStatusOverride }),
 
-  dialOutbound: async ({ to, accountId }) => {
-    const { callerId, assignedMobileNumber, sipStatus, sipError } = get();
+  dialOutbound: async ({ to, accountId, dncOverrideReason }) => {
+    const { callerId, assignedMobileNumber, sipStatus, sipError, dialInFlight, activeCall } = get();
+    if (dialInFlight || activeCall) {
+      return;
+    }
     const normFrom = normalizePhoneToE164(callerId || assignedMobileNumber || '');
     if (!normFrom) {
       const msg = 'Please select a valid VOBIZ Caller ID in the dropdown before placing a call.';
@@ -181,9 +209,16 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
       set({ softphoneOpen: true });
       throw new Error(msg);
     }
+    const trimmedDigits = String(to || '').replace(/\D/g, '');
+    if (trimmedDigits.length > 0 && trimmedDigits.length <= 6) {
+      const msg = `Cannot dial short or emergency code (${trimmedDigits}). Enter a full 10-digit or E.164 phone number.`;
+      useUIStore.getState().addToast({ title: 'Restricted Number', description: msg, variant: 'error' });
+      set({ softphoneOpen: true });
+      throw new Error(msg);
+    }
     const normTo = normalizePhoneToE164(to);
     if (!normTo) {
-      const msg = 'Enter a valid 10-digit or E.164 destination phone number.';
+      const msg = 'Enter a valid 10-digit Indian mobile/landline, 0-prefix, or +91 E.164 number.';
       useUIStore.getState().addToast({ title: 'Invalid Number', description: msg, variant: 'error' });
       set({ softphoneOpen: true });
       throw new Error(msg);
@@ -198,6 +233,7 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
       throw new Error(msg);
     }
 
+    set({ dialInFlight: true });
     const callRef = `webrtc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     try {
       const res = await apiFetch<{ call: TelephonyCall }>('/telephony/calls/webrtc-session', {
@@ -208,16 +244,17 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
           from: normFrom,
           to: normTo,
           accountId,
+          ...(dncOverrideReason ? { dncOverrideReason } : {}),
         }),
       });
 
-      const started = placeWebRtcCall({
+      const placed = placeWebRtcCall({
         to: normTo,
         callerId: normFrom,
         callRef,
         accountId,
       });
-      if (!started) {
+      if (!placed.started) {
         await apiFetch('/telephony/calls/webrtc-session', {
           method: 'POST',
           body: JSON.stringify({
@@ -229,8 +266,21 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
         throw new Error('Failed to start browser WebRTC call.');
       }
 
+      if (placed.vobizCallUuid) {
+        void apiFetch('/telephony/calls/webrtc-session', {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'ringing',
+            callUuid: callRef,
+            vobizCallUuid: placed.vobizCallUuid,
+          }),
+        }).catch(() => undefined);
+      }
+
       set({
-        activeCall: res.call,
+        activeCall: placed.vobizCallUuid
+          ? { ...res.call, vobizCallUuid: placed.vobizCallUuid, providerCallId: placed.vobizCallUuid }
+          : res.call,
         softphoneOpen: true,
         muted: false,
         onHold: false,
@@ -241,6 +291,8 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
       useUIStore.getState().addToast({ title: 'Call blocked', description: msg, variant: 'error' });
       set({ softphoneOpen: true });
       throw err;
+    } finally {
+      set({ dialInFlight: false });
     }
   },
 

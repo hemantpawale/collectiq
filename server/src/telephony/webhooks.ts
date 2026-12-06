@@ -7,7 +7,7 @@ import { maskPhoneNumber, normalizeToE164 } from './phone.ts';
 import { TelephonyProvider } from './provider.ts';
 import { buildInboundAnswerXml, escapeXml } from './routing.ts';
 import { telephonyStore } from './store.ts';
-import { CallLifecycleStatus, TelephonyCallRecord } from './types.ts';
+import { CallLifecycleStatus, RawWebhookEvent, TelephonyCallRecord } from './types.ts';
 
 function extractSipHeader(req: Request, key: string): string {
   const target = key.toLowerCase();
@@ -88,7 +88,8 @@ export function verifyVobizSignature(req: Request): boolean {
   }
   if (!authToken) return false;
 
-  const fullUrl = `${req.protocol}://${req.get('host')}${req.originalUrl}`;
+  const fullProto = (req.header('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
+  const fullUrl = `${fullProto}://${req.get('host')}${req.originalUrl}`;
   const payload = `${fullUrl}${nonce}`;
   const expected = crypto.createHmac('sha256', authToken).update(payload).digest('base64');
 
@@ -96,6 +97,71 @@ export function verifyVobizSignature(req: Request): boolean {
   const expBuf = Buffer.from(expected);
   if (sigBuf.length !== expBuf.length) return false;
   return crypto.timingSafeEqual(sigBuf, expBuf);
+}
+
+export function findMatchingCall(params: {
+  callUuid?: string;
+  secondaryUuids?: string[];
+  internalCallId?: string;
+  from?: string;
+  to?: string;
+  windowMs?: number;
+}): { call: TelephonyCallRecord | undefined; strategy: string } {
+  const candidates = [params.callUuid, ...(params.secondaryUuids || [])].filter((v): v is string => Boolean(v));
+  for (const uid of candidates) {
+    const found = telephonyStore.calls.find(
+      (c) =>
+        c.providerCallId === uid ||
+        c.vobizCallUuid === uid ||
+        c.callUuid === uid ||
+        c.sipCallId === uid ||
+        c.parentCallUuid === uid,
+    );
+    if (found) return { call: found, strategy: 'provider_call_id' };
+  }
+
+  if (params.internalCallId) {
+    const found = telephonyStore.calls.find(
+      (c) => c.internalCallId === params.internalCallId || c.callUuid === params.internalCallId,
+    );
+    if (found) return { call: found, strategy: 'internal_call_id' };
+  }
+
+  const normFrom = params.from ? normalizeToE164(params.from) : null;
+  const normTo = params.to ? normalizeToE164(params.to) : null;
+  const windowMs = params.windowMs ?? 60_000;
+  const nowMs = Date.now();
+
+  if (normTo || normFrom) {
+    const found = telephonyStore.calls.find((c) => {
+      const cStart = Date.parse(c.startedAt);
+      if (!Number.isFinite(cStart) || Math.abs(nowMs - cStart) > windowMs) return false;
+      const cTo = normalizeToE164(c.to);
+      const cFrom = normalizeToE164(c.from);
+      if (normTo && cTo === normTo) return true;
+      if (normFrom && cFrom === normFrom && !normTo) return true;
+      return false;
+    });
+    if (found) return { call: found, strategy: 'from_to_window' };
+  }
+
+  return { call: undefined, strategy: 'unmatched' };
+}
+
+function storeRawWebhookEvent(eventType: string, payload: Record<string, unknown>): RawWebhookEvent {
+  const raw: RawWebhookEvent = {
+    id: `rwh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    provider: 'vobiz' as const,
+    eventType,
+    payload: payload || {},
+    receivedAt: new Date().toISOString(),
+    processed: false,
+  };
+  telephonyStore.rawWebhookEvents.unshift(raw);
+  if (telephonyStore.rawWebhookEvents.length > 500) {
+    telephonyStore.rawWebhookEvents.pop();
+  }
+  return raw;
 }
 
 export function createVobizWebhookRouter(io: SocketIOServer, provider?: TelephonyProvider): Router {
@@ -112,6 +178,7 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
   };
 
   const handleAnswer = (req: Request, res: Response) => {
+    const rawEvent = storeRawWebhookEvent('answer', (req.body || {}) as Record<string, unknown>);
     const callUuid = String(req.body.CallUUID || req.body.UUID || `vbz-${Date.now()}`);
     const fromRaw = String(req.body.From || req.body.Caller || '');
     const toRaw = String(req.body.To || req.body.Callee || req.body.Destination || telephonyStore.numbers[0]?.number || '');
@@ -128,8 +195,8 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
     const publicBase = (process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
     const secretVal = (process.env.WEBHOOK_SECRET || process.env.VOBIZ_WEBHOOK_SECRET || '').trim();
     const secret = secretVal ? `/${secretVal}` : '';
-    const recordingCallbackUrl = `${publicBase}/webhooks/vobiz${secret}/recording`;
-    const statusCallbackUrl = `${publicBase}/webhooks/vobiz${secret}/status`;
+    const recordingCallbackUrl = `${publicBase}/api/webhooks/vobiz${secret}/recording`;
+    const statusCallbackUrl = `${publicBase}/api/webhooks/vobiz${secret}/status`;
 
     const routed = buildInboundAnswerXml({ from: fromRaw, to: toRaw, callUuid });
     let responseXml = routed.xml;
@@ -208,24 +275,17 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
         );
       const agent = mockDb.users.find((u) => u.id === routed.agentId) || mockDb.users[0];
 
-      let record: TelephonyCallRecord | undefined =
-        telephonyStore.calls.find(
-          (c) =>
-            c.callUuid === callUuid ||
-            c.vobizCallUuid === callUuid ||
-            (sipCallRefHdr && (c.callUuid === sipCallRefHdr || c.sipCallId === sipCallRefHdr)),
-        ) ||
-        (direction === 'outbound'
-          ? telephonyStore.calls.find(
-              (c) =>
-                c.direction === 'outbound' &&
-                ['initiating', 'dialing', 'ringing'].includes(c.status) &&
-                normalizeToE164(c.to) === normalizedTo,
-            )
-          : undefined);
+      const matched = findMatchingCall({
+        callUuid,
+        internalCallId: sipCallRefHdr || undefined,
+        from: direction === 'inbound' ? fromRaw : undefined,
+        to: direction === 'outbound' ? normalizedTo : undefined,
+      });
+      let record = matched.call;
 
       if (record) {
         record.vobizCallUuid = callUuid;
+        record.providerCallId = callUuid;
         if (direction === 'outbound' && resolvedCallerId) {
           record.from = resolvedCallerId;
           record.callerId = resolvedCallerId;
@@ -235,12 +295,15 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
         if (!['in-progress', 'connected', 'answered', 'completed'].includes(record.status)) {
           record.status = 'ringing';
         }
+        rawEvent.processed = true;
         io.emit('call:updated', record);
         saveDatabase();
       } else if (direction === 'outbound') {
         record = {
           id: `tcall-${Date.now()}`,
           callUuid: sipCallRefHdr || callUuid,
+          internalCallId: sipCallRefHdr || callUuid,
+          providerCallId: callUuid,
           vobizCallUuid: callUuid,
           sipCallId: sipCallRefHdr || undefined,
           source: isFromSipEndpoint ? 'webrtc' : 'api',
@@ -263,11 +326,14 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
           durationSeconds: 0,
           talkSeconds: 0,
           billsec: 0,
+          billableSeconds: 0,
           costInr: 0,
           recordingReady: false,
-          recordingStatus: 'none',
+          recordingAttempts: 0,
+          recordingStatus: telephonyStore.compliance.recordingEnabled ? 'pending' : 'not_recorded',
         };
         telephonyStore.calls.unshift(record);
+        rawEvent.processed = true;
         io.emit('call:updated', record);
         saveDatabase();
       } else {
@@ -309,17 +375,27 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
   };
 
   const handleHangup = (req: Request, res: Response) => {
-    const callUuid = String(req.body.CallUUID || req.body.UUID || '');
+    const rawEvent = storeRawWebhookEvent('hangup', (req.body || {}) as Record<string, unknown>);
+    const callUuid = String(req.body.CallUUID || req.body.UUID || req.body.ALegUUID || '');
+    const parentCallUuid = String(req.body.ParentCallUUID || req.body.DialALegUUID || '');
     const billsecRaw = Number(req.body.BillDuration ?? req.body.Billsec ?? req.body.Duration ?? 0);
     const cause = String(req.body.HangupCause || 'NORMAL_CLEARING');
     const callStatusRaw = String(req.body.CallStatus || req.body.DialStatus || '').toLowerCase();
+    const internalRef = extractSipHeader(req, 'x-vh-callref');
 
     res.status(200).json({ ok: true });
 
     setImmediate(() => {
-      if (!callUuid) return;
+      if (!callUuid) {
+        rawEvent.error = 'Missing CallUUID';
+        saveDatabase();
+        return;
+      }
       const eventKey = `hangup:${callUuid}`;
-      if (telephonyStore.processedEvents.has(eventKey)) return;
+      if (telephonyStore.processedEvents.has(eventKey)) {
+        rawEvent.processed = true;
+        return;
+      }
       telephonyStore.processedEvents.add(eventKey);
 
       telephonyStore.webhookLogs.unshift({
@@ -330,10 +406,31 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
         receivedAt: new Date().toISOString(),
       });
 
-      const call = telephonyStore.calls.find(
-        (c) => c.callUuid === callUuid || c.vobizCallUuid === callUuid || c.sipCallId === callUuid,
+      const { call, strategy } = findMatchingCall({
+        callUuid,
+        secondaryUuids: [parentCallUuid, String(req.body.DialBLegUUID || '')],
+        internalCallId: internalRef || undefined,
+        from: String(req.body.From || ''),
+        to: String(req.body.To || ''),
+      });
+      console.info(
+        JSON.stringify({
+          event: 'webhook_hangup',
+          callUuid,
+          strategy,
+          matchedCallId: call?.id || null,
+          billsecRaw,
+          cause,
+        }),
       );
-      if (!call) return;
+      if (!call) {
+        rawEvent.error = `Unmatched call for hangup CallUUID=${callUuid}`;
+        saveDatabase();
+        return;
+      }
+      rawEvent.processed = true;
+      if (!call.vobizCallUuid) call.vobizCallUuid = callUuid;
+      if (!call.providerCallId) call.providerCallId = callUuid;
 
       const endedAtIso = new Date().toISOString();
       const answerMs = call.answeredAt ? Date.parse(call.answeredAt) : 0;
@@ -362,16 +459,20 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
       call.durationSec = call.talkSeconds;
       call.durationSeconds = call.talkSeconds;
       call.billsec = call.talkSeconds;
+      call.billableSeconds = call.talkSeconds;
+      if (billsecRaw >= 0 && (req.body.BillDuration !== undefined || req.body.Billsec !== undefined)) {
+        call.providerConfirmedDuration = true;
+      }
 
-      // Reconcile CDR cost/billsec & real wallet balance asynchronously ~3s after hangup
+      // Reconcile CDR cost/billsec & real wallet balance asynchronously ~5s after hangup
       setTimeout(() => {
         void provider?.syncCdrs?.().catch(() => undefined);
         void provider?.getAccountBalance?.('INR').catch(() => undefined);
-      }, 3000);
+      }, 5000);
 
       if (Number.isFinite(billedCostRaw) && billedCostRaw >= 0) {
         call.costInr = Number(billedCostRaw.toFixed(2));
-      } else if (call.talkSeconds > 0) {
+      } else if (call.talkSeconds > 0 && !call.costInr) {
         call.costInr = Number(((call.talkSeconds / 60) * 0.45).toFixed(2));
       }
       call.callCost = call.costInr;
@@ -401,12 +502,14 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
         io.emit('call:missed', call);
       }
 
+      const alreadyAvailable = call.recordingStatus === 'available' || call.recordingStatus === 'ready';
+      const alreadyFailed = call.recordingStatus === 'failed' || call.recordingStatus === 'invalid';
       if (call.talkSeconds > 0 && telephonyStore.compliance.recordingEnabled) {
-        if (call.recordingStatus !== 'ready' && call.recordingStatus !== 'invalid') {
+        if (!alreadyAvailable && !alreadyFailed) {
           call.recordingStatus = 'processing';
         }
-      } else {
-        call.recordingStatus = 'none';
+      } else if (!alreadyAvailable) {
+        call.recordingStatus = 'not_recorded';
         call.recordingReady = false;
       }
 
@@ -416,6 +519,7 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
   };
 
   const handleStatus = (req: Request, res: Response) => {
+    const rawEvent = storeRawWebhookEvent('status', (req.body || {}) as Record<string, unknown>);
     const callUuid = String(req.body.CallUUID || req.body.DialALegUUID || '');
     const dialBLegUuid = String(req.body.DialBLegUUID || '');
     const eventName = String(req.body.Event || req.body.DialAction || req.body.CallStatus || '').toLowerCase();
@@ -431,19 +535,27 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
         receivedAt: new Date().toISOString(),
       });
 
-      const call = telephonyStore.calls.find(
-        (c) =>
-          c.callUuid === callUuid ||
-          c.vobizCallUuid === callUuid ||
-          (dialBLegUuid && (c.callUuid === dialBLegUuid || c.vobizCallUuid === dialBLegUuid)),
-      );
-      if (!call) return;
+      const { call } = findMatchingCall({
+        callUuid,
+        secondaryUuids: [dialBLegUuid],
+        from: String(req.body.From || ''),
+        to: String(req.body.To || ''),
+      });
+      if (!call) {
+        rawEvent.error = `Unmatched status CallUUID=${callUuid}`;
+        return;
+      }
+      rawEvent.processed = true;
+      if (!call.vobizCallUuid) call.vobizCallUuid = callUuid;
+      if (!call.providerCallId) call.providerCallId = callUuid;
 
       if (eventName.includes('answer') || eventName === 'in-progress' || eventName === 'connected') {
         call.status = 'in-progress';
         if (!call.answeredAt) {
           call.answeredAt = new Date().toISOString();
-          if (telephonyStore.compliance.recordingEnabled && call.vobizCallUuid) {
+          // Note: For WebRTC calls, handleAnswer already emits <Record recordSession="true" />.
+          // Do NOT call startCallRecording again on WebRTC calls to avoid duplicate recordings.
+          if (call.source !== 'webrtc' && telephonyStore.compliance.recordingEnabled && call.vobizCallUuid) {
             void provider?.startCallRecording?.(call.vobizCallUuid);
           }
         }
@@ -465,25 +577,77 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
   };
 
   const handleRecording = (req: Request, res: Response) => {
-    const callUuid = String(req.body.CallUUID || req.body.DialALegUUID || '');
-    const recordUrl = String(req.body.RecordUrl || req.body.RecordingUrl || req.body.Url || '');
+    const rawEvent = storeRawWebhookEvent('recording', (req.body || {}) as Record<string, unknown>);
+    const callUuid = String(req.body.CallUUID || req.body.call_uuid || req.body.DialALegUUID || req.body.ALegUUID || '');
+    const recordUrl = String(
+      req.body.RecordFile ||
+        req.body.record_url ||
+        req.body.RecordUrl ||
+        req.body.RecordingUrl ||
+        req.body.recording_url ||
+        req.body.Url ||
+        '',
+    );
+    const recordingId = String(req.body.RecordingID || req.body.recording_id || '');
+    const recDurationRaw = Number(
+      req.body.RecordingDuration ??
+        req.body.recording_duration ??
+        (req.body.RecordingDurationMs ? Number(req.body.RecordingDurationMs) / 1000 : NaN),
+    );
+    const recFormat = String(req.body.RecordingFormat || req.body.file_format || 'mp3');
+
     res.status(200).json({ ok: true });
 
     setImmediate(async () => {
-      if (!callUuid) return;
-      const eventKey = `recording:${callUuid}:${recordUrl}`;
-      if (telephonyStore.processedEvents.has(eventKey)) return;
+      if (!callUuid) {
+        rawEvent.error = 'Missing CallUUID in recording webhook';
+        saveDatabase();
+        return;
+      }
+      const eventKey = `recording:${callUuid}:${recordUrl || recordingId}`;
+      if (telephonyStore.processedEvents.has(eventKey)) {
+        rawEvent.processed = true;
+        return;
+      }
       telephonyStore.processedEvents.add(eventKey);
 
-      const call = telephonyStore.calls.find(
-        (c) => c.callUuid === callUuid || c.vobizCallUuid === callUuid || c.sipCallId === callUuid,
+      const { call, strategy } = findMatchingCall({
+        callUuid,
+        secondaryUuids: [String(req.body.ParentCallUUID || ''), String(req.body.DialBLegUUID || '')],
+        from: String(req.body.From || ''),
+        to: String(req.body.To || ''),
+      });
+      console.info(
+        JSON.stringify({
+          event: 'webhook_recording',
+          callUuid,
+          strategy,
+          matchedCallId: call?.id || null,
+          hasRecordUrl: Boolean(recordUrl),
+          recordingId: recordingId || null,
+        }),
       );
-      if (!call) return;
+      if (!call) {
+        rawEvent.error = `Unmatched recording CallUUID=${callUuid}`;
+        saveDatabase();
+        return;
+      }
+      rawEvent.processed = true;
 
       if (recordUrl && /^https?:\/\//i.test(recordUrl)) {
         call.remoteRecordingUrl = recordUrl;
       }
-      call.recordingStatus = 'processing';
+      if (recordingId) {
+        call.recordingId = recordingId;
+        call.recordingProviderId = recordingId;
+      }
+      if (Number.isFinite(recDurationRaw) && recDurationRaw > 0) {
+        call.recordingDuration = Math.round(recDurationRaw);
+      }
+      call.recordingFormat = recFormat;
+      if (call.recordingStatus !== 'available' && call.recordingStatus !== 'ready') {
+        call.recordingStatus = 'processing';
+      }
       io.emit('call:updated', call);
 
       // Retry fetching from Vobiz with backoff (0s, 3s, 6s) and validate quality on server
@@ -494,16 +658,20 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
           const audio = await provider.fetchRecordingAudio(call);
           if (audio) {
             call.recordingReady = true;
-            call.recordingStatus = 'ready';
-            call.recordingUrl = `/api/telephony/recordings/${call.callUuid}/stream`;
+            call.recordingStatus = 'available';
+            call.recordingFetchedAt = new Date().toISOString();
+            call.recordingFormat = audio.ext;
+            call.recordingUrl = `/api/call-logs/${call.id}/recording`;
+            call.lastError = undefined;
             io.emit('call:recording_ready', { callUuid: call.callUuid, recordingUrl: call.recordingUrl });
             io.emit('call:updated', call);
             saveDatabase();
             return;
           }
-          if (String(call.recordingStatus) === 'invalid') return;
+          if (String(call.recordingStatus) === 'failed' || String(call.recordingStatus) === 'invalid') return;
         }
       }
+      saveDatabase();
     });
   };
 

@@ -1,6 +1,7 @@
 import { encryptSecret } from './crypto.ts';
 import { normalizeToE164 } from './phone.ts';
 import {
+  RawWebhookEvent,
   SipEndpoint,
   TelephonyAuditEntry,
   TelephonyCallRecord,
@@ -47,11 +48,25 @@ const seededEndpoints: SipEndpoint[] =
 
 const seededDndList = new Set<string>([]);
 
+export const DEFAULT_ROLE_DIAL_POLICY = {
+  'Super Admin': { canDial: true, freeDial: true },
+  Admin: { canDial: true, freeDial: true },
+  Manager: { canDial: true, freeDial: true },
+  'Agency Admin': { canDial: true, freeDial: true },
+  Supervisor: { canDial: true, freeDial: true },
+  Employee: { canDial: true, freeDial: false },
+  Agent: { canDial: true, freeDial: false },
+  FOS: { canDial: true, freeDial: false },
+};
+
+const envDialMode = (process.env.DIAL_MODE || '').trim().toLowerCase() === 'test' ? 'test' : 'live';
+
 const complianceConfig: TelephonyComplianceConfig = {
   callingHoursStart: '08:00',
   callingHoursEnd: '20:00',
+  enforceCallingHours: false,
   timezone: 'Asia/Kolkata',
-  maxDailyAttemptsPerAccount: 4,
+  maxDailyAttemptsPerAccount: 6,
   recordingEnabled: true,
   consentPrompt: 'This call may be recorded for quality and compliance purposes.',
   afterHoursMessage:
@@ -60,17 +75,17 @@ const complianceConfig: TelephonyComplianceConfig = {
   enableCampaigns: process.env.ENABLE_CAMPAIGNS !== 'false',
   enforceDnd: true,
   outboundKillSwitch: false,
-  minWalletBalanceInr: 20,
+  minWalletBalanceInr: Number(process.env.VOBIZ_MIN_BALANCE_INR || 20),
   lowWalletWarningInr: 100,
   maxCps: 2,
   maxConcurrency: 5,
-  dailyOrgCallCap: 500,
+  dailyOrgCallCap: 1000,
+  perAgentDailyCallCap: 500,
   perAgentDailyMinuteCap: 240,
-  dialAllowListOnly: false,
-  dialAllowList: [
-    normalizeToE164(process.env.TEST_PHONE_1 || '') || '+910000009901',
-    normalizeToE164(process.env.TEST_PHONE_2 || '') || '+910000009902',
-  ],
+  rateLimitPerMinute: 30,
+  dialMode: envDialMode,
+  testAllowList: [],
+  roleDialPolicy: { ...DEFAULT_ROLE_DIAL_POLICY },
 };
 
 export const telephonyStore = {
@@ -85,6 +100,7 @@ export const telephonyStore = {
   recentCallTimestamps: [] as number[],
   auditLogs: [] as TelephonyAuditEntry[],
   webhookLogs: [] as WebhookLogEntry[],
+  rawWebhookEvents: [] as RawWebhookEvent[],
   processedEvents: new Set<string>(),
   usedNonces: new Set<string>(),
   apiErrorsCount: 0,

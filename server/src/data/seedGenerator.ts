@@ -22,7 +22,7 @@ import {
   TaskItem,
   User,
 } from '../types.ts';
-import { maskPhoneNumber, normalizeToE164 } from '../telephony/phone.ts';
+import { maskPhoneNumber } from '../telephony/phone.ts';
 import { TelephonyCallRecord } from '../telephony/types.ts';
 
 function createRng(seed: number) {
@@ -497,73 +497,6 @@ export function generateFreshBusinessData(options: { count?: number; seed?: numb
     };
   });
 
-  // Add 2 clearly labelled TEST accounts using TEST_PHONE_1 / TEST_PHONE_2 from .env
-  const testPhone1 = normalizeToE164(process.env.TEST_PHONE_1 || '') || '+910000009901';
-  const testPhone2 = normalizeToE164(process.env.TEST_PHONE_2 || '') || '+910000009902';
-  const testAccounts: Account[] = [
-    {
-      id: 'acc-test-001',
-      accountNumber: 'AC-TEST-001',
-      customerName: 'TEST Account 1 (Live Call)',
-      crNumber: 'CR-TEST-001',
-      phone: testPhone1,
-      altPhone: testPhone1,
-      email: 'test1@solvance.invalid',
-      address: 'Test Lab 1, Mumbai',
-      city: 'Mumbai',
-      source: 'In-House Dialer',
-      campaign: 'Q4-Prime-Recovery',
-      group: 'North-A',
-      bucket: 'B1 (31-60)',
-      tcl: 'TCL-Tier1',
-      fosId: fos[0].id,
-      fosName: fos[0].name,
-      agentId: agents[0].id,
-      agentName: agents[0].name,
-      principalAmount: 120000,
-      overdueAmount: 42000,
-      ptpAmount: 25000,
-      dpd: 45,
-      disposition: 'PTP',
-      dpCode: 'PTP-1',
-      vintage: '3-6M',
-      lastContactedAt: `${todayPrefix}T09:30:00.000Z`,
-      nextFollowUpAt: new Date(Date.now() + 86400000).toISOString(),
-      status: 'Active',
-    },
-    {
-      id: 'acc-test-002',
-      accountNumber: 'AC-TEST-002',
-      customerName: 'TEST Account 2 (Live Call)',
-      crNumber: 'CR-TEST-002',
-      phone: testPhone2,
-      altPhone: testPhone2,
-      email: 'test2@solvance.invalid',
-      address: 'Test Lab 2, Pune',
-      city: 'Pune',
-      source: 'Field App',
-      campaign: 'Auto-Loan-90+',
-      group: 'West-B',
-      bucket: 'B2 (61-90)',
-      tcl: 'TCL-Tier2',
-      fosId: fos[1].id,
-      fosName: fos[1].name,
-      agentId: agents[0].id,
-      agentName: agents[0].name,
-      principalAmount: 240000,
-      overdueAmount: 78000,
-      ptpAmount: 0,
-      dpd: 72,
-      disposition: 'CBK',
-      dpCode: 'CBK-1',
-      vintage: '6-12M',
-      lastContactedAt: `${todayPrefix}T10:15:00.000Z`,
-      nextFollowUpAt: new Date(Date.now() + 86400000 * 2).toISOString(),
-      status: 'Active',
-    },
-  ];
-  accounts.unshift(...testAccounts);
-
   const notes: AccountNote[] = accounts.slice(0, Math.min(80, accounts.length)).map((acc, i) => ({
     id: `note-${i + 1}`,
     accountId: acc.id,
@@ -777,6 +710,5 @@ export function generateFreshBusinessData(options: { count?: number; seed?: numb
     liveActivity,
     calls,
     modules,
-    testAccounts,
   };
 }

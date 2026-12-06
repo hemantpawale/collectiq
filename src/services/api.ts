@@ -4,9 +4,13 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api';
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  code?: string;
+  canOverride?: boolean;
+  constructor(message: string, status: number, extra?: { code?: string; canOverride?: boolean }) {
     super(message);
     this.status = status;
+    this.code = extra?.code;
+    this.canOverride = extra?.canOverride;
   }
 }
 
@@ -30,7 +34,10 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new ApiError(data.error || `Request failed (${res.status})`, res.status);
+    throw new ApiError(data.error || `Request failed (${res.status})`, res.status, {
+      code: typeof data.code === 'string' ? data.code : undefined,
+      canOverride: typeof data.canOverride === 'boolean' ? data.canOverride : undefined,
+    });
   }
 
   return data as T;

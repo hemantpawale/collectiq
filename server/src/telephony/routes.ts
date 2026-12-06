@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Response, Router } from 'express';
 import { Server as SocketIOServer } from 'socket.io';
 import { z } from 'zod';
 import { mockDb } from '../data/mockDb.ts';
@@ -16,6 +16,82 @@ import {
 import { runPreCallChecks } from './routing.ts';
 import { telephonyStore } from './store.ts';
 import { CallLifecycleStatus, TelephonyCallRecord } from './types.ts';
+
+async function serveCallRecording(
+  req: AuthedRequest,
+  res: Response,
+  call: TelephonyCallRecord | undefined,
+  provider: TelephonyProvider,
+): Promise<void> {
+  if (!call) {
+    res.status(404).json({ error: 'Call record not found' });
+    return;
+  }
+  if (!canAccessCallRecord(req.user, call)) {
+    res.status(403).json({ error: 'You can only access recordings for your own assigned number and account' });
+    return;
+  }
+  if (call.recordingStatus === 'invalid' || call.recordingStatus === 'failed') {
+    res.status(422).json({
+      error: call.lastError || call.recordingValidationError || 'Call recording failed audio quality validation',
+    });
+    return;
+  }
+
+  const isDownload = req.query.download === '1';
+  telephonyStore.recordAudit(
+    req.user?.name || 'User',
+    isDownload ? 'DOWNLOAD_RECORDING' : 'PLAY_RECORDING',
+    call.callUuid,
+  );
+
+  let audioPayload: { buffer: Buffer; contentType: string; ext: string } | null = null;
+  const diskBuf = readStoredRecording(call.recordingPath);
+  if (diskBuf) {
+    const detected = detectAudioContainer(diskBuf);
+    audioPayload = { buffer: diskBuf, contentType: detected.contentType, ext: detected.ext };
+  } else if (provider.fetchRecordingAudio) {
+    audioPayload = await provider.fetchRecordingAudio(call);
+  }
+
+  if (!audioPayload) {
+    const latestStatus = String(call.recordingStatus || '');
+    const msg =
+      latestStatus === 'invalid' || latestStatus === 'failed'
+        ? call.lastError || call.recordingValidationError || 'Recording failed quality validation'
+        : 'Real call recording is not available from VOBIZ for this call yet (processing or not captured).';
+    res.status(latestStatus === 'invalid' || latestStatus === 'failed' ? 422 : 404).json({ error: msg });
+    return;
+  }
+
+  const total = audioPayload.buffer.length;
+  const disposition = isDownload ? 'attachment' : 'inline';
+  res.setHeader('Content-Type', audioPayload.contentType);
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Content-Disposition', `${disposition}; filename="${call.callUuid}.${audioPayload.ext}"`);
+
+  const rangeHeader = req.headers.range;
+  if (rangeHeader) {
+    const match = /bytes=(\d+)-(\d*)/.exec(rangeHeader);
+    if (match) {
+      const start = Number(match[1]);
+      const end = match[2] ? Math.min(total - 1, Number(match[2])) : total - 1;
+      if (start >= total || start > end) {
+        res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+        return;
+      }
+      const chunk = audioPayload.buffer.subarray(start, end + 1);
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+      res.setHeader('Content-Length', String(chunk.length));
+      res.send(chunk);
+      return;
+    }
+  }
+
+  res.setHeader('Content-Length', String(total));
+  res.send(audioPayload.buffer);
+}
 
 export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOServer): Router {
   const router = Router();
@@ -121,6 +197,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       numbers: finalNumbers,
       assignedMobileNumber: assignedNumber,
       canEditCallerId: isSuperAdmin,
+      dialMode: telephonyStore.compliance.dialMode,
       compliance: {
         ...telephonyStore.compliance,
         lowWalletWarningInr: isSuperAdmin ? telephonyStore.compliance.lowWalletWarningInr : 0,
@@ -143,6 +220,36 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     res.json({ ok: true, registered });
   });
 
+  const recordDialAttemptAudit = (
+    userName: string,
+    targetPhone: string,
+    caller: string | undefined,
+    allowed: boolean,
+    reason: string,
+  ) => {
+    const safeTarget = normalizeToE164(targetPhone) || sanitizeString(targetPhone);
+    telephonyStore.recordAudit(
+      userName,
+      allowed ? 'DIAL_ALLOWED' : 'DIAL_BLOCKED',
+      `${caller || 'no-did'} -> ${safeTarget} (${reason})`,
+    );
+    mockDb.auditLogs.unshift({
+      id: `aud-dial-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      userId: 'system',
+      userName,
+      action: allowed ? 'DIAL_ALLOWED' : 'DIAL_BLOCKED',
+      entity: 'telephony',
+      entityId: safeTarget,
+      detailsJson: {
+        callerId: caller || 'unset',
+        target: safeTarget,
+        reason,
+      },
+      createdAt: new Date().toISOString(),
+    });
+    if (mockDb.auditLogs.length > 300) mockDb.auditLogs.pop();
+  };
+
   // Track real browser WebRTC call lifecycle events (vobiz-webrtc-sdk)
   const webrtcSessionSchema = z.object({
     action: z.enum(['start', 'ringing', 'connected', 'ended', 'failed']),
@@ -152,6 +259,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     from: z.string().optional(),
     to: z.string().optional(),
     accountId: z.string().optional(),
+    dncOverrideReason: z.string().optional(),
     hangupCause: z.string().optional(),
     statusReason: z.string().optional(),
   });
@@ -162,20 +270,29 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       res.status(400).json({ error: 'Invalid WebRTC session payload' });
       return;
     }
-    const { action, callUuid, sipCallId, vobizCallUuid, from, to, accountId, hangupCause, statusReason } = parsed.data;
+    const {
+      action,
+      callUuid,
+      sipCallId,
+      vobizCallUuid,
+      from,
+      to,
+      accountId,
+      dncOverrideReason,
+      hangupCause,
+      statusReason,
+    } = parsed.data;
     const user = mockDb.users.find((u) => u.id === req.user?.sub);
 
     if (action === 'start') {
-      const check = runPreCallChecks({
-        phone: to || '',
-        accountId,
-        agentId: user?.id,
-        agentStatus: user?.status || 'Available',
-        sipRegistered: true,
-        micGranted: true,
-      });
-      if (!check.allowed || !check.e164) {
-        res.status(400).json({ error: check.reason || 'Pre-call check failed' });
+      const existing = telephonyStore.calls.find(
+        (c) =>
+          c.callUuid === callUuid ||
+          c.internalCallId === callUuid ||
+          (vobizCallUuid && (c.vobizCallUuid === vobizCallUuid || c.providerCallId === vobizCallUuid)),
+      );
+      if (existing) {
+        res.status(200).json({ call: existing });
         return;
       }
 
@@ -187,26 +304,80 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
           ? normalizeToE164(assignedRecord.phoneNumber)
           : normalizeToE164(from || '');
       if (!enforcedCaller) {
-        res.status(400).json({ error: 'Select a valid VOBIZ Caller ID before placing a call.' });
+        recordDialAttemptAudit(user?.name || 'Agent', to || '', undefined, false, 'Missing or invalid Caller ID DID');
+        saveDatabase();
+        res.status(400).json({ error: 'Select a valid VOBIZ Caller ID before placing a call.', code: 'CALLER_ID_REQUIRED' });
         return;
       }
 
-      const ownedActive =
-        telephonyStore.numbers.some((n) => n.number === enforcedCaller && n.active) ||
-        user?.role !== 'Super Admin';
-      if (!ownedActive && telephonyStore.numbers.length > 0) {
-        res.status(400).json({ error: `Caller ID ${enforcedCaller} is not an active owned VOBIZ DID.` });
+      const check = runPreCallChecks({
+        phone: to || '',
+        from: enforcedCaller,
+        accountId,
+        agentId: user?.id,
+        agentName: user?.name,
+        userRole: user?.role || req.user?.role,
+        agentStatus: user?.status || 'Available',
+        sipRegistered: true,
+        micGranted: true,
+        dncOverrideReason,
+      });
+      if (!check.allowed || !check.e164) {
+        recordDialAttemptAudit(
+          user?.name || 'Agent',
+          check.e164 || to || '',
+          enforcedCaller,
+          false,
+          check.reason || 'Pre-call check failed',
+        );
+        saveDatabase();
+        const statusCode =
+          check.code === 'ROLE_PERMISSION_DENIED' || check.code === 'ALLOCATION_REQUIRED' || check.code === 'DNC_WARNING'
+            ? 403
+            : 400;
+        res.status(statusCode).json({
+          error: check.reason || 'Pre-call check failed',
+          code: check.code,
+          canOverride: check.canOverride,
+        });
+        return;
+      }
+
+      const matchingDid = telephonyStore.numbers.find((n) => n.number === enforcedCaller);
+      if (telephonyStore.numbers.length > 0 && user?.role === 'Super Admin' && (!matchingDid || !matchingDid.active || matchingDid.isActiveInApp === false)) {
+        const msg = `Caller ID ${enforcedCaller} is not an active owned VOBIZ DID.`;
+        recordDialAttemptAudit(user?.name || 'Agent', check.e164, enforcedCaller, false, msg);
+        saveDatabase();
+        res.status(400).json({ error: msg, code: 'CALLER_ID_INACTIVE' });
+        return;
+      }
+      if (matchingDid && matchingDid.attachedToApp === false) {
+        const msg = `Caller ID ${enforcedCaller} is not attached to Solvance-Voice-App. Click "Attach" under Telephony Settings → Phone Numbers.`;
+        recordDialAttemptAudit(user?.name || 'Agent', check.e164, enforcedCaller, false, msg);
+        saveDatabase();
+        res.status(400).json({ error: msg, code: 'CALLER_ID_INACTIVE' });
         return;
       }
 
       const account = accountId
         ? mockDb.accounts.find((a) => a.id === accountId || a.accountNumber === accountId)
-        : mockDb.accounts.find((a) => normalizeToE164(a.phone) === check.e164);
+        : mockDb.accounts.find(
+            (a) => normalizeToE164(a.phone) === check.e164 || normalizeToE164(a.altPhone || '') === check.e164,
+          );
 
       telephonyStore.recentCallTimestamps.push(Date.now());
+      recordDialAttemptAudit(
+        user?.name || 'Agent',
+        check.e164,
+        enforcedCaller,
+        true,
+        check.dncOverridden ? `DNC override: ${dncOverrideReason}` : `Dial authorized (${telephonyStore.compliance.dialMode.toUpperCase()} mode)`,
+      );
       const record: TelephonyCallRecord = {
         id: `tcall-${Date.now()}`,
         callUuid,
+        internalCallId: callUuid,
+        providerCallId: vobizCallUuid,
         sipCallId: sipCallId || callUuid,
         vobizCallUuid,
         source: 'webrtc',
@@ -223,7 +394,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
         maskedTo: maskPhoneNumber(check.e164),
         accountId: account?.id,
         accountNumber: account?.accountNumber,
-        customerName: account?.customerName || 'Dialed Customer',
+        customerName: account?.customerName || 'Unmatched Lead',
         overdueAmount: account?.overdueAmount,
         agentId: user?.id,
         agentName: user?.name,
@@ -234,10 +405,23 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
         durationSeconds: 0,
         talkSeconds: 0,
         billsec: 0,
+        billableSeconds: 0,
+        providerConfirmedDuration: false,
         costInr: 0,
         recordingReady: false,
-        recordingStatus: 'none',
+        recordingAttempts: 0,
+        recordingStatus: telephonyStore.compliance.recordingEnabled ? 'pending' : 'not_recorded',
       };
+      console.info(
+        JSON.stringify({
+          event: 'call_start',
+          internalCallId: callUuid,
+          providerCallId: vobizCallUuid || null,
+          from: enforcedCaller,
+          to: check.e164,
+          agentId: user?.id || null,
+        }),
+      );
       telephonyStore.calls.unshift(record);
       telephonyStore.recordAudit(user?.name || 'Agent', 'WEBRTC_OUTBOUND_CALL', record.callUuid);
       io.emit('call:updated', record);
@@ -249,7 +433,10 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     const call = telephonyStore.calls.find(
       (c) =>
         c.callUuid === callUuid ||
+        c.internalCallId === callUuid ||
         c.vobizCallUuid === callUuid ||
+        c.providerCallId === callUuid ||
+        (vobizCallUuid && (c.vobizCallUuid === vobizCallUuid || c.providerCallId === vobizCallUuid)) ||
         (sipCallId && (c.sipCallId === sipCallId || c.callUuid === sipCallId)),
     );
     if (!call) {
@@ -259,6 +446,7 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
 
     if (sipCallId && !call.sipCallId) call.sipCallId = sipCallId;
     if (vobizCallUuid && !call.vobizCallUuid) call.vobizCallUuid = vobizCallUuid;
+    if (vobizCallUuid && !call.providerCallId) call.providerCallId = vobizCallUuid;
 
     if (action === 'ringing') {
       if (['initiating', 'dialing', 'ready'].includes(call.status)) {
@@ -286,28 +474,40 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     if (hangupCause) call.hangupCause = sanitizeString(hangupCause);
 
     if (call.answeredAt) {
-      const talkSeconds = Math.max(0, Math.round((Date.parse(call.endedAt) - Date.parse(call.answeredAt)) / 1000));
-      call.talkSeconds = talkSeconds;
-      call.durationSec = talkSeconds;
-      call.durationSeconds = talkSeconds;
-      call.billsec = talkSeconds;
+      if (!call.providerConfirmedDuration) {
+        const talkSeconds = Math.max(0, Math.round((Date.parse(call.endedAt) - Date.parse(call.answeredAt)) / 1000));
+        call.talkSeconds = talkSeconds;
+        call.durationSec = talkSeconds;
+        call.durationSeconds = talkSeconds;
+        call.billsec = talkSeconds;
+        call.billableSeconds = talkSeconds;
+      }
       call.status = 'completed';
-      if (talkSeconds > 0 && telephonyStore.compliance.recordingEnabled && call.recordingStatus !== 'ready' && call.recordingStatus !== 'invalid') {
+      const isAlreadyAvailable = call.recordingStatus === 'available' || call.recordingStatus === 'ready';
+      const isAlreadyFailed = call.recordingStatus === 'failed' || call.recordingStatus === 'invalid';
+      if ((call.talkSeconds || 0) > 0 && telephonyStore.compliance.recordingEnabled && !isAlreadyAvailable && !isAlreadyFailed) {
         call.recordingStatus = 'processing';
+      } else if ((call.talkSeconds || 0) === 0 && !isAlreadyAvailable) {
+        call.recordingStatus = 'not_recorded';
       }
     } else {
-      call.talkSeconds = 0;
-      call.durationSec = 0;
-      call.durationSeconds = 0;
-      call.billsec = 0;
+      if (!call.providerConfirmedDuration) {
+        call.talkSeconds = 0;
+        call.durationSec = 0;
+        call.durationSeconds = 0;
+        call.billsec = 0;
+        call.billableSeconds = 0;
+      }
       const reasonLower = (statusReason || hangupCause || '').toLowerCase();
       let terminal: CallLifecycleStatus = call.direction === 'inbound' ? 'missed' : 'no_answer';
       if (reasonLower.includes('busy')) terminal = 'busy';
       else if (reasonLower.includes('reject') || reasonLower.includes('declin')) terminal = 'rejected';
       else if (action === 'failed' || reasonLower.includes('fail') || reasonLower.includes('error')) terminal = 'failed';
       call.status = terminal;
-      call.recordingStatus = 'none';
-      call.recordingReady = false;
+      if (call.recordingStatus !== 'available' && call.recordingStatus !== 'ready') {
+        call.recordingStatus = 'not_recorded';
+        call.recordingReady = false;
+      }
     }
     io.emit('call:ended', call);
     saveDatabase();
@@ -622,11 +822,12 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
 
   // Outbound call
   const outboundSchema = z.object({
-    to: z.string().min(6),
+    to: z.string().min(3),
     from: z.string().optional(),
     accountId: z.string().optional(),
     sipRegistered: z.boolean().optional(),
     micGranted: z.boolean().optional(),
+    dncOverrideReason: z.string().optional(),
   });
 
   router.post('/calls/outbound', authenticate, async (req: AuthedRequest, res) => {
@@ -637,25 +838,6 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     }
 
     const user = mockDb.users.find((u) => u.id === req.user?.sub);
-    const check = runPreCallChecks({
-      phone: parsed.data.to,
-      accountId: parsed.data.accountId,
-      agentId: user?.id,
-      agentStatus: user?.status || 'Available',
-      sipRegistered: parsed.data.sipRegistered ?? true,
-      micGranted: parsed.data.micGranted ?? true,
-    });
-
-    if (!check.allowed || !check.e164) {
-      res.status(400).json({ error: check.reason || 'Pre-call check failed' });
-      return;
-    }
-    telephonyStore.recentCallTimestamps.push(Date.now());
-
-    const account = parsed.data.accountId
-      ? mockDb.accounts.find((a) => a.id === parsed.data.accountId || a.accountNumber === parsed.data.accountId)
-      : mockDb.accounts.find((a) => normalizeToE164(a.phone) === check.e164);
-
     const assignedRecord = mockDb.assignedNumbers.find(
       (n) =>
         n.assignedUserId === user?.id &&
@@ -668,8 +850,17 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       (user?.role === 'Admin' || user?.role === 'Agency Admin' || user?.role === 'Employee') &&
       !userAssignedNumber
     ) {
+      recordDialAttemptAudit(
+        user?.name || 'Agent',
+        parsed.data.to,
+        undefined,
+        false,
+        'No active mobile number assigned to user',
+      );
+      saveDatabase();
       res.status(403).json({
         error: 'No mobile number assigned to your account. To update or change your assigned mobile number, please contact your Super Admin.',
+        code: 'CALLER_ID_REQUIRED',
       });
       return;
     }
@@ -683,9 +874,55 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
         : requestedCallerId;
 
     if (!callerId) {
-      res.status(400).json({ error: 'Please select a valid VOBIZ Caller ID before placing a call.' });
+      recordDialAttemptAudit(user?.name || 'Agent', parsed.data.to, undefined, false, 'Caller ID missing/invalid');
+      saveDatabase();
+      res.status(400).json({ error: 'Please select a valid VOBIZ Caller ID before placing a call.', code: 'CALLER_ID_REQUIRED' });
       return;
     }
+
+    const check = runPreCallChecks({
+      phone: parsed.data.to,
+      from: callerId,
+      accountId: parsed.data.accountId,
+      agentId: user?.id,
+      agentName: user?.name,
+      userRole: user?.role || req.user?.role,
+      agentStatus: user?.status || 'Available',
+      sipRegistered: parsed.data.sipRegistered ?? true,
+      micGranted: parsed.data.micGranted ?? true,
+      dncOverrideReason: parsed.data.dncOverrideReason,
+    });
+
+    if (!check.allowed || !check.e164) {
+      recordDialAttemptAudit(
+        user?.name || 'Agent',
+        check.e164 || parsed.data.to,
+        callerId,
+        false,
+        check.reason || 'Pre-call check failed',
+      );
+      saveDatabase();
+      const statusCode =
+        check.code === 'ROLE_PERMISSION_DENIED' || check.code === 'ALLOCATION_REQUIRED' || check.code === 'DNC_WARNING'
+          ? 403
+          : 400;
+      res.status(statusCode).json({ error: check.reason || 'Pre-call check failed', code: check.code, canOverride: check.canOverride });
+      return;
+    }
+    telephonyStore.recentCallTimestamps.push(Date.now());
+    recordDialAttemptAudit(
+      user?.name || 'Agent',
+      check.e164,
+      callerId,
+      true,
+      check.dncOverridden ? `DNC override: ${parsed.data.dncOverrideReason}` : `Dial authorized (${telephonyStore.compliance.dialMode.toUpperCase()} mode)`,
+    );
+
+    const account = parsed.data.accountId
+      ? mockDb.accounts.find((a) => a.id === parsed.data.accountId || a.accountNumber === parsed.data.accountId)
+      : mockDb.accounts.find(
+          (a) => normalizeToE164(a.phone) === check.e164 || normalizeToE164(a.altPhone || '') === check.e164,
+        );
 
     const source = req.body.source === 'softphone' ? 'softphone' : 'api';
     const publicBase = process.env.PUBLIC_BASE_URL || 'http://localhost:3000';
@@ -917,70 +1154,49 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
   // Secure recording playback (real validated VOBIZ/disk recording + HTTP 206 Range seeking)
   router.get('/recordings/:callUuid/stream', authenticate, async (req: AuthedRequest, res) => {
     const call = telephonyStore.calls.find(
-      (c) => c.callUuid === req.params.callUuid || c.vobizCallUuid === req.params.callUuid || c.sipCallId === req.params.callUuid,
+      (c) =>
+        c.id === req.params.callUuid ||
+        c.callUuid === req.params.callUuid ||
+        c.providerCallId === req.params.callUuid ||
+        c.vobizCallUuid === req.params.callUuid ||
+        c.sipCallId === req.params.callUuid,
     );
-    if (!call) {
-      res.status(404).json({ error: 'Call record not found' });
-      return;
-    }
-    if (!canAccessCallRecord(req.user, call)) {
-      res.status(403).json({ error: 'You can only access recordings for your own assigned number and account' });
-      return;
-    }
-    if (call.recordingStatus === 'invalid') {
-      res.status(422).json({
-        error: call.recordingValidationError || 'Call recording failed audio quality validation',
-      });
-      return;
-    }
-    telephonyStore.recordAudit(req.user?.name || 'User', 'PLAY_RECORDING', call.callUuid);
+    await serveCallRecording(req, res, call, provider);
+  });
 
-    let audioPayload: { buffer: Buffer; contentType: string; ext: string } | null = null;
-    const diskBuf = readStoredRecording(call.recordingPath);
-    if (diskBuf) {
-      const detected = detectAudioContainer(diskBuf);
-      audioPayload = { buffer: diskBuf, contentType: detected.contentType, ext: detected.ext };
-    } else if (provider.fetchRecordingAudio) {
-      audioPayload = await provider.fetchRecordingAudio(call);
-    }
+  // Manual Sync from VOBIZ (CDRs + missing recordings)
+  router.post('/sync', authenticate, requireRole('Super Admin', 'Admin', 'Manager'), async (req: AuthedRequest, res) => {
+    const startDate = req.body?.startDate ? sanitizeString(req.body.startDate) : undefined;
+    const endDate = req.body?.endDate ? sanitizeString(req.body.endDate) : undefined;
+    const result = await provider.syncCdrs({ startDate, endDate });
+    telephonyStore.recordAudit(req.user?.name || 'Admin', 'SYNC_VOBIZ_CDRS', `synced=${result.synced}, imported=${result.imported || 0}`);
+    res.json(result);
+  });
 
-    if (!audioPayload) {
-      const latestStatus = String(call.recordingStatus || '');
-      const msg =
-        latestStatus === 'invalid'
-          ? call.recordingValidationError || 'Recording failed quality validation'
-          : 'Real call recording is not available from VOBIZ for this call yet (processing or not captured).';
-      res.status(latestStatus === 'invalid' ? 422 : 404).json({ error: msg });
-      return;
-    }
-
-    const total = audioPayload.buffer.length;
-    const disposition = req.query.download === '1' ? 'attachment' : 'inline';
-    res.setHeader('Content-Type', audioPayload.contentType);
-    res.setHeader('Accept-Ranges', 'bytes');
-    res.setHeader('Content-Disposition', `${disposition}; filename="${call.callUuid}.${audioPayload.ext}"`);
-
-    const rangeHeader = req.headers.range;
-    if (rangeHeader) {
-      const match = /bytes=(\d+)-(\d*)/.exec(rangeHeader);
-      if (match) {
-        const start = Number(match[1]);
-        const end = match[2] ? Math.min(total - 1, Number(match[2])) : total - 1;
-        if (start >= total || start > end) {
-          res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
-          return;
-        }
-        const chunk = audioPayload.buffer.subarray(start, end + 1);
-        res.status(206);
-        res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
-        res.setHeader('Content-Length', String(chunk.length));
-        res.send(chunk);
-        return;
-      }
-    }
-
-    res.setHeader('Content-Length', String(total));
-    res.send(audioPayload.buffer);
+  // Admin-only debug endpoint listing calls where recording_status != available + raw webhooks
+  router.get('/debug/recordings', authenticate, requireRole('Super Admin', 'Admin'), (_req, res) => {
+    const nonAvailable = telephonyStore.calls
+      .filter((c) => c.recordingStatus !== 'available' && c.recordingStatus !== 'ready')
+      .slice(0, 100)
+      .map((c) => ({
+        id: c.id,
+        callUuid: c.callUuid,
+        internalCallId: c.internalCallId,
+        providerCallId: c.providerCallId || c.vobizCallUuid || null,
+        status: c.status,
+        durationSec: c.billableSeconds ?? c.talkSeconds ?? c.durationSec,
+        recordingStatus: c.recordingStatus || 'not_recorded',
+        recordingAttempts: c.recordingAttempts || 0,
+        lastError: c.lastError || c.recordingValidationError || null,
+        startedAt: c.startedAt,
+        endedAt: c.endedAt || null,
+      }));
+    res.json({
+      totalCalls: telephonyStore.calls.length,
+      nonAvailableCount: nonAvailable.length,
+      nonAvailableCalls: nonAvailable,
+      rawWebhookEvents: telephonyStore.rawWebhookEvents.slice(0, 50),
+    });
   });
 
   // Supervisor Live Board
@@ -1061,26 +1277,52 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     const body = req.body || {};
     if (typeof body.callingHoursStart === 'string') telephonyStore.compliance.callingHoursStart = body.callingHoursStart;
     if (typeof body.callingHoursEnd === 'string') telephonyStore.compliance.callingHoursEnd = body.callingHoursEnd;
+    if (typeof body.enforceCallingHours === 'boolean') telephonyStore.compliance.enforceCallingHours = body.enforceCallingHours;
     if (typeof body.maxDailyAttemptsPerAccount === 'number') {
-      telephonyStore.compliance.maxDailyAttemptsPerAccount = Math.max(1, Math.min(20, body.maxDailyAttemptsPerAccount));
+      telephonyStore.compliance.maxDailyAttemptsPerAccount = Math.max(1, Math.min(50, body.maxDailyAttemptsPerAccount));
     }
     if (typeof body.recordingEnabled === 'boolean') telephonyStore.compliance.recordingEnabled = body.recordingEnabled;
     if (typeof body.enforceDnd === 'boolean') telephonyStore.compliance.enforceDnd = body.enforceDnd;
     if (typeof body.enableCampaigns === 'boolean') telephonyStore.compliance.enableCampaigns = body.enableCampaigns;
     if (typeof body.outboundKillSwitch === 'boolean') telephonyStore.compliance.outboundKillSwitch = body.outboundKillSwitch;
-    if (typeof body.dialAllowListOnly === 'boolean') telephonyStore.compliance.dialAllowListOnly = body.dialAllowListOnly;
-    if (Array.isArray(body.dialAllowList)) {
-      telephonyStore.compliance.dialAllowList = body.dialAllowList
+    if (body.dialMode === 'live' || body.dialMode === 'test') {
+      telephonyStore.compliance.dialMode = body.dialMode;
+    }
+    if (Array.isArray(body.testAllowList)) {
+      telephonyStore.compliance.testAllowList = body.testAllowList
         .map((n: unknown) => normalizeToE164(String(n || '')))
         .filter((n: string | null): n is string => Boolean(n));
+    }
+    if (body.roleDialPolicy && typeof body.roleDialPolicy === 'object') {
+      const updatedPolicy = { ...telephonyStore.compliance.roleDialPolicy };
+      for (const [roleName, perms] of Object.entries(body.roleDialPolicy as Record<string, unknown>)) {
+        if (roleName === 'Super Admin') {
+          updatedPolicy['Super Admin'] = { canDial: true, freeDial: true };
+          continue;
+        }
+        if (perms && typeof perms === 'object') {
+          const p = perms as { canDial?: unknown; freeDial?: unknown };
+          updatedPolicy[roleName] = {
+            canDial: typeof p.canDial === 'boolean' ? p.canDial : true,
+            freeDial: typeof p.freeDial === 'boolean' ? p.freeDial : false,
+          };
+        }
+      }
+      telephonyStore.compliance.roleDialPolicy = updatedPolicy;
     }
     if (typeof body.minWalletBalanceInr === 'number') telephonyStore.compliance.minWalletBalanceInr = Math.max(0, body.minWalletBalanceInr);
     if (typeof body.lowWalletWarningInr === 'number') telephonyStore.compliance.lowWalletWarningInr = Math.max(0, body.lowWalletWarningInr);
     if (typeof body.maxCps === 'number') telephonyStore.compliance.maxCps = Math.max(1, body.maxCps);
     if (typeof body.maxConcurrency === 'number') telephonyStore.compliance.maxConcurrency = Math.max(1, body.maxConcurrency);
     if (typeof body.dailyOrgCallCap === 'number') telephonyStore.compliance.dailyOrgCallCap = Math.max(1, body.dailyOrgCallCap);
+    if (typeof body.perAgentDailyCallCap === 'number') telephonyStore.compliance.perAgentDailyCallCap = Math.max(1, body.perAgentDailyCallCap);
     if (typeof body.perAgentDailyMinuteCap === 'number') telephonyStore.compliance.perAgentDailyMinuteCap = Math.max(1, body.perAgentDailyMinuteCap);
-    telephonyStore.recordAudit(req.user?.name || 'Admin', 'UPDATE_COMPLIANCE', 'telephony');
+    if (typeof body.rateLimitPerMinute === 'number') telephonyStore.compliance.rateLimitPerMinute = Math.max(1, body.rateLimitPerMinute);
+    telephonyStore.recordAudit(
+      req.user?.name || 'Admin',
+      'UPDATE_COMPLIANCE',
+      `dialMode=${telephonyStore.compliance.dialMode.toUpperCase()}`,
+    );
     saveDatabase();
     res.json({ compliance: telephonyStore.compliance });
   });
@@ -1268,11 +1510,24 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
           : 'Call Recording Disabled in Compliance Settings',
     });
 
+    const isLiveMode = telephonyStore.compliance.dialMode === 'live';
+    checks.push({
+      id: 'dial_policy',
+      label: 'Dial Mode & Guard Policy',
+      status: isLiveMode ? 'pass' : 'warn',
+      detail: isLiveMode
+        ? 'Dial Mode: LIVE (Dial Guard removed; any valid number allowed by role policy)'
+        : `Dial Mode: TEST (restricted to ${telephonyStore.compliance.testAllowList.length} allow-listed numbers)`,
+      fixHint: isLiveMode ? undefined : 'Switch Dial Mode back to LIVE in Telephony Settings for production calling.',
+    });
+
     const secretSlug = (process.env.WEBHOOK_SECRET || process.env.VOBIZ_WEBHOOK_SECRET || '').trim();
     const whPrefix = `${publicBase || ''}/webhooks/vobiz${secretSlug ? `/${secretSlug}` : ''}`;
 
     res.json({
       providerMode: provider.mode,
+      dialMode: telephonyStore.compliance.dialMode,
+      dialGuardRemoved: true,
       wssUrl: process.env.VOBIZ_WSS_URL || 'wss://registrar.vobiz.ai:5063',
       publicBaseUrl: publicBase,
       applicationId: solvanceApp?.appId || telephonyStore.applicationId,
@@ -1303,33 +1558,95 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     });
   });
 
+  // Call Doctor: Dry-run number dialability test (validates format, safety, role permission, DND, DID & balance without calling)
+  router.post('/dial-policy/test-number', authenticate, async (req: AuthedRequest, res) => {
+    const schema = z.object({
+      phone: z.string().min(1),
+      from: z.string().optional(),
+      accountId: z.string().optional(),
+      dncOverrideReason: z.string().optional(),
+      simulateRole: z.string().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Enter a phone number to test.' });
+      return;
+    }
+
+    if (provider.mode === 'vobiz') {
+      await provider.getAccountBalance('INR').catch(() => undefined);
+    }
+
+    const user = mockDb.users.find((u) => u.id === req.user?.sub);
+    const effectiveRole =
+      user?.role === 'Super Admin' && parsed.data.simulateRole
+        ? parsed.data.simulateRole
+        : user?.role || req.user?.role;
+    const defaultDid =
+      telephonyStore.numbers.find((n) => n.isDefault && n.active)?.number ||
+      telephonyStore.numbers.find((n) => n.active)?.number ||
+      process.env.VOBIZ_CALLER_ID;
+    const testFrom = parsed.data.from || defaultDid;
+    const anyRegistered = telephonyStore.endpoints.some((e) => e.registered);
+
+    const result = runPreCallChecks({
+      phone: parsed.data.phone,
+      from: testFrom,
+      accountId: parsed.data.accountId,
+      agentId: user?.id,
+      agentName: user?.name,
+      userRole: effectiveRole,
+      agentStatus: user?.status || 'Available',
+      sipRegistered: anyRegistered,
+      micGranted: true,
+      dncOverrideReason: parsed.data.dncOverrideReason,
+      dryRun: true,
+    });
+
+    res.json({
+      allowed: result.allowed,
+      code: result.code,
+      canOverride: result.canOverride,
+      reason: result.reason || (result.allowed ? 'Number passed all pre-call & policy checks.' : 'Blocked'),
+      normalizedNumber: result.e164 || null,
+      testedCallerId: testFrom || null,
+      testedRole: effectiveRole || 'Super Admin',
+      dialMode: telephonyStore.compliance.dialMode,
+      dialGuardRemoved: true,
+      checks: result.checks,
+    });
+  });
+
   // Telephony Reports (scoped by RBAC)
   router.get('/reports', authenticate, (req: AuthedRequest, res) => {
     const calls = telephonyStore.calls.filter((c) => canAccessCallRecord(req.user, c));
-    const total = calls.length || 1;
-    const missed = calls.filter((c) => c.status === 'missed').length;
-    const connected = calls.filter((c) => c.durationSec > 0).length;
-    const totalTalkSec = calls.reduce((s, c) => s + c.durationSec, 0);
-    const totalCost = calls.reduce((s, c) => s + c.costInr, 0);
+    const totalCalls = calls.length;
+    const missed = calls.filter((c) => c.status === 'missed' || c.status === 'no_answer').length;
+    const getDuration = (c: TelephonyCallRecord) => c.billableSeconds ?? c.talkSeconds ?? c.durationSec ?? 0;
+    const connected = calls.filter((c) => getDuration(c) > 0 || c.status === 'completed').length;
+    const totalTalkSec = calls.reduce((s, c) => s + getDuration(c), 0);
+    const totalCost = calls.reduce((s, c) => s + (c.costInr || 0), 0);
 
     const byAgentMap = new Map<string, { agent: string; calls: number; connected: number; talkSec: number }>();
     calls.forEach((c) => {
       const name = c.agentName || 'Unassigned';
       const cur = byAgentMap.get(name) || { agent: name, calls: 0, connected: 0, talkSec: 0 };
+      const dur = getDuration(c);
       cur.calls += 1;
-      if (c.durationSec > 0) cur.connected += 1;
-      cur.talkSec += c.durationSec;
+      if (dur > 0 || c.status === 'completed') cur.connected += 1;
+      cur.talkSec += dur;
       byAgentMap.set(name, cur);
     });
 
     res.json({
       summary: {
-        totalCalls: calls.length,
-        connectRatePct: Number(((connected / total) * 100).toFixed(1)),
-        missedRatePct: Number(((missed / total) * 100).toFixed(1)),
-        avgHandleTimeSec: connected ? Math.round(totalTalkSec / connected) : 0,
-        totalTalkMin: Math.round(totalTalkSec / 60),
-        avgCostInr: Number((totalCost / total).toFixed(2)),
+        totalCalls,
+        connectRatePct: totalCalls > 0 ? Number(((connected / totalCalls) * 100).toFixed(1)) : 0,
+        missedRatePct: totalCalls > 0 ? Number(((missed / totalCalls) * 100).toFixed(1)) : 0,
+        avgHandleTimeSec: connected > 0 ? Math.round(totalTalkSec / connected) : 0,
+        totalTalkSec,
+        totalTalkMin: Number((totalTalkSec / 60).toFixed(1)),
+        avgCostInr: totalCalls > 0 ? Number((totalCost / totalCalls).toFixed(2)) : 0,
       },
       byAgent: Array.from(byAgentMap.values()),
     });
@@ -1448,4 +1765,65 @@ export function createDidRouter(provider: TelephonyProvider): Router {
   });
 
   return didRouter;
+}
+
+export function createCallLogsRouter(provider: TelephonyProvider, io: SocketIOServer): Router {
+  const callLogsRouter = Router();
+
+  callLogsRouter.get('/:id/recording', authenticate, async (req: AuthedRequest, res) => {
+    const idParam = String(req.params.id);
+    const call = telephonyStore.calls.find(
+      (c) =>
+        c.id === idParam ||
+        c.callUuid === idParam ||
+        c.internalCallId === idParam ||
+        c.providerCallId === idParam ||
+        c.vobizCallUuid === idParam,
+    );
+    await serveCallRecording(req, res, call, provider);
+  });
+
+  callLogsRouter.post('/:id/recording/retry', authenticate, async (req: AuthedRequest, res) => {
+    const idParam = String(req.params.id);
+    const call = telephonyStore.calls.find(
+      (c) =>
+        c.id === idParam ||
+        c.callUuid === idParam ||
+        c.internalCallId === idParam ||
+        c.providerCallId === idParam ||
+        c.vobizCallUuid === idParam,
+    );
+    if (!call) {
+      res.status(404).json({ error: 'Call log not found' });
+      return;
+    }
+    if (!canAccessCallRecord(req.user, call)) {
+      res.status(403).json({ error: 'Permission denied' });
+      return;
+    }
+    call.recordingStatus = 'processing';
+    call.recordingAttempts = (call.recordingAttempts || 0) + 1;
+    await provider.syncCdrs().catch(() => undefined);
+    const audio = provider.fetchRecordingAudio ? await provider.fetchRecordingAudio(call).catch(() => null) : null;
+    const latestRecStatus = String(call.recordingStatus || '');
+    if (!audio && latestRecStatus !== 'available' && latestRecStatus !== 'ready') {
+      call.recordingStatus = 'failed';
+      call.lastError = call.lastError || 'Recording not found on VOBIZ during manual retry.';
+    } else if (audio) {
+      io.emit('call:recording_ready', { callUuid: call.callUuid, recordingUrl: call.recordingUrl });
+    }
+    io.emit('call:updated', call);
+    saveDatabase();
+    res.json({ call });
+  });
+
+  callLogsRouter.post('/sync', authenticate, requireRole('Super Admin', 'Admin', 'Manager'), async (req: AuthedRequest, res) => {
+    const startDate = req.body?.startDate ? sanitizeString(req.body.startDate) : undefined;
+    const endDate = req.body?.endDate ? sanitizeString(req.body.endDate) : undefined;
+    const result = await provider.syncCdrs({ startDate, endDate });
+    telephonyStore.recordAudit(req.user?.name || 'Admin', 'SYNC_VOBIZ_CDRS', `synced=${result.synced}, imported=${result.imported || 0}`);
+    res.json(result);
+  });
+
+  return callLogsRouter;
 }

@@ -25,23 +25,32 @@ interface EndpointItem {
   registered: boolean;
 }
 
+interface RoleDialPolicyItem {
+  canDial: boolean;
+  freeDial: boolean;
+}
+
 interface ComplianceConfig {
   callingHoursStart: string;
   callingHoursEnd: string;
+  enforceCallingHours: boolean;
   timezone: string;
   maxDailyAttemptsPerAccount: number;
   recordingEnabled: boolean;
   enforceDnd: boolean;
   enableCampaigns: boolean;
   outboundKillSwitch: boolean;
-  dialAllowListOnly: boolean;
-  dialAllowList: string[];
+  dialMode: 'live' | 'test';
+  testAllowList: string[];
+  roleDialPolicy?: Record<string, RoleDialPolicyItem>;
   minWalletBalanceInr: number;
   lowWalletWarningInr: number;
   maxCps: number;
   maxConcurrency: number;
   dailyOrgCallCap: number;
+  perAgentDailyCallCap?: number;
   perAgentDailyMinuteCap: number;
+  rateLimitPerMinute?: number;
 }
 
 interface CampaignItem {
@@ -432,6 +441,14 @@ export function TelephonySettingsPage() {
                 <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
+                    checked={Boolean(compliance.enforceCallingHours)}
+                    onChange={(e) => setCompliance({ ...compliance, enforceCallingHours: e.target.checked })}
+                  />
+                  Enforce Calling Hours Window (IST)
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
                     checked={compliance.recordingEnabled}
                     onChange={(e) => setCompliance({ ...compliance, recordingEnabled: e.target.checked })}
                   />
@@ -501,35 +518,117 @@ export function TelephonySettingsPage() {
                   Outbound Kill Switch (Disable All Outbound)
                 </label>
               </div>
-              <div className="col-span-2 space-y-2 rounded-lg border border-border bg-bg p-3">
-                <label className="flex items-center gap-2 font-semibold text-text">
-                  <input
-                    type="checkbox"
-                    checked={compliance.dialAllowListOnly}
-                    onChange={(e) =>
-                      setCompliance({ ...compliance, dialAllowListOnly: e.target.checked })
-                    }
-                  />
-                  Vobiz Dial Guard (Only Allow-List Test Numbers)
-                </label>
-                <div>
-                  <label className="mb-1 block text-[11px] text-text-muted">
-                    Allowed Test Numbers (comma-separated E.164, e.g. +919096878708)
-                  </label>
-                  <input
-                    type="text"
-                    value={(compliance.dialAllowList || []).join(', ')}
-                    onChange={(e) =>
-                      setCompliance({
-                        ...compliance,
-                        dialAllowList: e.target.value
-                          .split(',')
-                          .map((s) => s.trim())
-                          .filter(Boolean),
-                      })
-                    }
-                    className="min-h-[38px] w-full rounded-lg border border-border bg-bg-surface px-2.5 text-xs"
-                  />
+              <div className="col-span-2 space-y-3 rounded-lg border border-border bg-bg p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-semibold text-text">Production Dial Mode Policy</p>
+                    <p className="text-[11px] text-text-muted">
+                      LIVE allows dialing any valid customer number. Switch to TEST only for temporary sandbox testing.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <label className="flex items-center gap-1.5 font-semibold text-emerald-600 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="dialMode"
+                        value="live"
+                        checked={compliance.dialMode !== 'test'}
+                        onChange={() => setCompliance({ ...compliance, dialMode: 'live' })}
+                      />
+                      LIVE (Production)
+                    </label>
+                    <label className="flex items-center gap-1.5 font-semibold text-amber-600 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="dialMode"
+                        value="test"
+                        checked={compliance.dialMode === 'test'}
+                        onChange={() => setCompliance({ ...compliance, dialMode: 'test' })}
+                      />
+                      TEST (Allow-List Only)
+                    </label>
+                  </div>
+                </div>
+
+                {compliance.dialMode === 'test' && (
+                  <div>
+                    <label className="mb-1 block text-[11px] text-text-muted">
+                      Test Allow-List Numbers (comma-separated E.164, used only when TEST mode is ON)
+                    </label>
+                    <input
+                      type="text"
+                      value={(compliance.testAllowList || []).join(', ')}
+                      onChange={(e) =>
+                        setCompliance({
+                          ...compliance,
+                          testAllowList: e.target.value
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                      className="min-h-[38px] w-full rounded-lg border border-border bg-bg-surface px-2.5 text-xs"
+                    />
+                  </div>
+                )}
+
+                <div className="border-t border-border pt-2">
+                  <p className="mb-1.5 font-semibold text-text">Role Dial Permissions</p>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    {Object.entries(
+                      compliance.roleDialPolicy || {
+                        'Super Admin': { canDial: true, freeDial: true },
+                        Admin: { canDial: true, freeDial: true },
+                        Manager: { canDial: true, freeDial: true },
+                        'Agency Admin': { canDial: true, freeDial: true },
+                        Employee: { canDial: true, freeDial: false },
+                        FOS: { canDial: true, freeDial: false },
+                      },
+                    ).map(([roleName, perms]) => {
+                      const locked = roleName === 'Super Admin';
+                      return (
+                        <div key={roleName} className="flex items-center justify-between rounded border border-border bg-bg-surface px-2.5 py-1.5">
+                          <span className="font-medium text-text">{roleName}</span>
+                          <div className="flex items-center gap-3">
+                            <label className="flex items-center gap-1 text-[11px]">
+                              <input
+                                type="checkbox"
+                                disabled={locked}
+                                checked={perms.canDial}
+                                onChange={(e) =>
+                                  setCompliance({
+                                    ...compliance,
+                                    roleDialPolicy: {
+                                      ...(compliance.roleDialPolicy || {}),
+                                      [roleName]: { ...perms, canDial: e.target.checked },
+                                    },
+                                  })
+                                }
+                              />
+                              Dial
+                            </label>
+                            <label className="flex items-center gap-1 text-[11px]">
+                              <input
+                                type="checkbox"
+                                disabled={locked}
+                                checked={perms.freeDial}
+                                onChange={(e) =>
+                                  setCompliance({
+                                    ...compliance,
+                                    roleDialPolicy: {
+                                      ...(compliance.roleDialPolicy || {}),
+                                      [roleName]: { ...perms, freeDial: e.target.checked },
+                                    },
+                                  })
+                                }
+                              />
+                              Free Dial
+                            </label>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
               <Button type="submit" size="sm" className="col-span-2" disabled={!isSuperAdmin}>

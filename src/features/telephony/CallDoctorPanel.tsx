@@ -38,6 +38,8 @@ interface DoctorCallRow {
 
 interface CallDoctorResponse {
   providerMode: string;
+  dialMode?: 'live' | 'test';
+  dialGuardRemoved?: boolean;
   wssUrl: string;
   publicBaseUrl: string;
   applicationId: string;
@@ -68,6 +70,41 @@ export function CallDoctorPanel() {
 
   const [iceStatus, setIceStatus] = useState<'idle' | 'testing' | 'pass' | 'warn' | 'fail'>('idle');
   const [iceSummary, setIceSummary] = useState('Not tested yet');
+
+  const [dryRunPhone, setDryRunPhone] = useState('');
+  const [dryRunRole, setDryRunRole] = useState('');
+  const [dryRunDncReason, setDryRunDncReason] = useState('');
+  const [dryRunLoading, setDryRunLoading] = useState(false);
+  const [dryRunResult, setDryRunResult] = useState<{
+    allowed: boolean;
+    reason: string;
+    code?: string;
+    normalizedNumber: string | null;
+    testedCallerId: string | null;
+    testedRole: string;
+    dialMode: string;
+    dialGuardRemoved: boolean;
+    checks: Array<{ name: string; status: 'pass' | 'warn' | 'fail'; detail: string }>;
+  } | null>(null);
+
+  const handleDryRunTest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dryRunPhone.trim()) return;
+    setDryRunLoading(true);
+    try {
+      const res = await apiFetch<NonNullable<typeof dryRunResult>>('/telephony/dial-policy/test-number', {
+        method: 'POST',
+        body: JSON.stringify({
+          phone: dryRunPhone.trim(),
+          ...(dryRunRole ? { simulateRole: dryRunRole } : {}),
+          ...(dryRunDncReason.trim() ? { dncOverrideReason: dryRunDncReason.trim() } : {}),
+        }),
+      });
+      setDryRunResult(res);
+    } finally {
+      setDryRunLoading(false);
+    }
+  };
 
   const runServerDiagnostics = useCallback(async () => {
     setLoading(true);
@@ -252,6 +289,14 @@ export function CallDoctorPanel() {
             <p className="text-xs text-text-muted">
               Verifies REST auth, prepaid wallet, public webhooks, Vobiz Voice App attachment, SIP endpoints &amp; NAT traversal.
             </p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-text-muted">
+              <Badge variant={doctor?.dialMode === 'test' ? 'warning' : 'success'}>
+                Dial mode: {(doctor?.dialMode || 'live').toUpperCase()}
+              </Badge>
+              <Badge variant={doctor?.dialGuardRemoved !== false ? 'success' : 'danger'}>
+                Dial Guard removed: {doctor?.dialGuardRemoved !== false ? 'Yes' : 'No'}
+              </Badge>
+            </div>
           </div>
           <Button size="sm" variant="outline" onClick={() => void runServerDiagnostics()} disabled={loading}>
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Run Diagnostics
@@ -285,6 +330,74 @@ export function CallDoctorPanel() {
             <p className="break-all">Ring URL: {doctor.webhookUrls.ring}</p>
             <p className="break-all">Hangup URL: {doctor.webhookUrls.hangup}</p>
             <p className="break-all">Recording URL: {doctor.webhookUrls.recording}</p>
+          </div>
+        )}
+      </Card>
+
+      {/* Test Any Number (Dry-Run Dial Policy Diagnostic) */}
+      <Card className="p-5 space-y-3 text-xs">
+        <div>
+          <h3 className="text-base font-semibold text-text">Test Any Number (Dry-Run Policy Check)</h3>
+          <p className="text-text-muted">
+            Validates E.164 normalization, emergency short-code blocking, role permission, DND check, Caller ID DID, balance &amp; SIP status without placing a real call.
+          </p>
+        </div>
+        <form onSubmit={handleDryRunTest} className="grid grid-cols-1 gap-2 md:grid-cols-4">
+          <input
+            type="text"
+            value={dryRunPhone}
+            onChange={(e) => setDryRunPhone(e.target.value)}
+            placeholder="Number (e.g. 9096878708 or 112)"
+            className="min-h-[38px] rounded-lg border border-border bg-bg px-3 text-xs"
+          />
+          <select
+            aria-label="Test role"
+            value={dryRunRole}
+            onChange={(e) => setDryRunRole(e.target.value)}
+            className="min-h-[38px] rounded-lg border border-border bg-bg px-3 text-xs"
+          >
+            <option value="">Current User Role</option>
+            <option value="Super Admin">Simulate: Super Admin</option>
+            <option value="Employee">Simulate: Employee (Allocated Only)</option>
+          </select>
+          <input
+            type="text"
+            value={dryRunDncReason}
+            onChange={(e) => setDryRunDncReason(e.target.value)}
+            placeholder="Optional DND override reason"
+            className="min-h-[38px] rounded-lg border border-border bg-bg px-3 text-xs"
+          />
+          <Button type="submit" size="sm" disabled={dryRunLoading || !dryRunPhone.trim()}>
+            {dryRunLoading ? 'Testing...' : 'Test any number'}
+          </Button>
+        </form>
+
+        {dryRunResult && (
+          <div className="rounded-xl border border-border bg-bg p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Badge variant={dryRunResult.allowed ? 'success' : 'danger'}>
+                  {dryRunResult.allowed ? 'ALLOWED' : 'BLOCKED'}
+                </Badge>
+                <span className="font-mono font-semibold text-text">
+                  {dryRunResult.normalizedNumber || dryRunPhone}
+                </span>
+                <span className="text-text-muted">
+                  (Role: {dryRunResult.testedRole}, Mode: {dryRunResult.dialMode.toUpperCase()})
+                </span>
+              </div>
+              <span className="text-[11px] font-medium text-text">{dryRunResult.reason}</span>
+            </div>
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {dryRunResult.checks.map((c) => (
+                <div key={c.name} className="flex items-center justify-between rounded border border-border bg-bg-surface px-2.5 py-1.5">
+                  <span className="flex items-center gap-1.5 font-medium text-text">
+                    {renderIcon(c.status)} {c.name}
+                  </span>
+                  <span className="text-[11px] text-text-muted">{c.detail}</span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </Card>

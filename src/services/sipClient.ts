@@ -15,7 +15,7 @@ function clearRegTimeout(): void {
 export interface SipCallbacks {
   onState: (state: 'unregistered' | 'registering' | 'registered' | 'error', error?: string) => void;
   onIncomingCall?: (info: { callUuid: string; callerId?: string; callerName?: string }) => void;
-  onCallRinging?: () => void;
+  onCallRinging?: (info?: { callUuid?: string }) => void;
   onCallConnected?: (info?: { callUuid?: string }) => void;
   onCallTerminated?: (info?: { callUuid?: string; reason?: string }) => void;
   onCallFailed?: (reason?: string) => void;
@@ -161,17 +161,17 @@ export function startSipRegistration(params: {
       });
     });
 
-    vobizClient.on('onCallRemoteRinging', () => {
-      params.onCallRinging?.();
+    vobizClient.on('onCallRemoteRinging', (callInfo?: { callUUID?: string }) => {
+      params.onCallRinging?.({ callUuid: callInfo?.callUUID || vobizClient?.getCallUUID?.() || undefined });
     });
 
     vobizClient.on('onCallConnected', (callInfo?: { callUUID?: string }) => {
-      params.onCallConnected?.({ callUuid: callInfo?.callUUID || vobizClient?.getCallUUID() || undefined });
+      params.onCallConnected?.({ callUuid: callInfo?.callUUID || vobizClient?.getCallUUID?.() || undefined });
     });
 
     vobizClient.on('onCallTerminated', (_evt: unknown, callInfo?: { callUUID?: string; reason?: string }) => {
       params.onCallTerminated?.({
-        callUuid: callInfo?.callUUID || undefined,
+        callUuid: callInfo?.callUUID || vobizClient?.getCallUUID?.() || undefined,
         reason: typeof callInfo?.reason === 'string' ? callInfo.reason : undefined,
       });
     });
@@ -212,9 +212,9 @@ export function placeWebRtcCall(params: {
   callerId: string;
   callRef: string;
   accountId?: string;
-}): boolean {
+}): { started: boolean; vobizCallUuid?: string } {
   if (!vobizClient || !vobizClient.isRegistered()) {
-    return false;
+    return { started: false };
   }
   const extraHeaders: Record<string, string> = {
     'X-VH-CallerId': params.callerId,
@@ -223,7 +223,9 @@ export function placeWebRtcCall(params: {
   if (params.accountId) {
     extraHeaders['X-VH-AccountId'] = params.accountId;
   }
-  return vobizClient.call(params.to, extraHeaders);
+  const started = vobizClient.call(params.to, extraHeaders);
+  const vobizCallUuid = started ? vobizClient.getCallUUID?.() || undefined : undefined;
+  return { started, vobizCallUuid };
 }
 
 export function answerWebRtcCall(callUuid?: string): boolean {

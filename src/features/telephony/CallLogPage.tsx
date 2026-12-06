@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Download, FileSpreadsheet, FileText, Play, PhoneIncoming, PhoneOutgoing, Search } from 'lucide-react';
+import {
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Loader2,
+  Play,
+  PhoneIncoming,
+  PhoneOutgoing,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Square,
+} from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge, Button, Card, EmptyState, Skeleton } from '@/components/ui/Primitives';
 import { useTelephonyStore } from '@/store/useTelephonyStore';
@@ -15,9 +27,31 @@ interface TelephonyReport {
     connectRatePct: number;
     missedRatePct: number;
     avgHandleTimeSec: number;
+    totalTalkSec?: number;
     totalTalkMin: number;
     avgCostInr: number;
   };
+}
+
+function isProcessingTimedOut(call: TelephonyCall): boolean {
+  const st = call.recordingStatus;
+  if (st !== 'pending' && st !== 'processing') return false;
+  const ref = call.endedAt || call.startedAt;
+  const ms = ref ? Date.parse(ref) : NaN;
+  return Number.isFinite(ms) && Date.now() - ms > 30 * 60 * 1000;
+}
+
+function getEffectiveRecordingStatus(call: TelephonyCall): 'pending' | 'processing' | 'available' | 'failed' | 'not_recorded' {
+  if (call.recordingReady || call.recordingStatus === 'available' || call.recordingStatus === 'ready') {
+    return 'available';
+  }
+  if (call.recordingStatus === 'failed' || call.recordingStatus === 'invalid') {
+    return 'failed';
+  }
+  if (call.recordingStatus === 'pending' || call.recordingStatus === 'processing') {
+    return isProcessingTimedOut(call) ? 'failed' : call.recordingStatus;
+  }
+  return 'not_recorded';
 }
 
 export function CallLogPage() {
@@ -28,14 +62,18 @@ export function CallLogPage() {
   const [calls, setCalls] = useState<TelephonyCall[]>([]);
   const [report, setReport] = useState<TelephonyReport | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
   const [direction, setDirection] = useState('all');
   const [status, setStatus] = useState('all');
   const [search, setSearch] = useState('');
-  const [playingUuid, setPlayingUuid] = useState<string | null>(null);
+  const [playingId, setPlayingId] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!opts?.silent) setLoading(true);
+    setLoadError(null);
     try {
       const [callsRes, repRes] = await Promise.all([
         apiFetch<{ calls: TelephonyCall[] }>(
@@ -45,8 +83,10 @@ export function CallLogPage() {
       ]);
       setCalls(callsRes.calls);
       setReport(repRes);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Unable to load call logs');
     } finally {
-      setLoading(false);
+      if (!opts?.silent) setLoading(false);
     }
   }, [direction, status, search]);
 
@@ -54,9 +94,82 @@ export function CallLogPage() {
     void load();
   }, [load]);
 
-  const handlePlayRecording = async (callUuid: string) => {
+  // Auto-poll every 10s ONLY while any visible row is pending/processing
+  const hasProcessingRows = calls.some((c) => {
+    const st = getEffectiveRecordingStatus(c);
+    return st === 'pending' || st === 'processing';
+  });
+
+  useEffect(() => {
+    if (!hasProcessingRows) return;
+    const timer = setInterval(() => {
+      void load({ silent: true });
+    }, 10_000);
+    return () => clearInterval(timer);
+  }, [hasProcessingRows, load]);
+
+  const handleSyncFromVobiz = async () => {
+    setSyncing(true);
     try {
-      const res = await fetch(`/api/telephony/recordings/${encodeURIComponent(callUuid)}/stream`, {
+      const res = await apiFetch<{ synced: number; updated: number; imported?: number; recordingsFetched?: number }>(
+        '/call-logs/sync',
+        { method: 'POST', body: JSON.stringify({}) },
+      );
+      addToast({
+        title: 'Synced from VOBIZ',
+        description: `Checked ${res.synced} CDRs, updated ${res.updated}, imported ${res.imported || 0}, fetched ${res.recordingsFetched || 0} recordings.`,
+        variant: 'success',
+      });
+      await load();
+    } catch (err) {
+      addToast({
+        title: 'Sync failed',
+        description: err instanceof Error ? err.message : 'Unable to sync VOBIZ CDRs',
+        variant: 'error',
+      });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleRetryRecording = async (call: TelephonyCall) => {
+    setRetryingId(call.id);
+    try {
+      const res = await apiFetch<{ call: TelephonyCall }>(
+        `/call-logs/${encodeURIComponent(call.id)}/recording/retry`,
+        { method: 'POST' },
+      );
+      const updated = res.call;
+      if (updated.recordingReady || updated.recordingStatus === 'available') {
+        addToast({ title: 'Recording recovered from VOBIZ', variant: 'success' });
+      } else {
+        addToast({
+          title: 'Recording still unavailable',
+          description: updated.lastError || 'Check Call Doctor or VOBIZ dashboard.',
+          variant: 'warning',
+        });
+      }
+      await load({ silent: true });
+    } catch (err) {
+      addToast({
+        title: 'Retry failed',
+        description: err instanceof Error ? err.message : 'Retry failed',
+        variant: 'error',
+      });
+    } finally {
+      setRetryingId(null);
+    }
+  };
+
+  const handlePlayRecording = async (call: TelephonyCall) => {
+    if (playingId === call.id) {
+      if (audioUrl) URL.revokeObjectURL(audioUrl);
+      setAudioUrl(null);
+      setPlayingId(null);
+      return;
+    }
+    try {
+      const res = await fetch(`/api/call-logs/${encodeURIComponent(call.id)}/recording`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
@@ -67,7 +180,7 @@ export function CallLogPage() {
       if (audioUrl) URL.revokeObjectURL(audioUrl);
       const url = URL.createObjectURL(blob);
       setAudioUrl(url);
-      setPlayingUuid(callUuid);
+      setPlayingId(call.id);
     } catch (err) {
       addToast({
         title: 'Playback blocked',
@@ -77,10 +190,10 @@ export function CallLogPage() {
     }
   };
 
-  const handleDownloadRecording = async (callUuid: string) => {
+  const handleDownloadRecording = async (call: TelephonyCall) => {
     try {
       const res = await fetch(
-        `/api/telephony/recordings/${encodeURIComponent(callUuid)}/stream?download=1`,
+        `/api/call-logs/${encodeURIComponent(call.id)}/recording?download=1`,
         {
           headers: { Authorization: `Bearer ${token}` },
         },
@@ -95,7 +208,7 @@ export function CallLogPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${callUuid}.${ext}`;
+      a.download = `${call.callUuid}.${ext}`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -131,6 +244,14 @@ export function CallLogPage() {
         breadcrumbs={['Telephony', 'Call Logs']}
         onRefresh={() => void load()}
         refreshing={loading}
+        actions={
+          (user?.role === 'Super Admin' || user?.role === 'Admin' || user?.role === 'Manager') ? (
+            <Button size="sm" variant="outline" onClick={() => void handleSyncFromVobiz()} disabled={syncing}>
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              {syncing ? 'Syncing...' : 'Sync from Vobiz'}
+            </Button>
+          ) : undefined
+        }
       />
 
       {report && (
@@ -140,7 +261,13 @@ export function CallLogPage() {
             { label: 'Connect Rate', value: `${report.summary.connectRatePct}%` },
             { label: 'Missed Rate', value: `${report.summary.missedRatePct}%` },
             { label: 'Avg Handle Time', value: `${report.summary.avgHandleTimeSec}s` },
-            { label: 'Total Talk Time', value: `${report.summary.totalTalkMin}m` },
+            {
+              label: 'Total Talk Time',
+              value:
+                typeof report.summary.totalTalkSec === 'number' && report.summary.totalTalkSec < 60
+                  ? `${report.summary.totalTalkSec}s`
+                  : `${report.summary.totalTalkMin}m`,
+            },
             { label: 'Avg Cost / Call', value: `₹${report.summary.avgCostInr}` },
           ].map((stat) => (
             <Card key={stat.label} className="p-3.5">
@@ -151,13 +278,12 @@ export function CallLogPage() {
         </div>
       )}
 
-      {playingUuid && audioUrl && (
-        <Card className="flex flex-wrap items-center justify-between gap-3 border-primary/30 p-4">
-          <div className="text-xs">
-            <p className="font-semibold text-text">Playing Recording: {playingUuid}</p>
-            <p className="text-text-muted">Access logged in immutable compliance audit trail.</p>
-          </div>
-          <audio controls autoPlay src={audioUrl} className="h-9 max-w-xs" />
+      {loadError && (
+        <Card className="border-danger/30 bg-danger-soft p-3 text-xs text-danger-fg flex items-center justify-between">
+          <span>{loadError}</span>
+          <Button size="sm" variant="outline" onClick={() => void load()}>
+            Retry
+          </Button>
         </Card>
       )}
 
@@ -290,42 +416,77 @@ export function CallLogPage() {
                       </Badge>
                     </td>
                     <td className="py-3 pr-3">{c.disposition || '-'}</td>
-                    <td className="py-3 pr-3 tabular-nums">{c.talkSeconds ?? c.durationSec}s</td>
+                    <td className="py-3 pr-3 tabular-nums">{c.billableSeconds ?? c.talkSeconds ?? c.durationSec}s</td>
                     <td className="py-3 text-right">
-                      {c.recordingReady ? (
-                        <div className="inline-flex gap-1">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => void handlePlayRecording(c.callUuid)}
-                          >
-                            <Play className="h-3 w-3" /> Play
-                          </Button>
-                          {(user?.role === 'Super Admin' ||
-                            user?.role === 'Agency Admin' ||
-                            user?.role === 'Employee' ||
-                            user?.role === 'Admin' ||
-                            user?.role === 'Agent') && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => void handleDownloadRecording(c.callUuid)}
-                              title="Download Recording"
-                              aria-label={`Download recording ${c.callUuid}`}
-                            >
-                              <Download className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
-                        </div>
-                      ) : c.recordingStatus === 'invalid' ? (
-                        <span title={c.recordingValidationError || 'Invalid recording'}>
-                          <Badge variant="danger">Invalid</Badge>
-                        </span>
-                      ) : c.recordingStatus === 'processing' ? (
-                        <Badge variant="warning">Processing...</Badge>
-                      ) : (
-                        <span className="text-[11px] text-text-muted">Not recorded</span>
-                      )}
+                      {(() => {
+                        const recStatus = getEffectiveRecordingStatus(c);
+                        const canDownload =
+                          user?.role === 'Super Admin' ||
+                          user?.role === 'Agency Admin' ||
+                          user?.role === 'Employee' ||
+                          user?.role === 'Admin' ||
+                          user?.role === 'Agent';
+                        if (recStatus === 'available') {
+                          const isPlaying = playingId === c.id && Boolean(audioUrl);
+                          return (
+                            <div className="inline-flex flex-col items-end gap-1.5">
+                              <div className="inline-flex items-center gap-1">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => void handlePlayRecording(c)}
+                                >
+                                  {isPlaying ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                                  {isPlaying ? 'Stop' : 'Play'}
+                                </Button>
+                                {typeof c.recordingDuration === 'number' && c.recordingDuration > 0 && (
+                                  <span className="text-[11px] text-text-muted tabular-nums">
+                                    {c.recordingDuration}s
+                                  </span>
+                                )}
+                                {canDownload && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => void handleDownloadRecording(c)}
+                                    title="Download Recording"
+                                    aria-label={`Download recording ${c.callUuid}`}
+                                  >
+                                    <Download className="h-3.5 w-3.5" />
+                                  </Button>
+                                )}
+                              </div>
+                              {isPlaying && audioUrl && (
+                                <audio controls autoPlay src={audioUrl} className="h-8 w-56" />
+                              )}
+                            </div>
+                          );
+                        }
+                        if (recStatus === 'failed') {
+                          return (
+                            <div className="inline-flex items-center gap-1.5" title={c.lastError || c.recordingValidationError || 'Recording fetch failed'}>
+                              <Badge variant="danger">Failed</Badge>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={retryingId === c.id}
+                                onClick={() => void handleRetryRecording(c)}
+                              >
+                                <RotateCcw className={`h-3 w-3 ${retryingId === c.id ? 'animate-spin' : ''}`} />
+                                Retry
+                              </Button>
+                            </div>
+                          );
+                        }
+                        if (recStatus === 'pending' || recStatus === 'processing') {
+                          return (
+                            <Badge variant="warning">
+                              <Loader2 className="h-3 w-3 animate-spin" /> Processing...
+                            </Badge>
+                          );
+                        }
+                        return <span className="text-[11px] text-text-muted">No recording</span>;
+                      })()}
                     </td>
                   </tr>
                 ))}

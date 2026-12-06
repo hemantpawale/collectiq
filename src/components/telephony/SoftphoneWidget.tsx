@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { Badge, Button, Card } from '@/components/ui/Primitives';
-import { apiFetch } from '@/services/api';
+import { ApiError, apiFetch } from '@/services/api';
 import { getSocket } from '@/services/socket';
 import {
   acquireSelectedMicStream,
@@ -58,12 +58,14 @@ export function SoftphoneWidget() {
     sipStatus,
     sipError,
     softphoneOpen,
+    dialInFlight,
     activeCall,
     incomingCall,
     wrapUpCall,
     callerId,
     assignedMobileNumber,
     canEditCallerId,
+    dialMode,
     numbers,
     muted,
     onHold,
@@ -86,6 +88,8 @@ export function SoftphoneWidget() {
 
   const [dialInput, setDialInput] = useState('');
   const [dialError, setDialError] = useState<string | null>(null);
+  const [dncPrompt, setDncPrompt] = useState<{ canOverride: boolean } | null>(null);
+  const [dncOverrideReason, setDncOverrideReason] = useState('');
   const [dtmfOpen, setDtmfOpen] = useState(false);
   const [micLevelPct, setMicLevelPct] = useState(0);
   const [transferOpen, setTransferOpen] = useState(false);
@@ -150,7 +154,11 @@ export function SoftphoneWidget() {
     if (!token) return;
     let mounted = true;
 
-    const syncWebRtcState = (action: 'ringing' | 'connected' | 'ended' | 'failed', statusReason?: string) => {
+    const syncWebRtcState = (
+      action: 'ringing' | 'connected' | 'ended' | 'failed',
+      statusReason?: string,
+      vobizCallUuid?: string,
+    ) => {
       const current = useTelephonyStore.getState().activeCall;
       if (!current) return;
       void apiFetch<{ call: TelephonyCall }>('/telephony/calls/webrtc-session', {
@@ -158,6 +166,7 @@ export function SoftphoneWidget() {
         body: JSON.stringify({
           action,
           callUuid: current.callUuid,
+          ...(vobizCallUuid ? { vobizCallUuid } : {}),
           statusReason,
         }),
       })
@@ -183,8 +192,9 @@ export function SoftphoneWidget() {
           numbers: VobizNumberOption[];
           assignedMobileNumber?: string | null;
           canEditCallerId?: boolean;
+          dialMode?: 'live' | 'test';
           walletBalanceInr: number;
-          compliance: { lowWalletWarningInr: number };
+          compliance: { lowWalletWarningInr: number; dialMode?: 'live' | 'test' };
         }>('/telephony/softphone-config');
         if (!mounted) return;
         setConfig({
@@ -192,6 +202,7 @@ export function SoftphoneWidget() {
           numbers: cfg.numbers,
           assignedMobileNumber: cfg.assignedMobileNumber,
           canEditCallerId: cfg.canEditCallerId,
+          dialMode: cfg.dialMode || cfg.compliance?.dialMode || 'live',
           walletBalanceInr: cfg.walletBalanceInr,
           lowWalletWarningInr: cfg.compliance?.lowWalletWarningInr,
         });
@@ -231,16 +242,16 @@ export function SoftphoneWidget() {
                 recordingReady: false,
               });
             },
-            onCallRinging: () => syncWebRtcState('ringing'),
-            onCallConnected: () => {
+            onCallRinging: (info) => syncWebRtcState('ringing', undefined, info?.callUuid),
+            onCallConnected: (info) => {
               void applyAudioOutputDevice(
                 remoteAudioRef.current,
                 localStorage.getItem(SPEAKER_STORAGE_KEY) || undefined,
               );
-              syncWebRtcState('connected');
+              syncWebRtcState('connected', undefined, info?.callUuid);
             },
             onCallTerminated: (info) => {
-              syncWebRtcState('ended', info?.reason);
+              syncWebRtcState('ended', info?.reason, info?.callUuid);
             },
             onCallFailed: (reason) => {
               syncWebRtcState('failed', reason);
@@ -412,8 +423,9 @@ export function SoftphoneWidget() {
     };
   }, [activeCall, muted, selectedMic]);
 
-  const handleDial = async () => {
+  const handleDial = async (overrideReason?: string) => {
     setDialError(null);
+    if (!overrideReason) setDncPrompt(null);
     try {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
@@ -422,9 +434,18 @@ export function SoftphoneWidget() {
         await ctx.close().catch(() => undefined);
       }
       await acquireSelectedMicStream(selectedMic || undefined);
-      await dialOutbound({ to: dialInput });
+      await dialOutbound({
+        to: dialInput,
+        ...(overrideReason ? { dncOverrideReason: overrideReason } : {}),
+      });
+      setDncPrompt(null);
+      setDncOverrideReason('');
     } catch (err) {
-      setDialError(err instanceof Error ? err.message : 'Call blocked');
+      const msg = err instanceof Error ? err.message : 'Call blocked';
+      setDialError(msg);
+      if (err instanceof ApiError && err.code === 'DNC_WARNING') {
+        setDncPrompt({ canOverride: Boolean(err.canOverride) });
+      }
     }
   };
 
@@ -692,11 +713,18 @@ export function SoftphoneWidget() {
         <Card className="fixed bottom-4 right-4 z-40 w-[340px] max-w-[calc(100vw-2rem)] overflow-hidden border-border bg-bg-surface text-text shadow-elevated">
           {/* Dark Obsidian Header */}
           <div className="flex items-center justify-between bg-navy-900 px-4 py-3 text-white">
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-navy-800 text-brand">
                 <Phone className="h-4 w-4" />
               </span>
-              <p className="text-xs font-bold leading-none text-white">Solvance Softphone</p>
+              <div className="flex items-center gap-1.5">
+                <p className="text-xs font-bold leading-none text-white">Solvance Softphone</p>
+                {dialMode === 'test' && (
+                  <span className="rounded bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 border border-amber-400/40">
+                    Test mode
+                  </span>
+                )}
+              </div>
             </div>
             <div className="flex items-center gap-2">
               <span
@@ -1002,9 +1030,29 @@ export function SoftphoneWidget() {
                 </div>
 
                 {dialError && (
-                  <p role="alert" className="rounded-lg bg-danger-soft p-2 text-[11px] font-medium text-danger-fg">
-                    {dialError}
-                  </p>
+                  <div role="alert" className="rounded-lg bg-danger-soft p-2 text-[11px] font-medium text-danger-fg space-y-2">
+                    <p>{dialError}</p>
+                    {dncPrompt?.canOverride && (
+                      <div className="space-y-1.5 border-t border-danger/20 pt-2">
+                        <input
+                          type="text"
+                          value={dncOverrideReason}
+                          onChange={(e) => setDncOverrideReason(e.target.value)}
+                          placeholder="Enter Admin override reason (audit logged)..."
+                          className="w-full rounded border border-border bg-bg-surface px-2 py-1 text-[11px] text-text"
+                        />
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="w-full"
+                          disabled={dncOverrideReason.trim().length < 3}
+                          onClick={() => void handleDial(dncOverrideReason.trim())}
+                        >
+                          Override DND &amp; Dial
+                        </Button>
+                      </div>
+                    )}
+                  </div>
                 )}
 
                 <div className="grid grid-cols-3 gap-2">
@@ -1079,8 +1127,9 @@ export function SoftphoneWidget() {
                   className="w-full"
                   onClick={() => void handleDial()}
                   disabled={
+                    dialInFlight ||
                     sipStatus !== 'registered' ||
-                    dialInput.replace(/\D/g, '').length < 10 ||
+                    dialInput.replace(/\D/g, '').length < 3 ||
                     !(canEditCallerId ? callerId : assignedMobileNumber || callerId)
                   }
                 >

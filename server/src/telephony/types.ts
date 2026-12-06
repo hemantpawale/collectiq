@@ -25,11 +25,21 @@ export type CallLifecycleStatus =
   | 'no_answer'
   | 'rejected';
 
-export type RecordingStatus = 'none' | 'processing' | 'ready' | 'invalid' | 'failed';
+export type RecordingStatus =
+  | 'pending'
+  | 'processing'
+  | 'available'
+  | 'failed'
+  | 'not_recorded'
+  | 'none'
+  | 'ready'
+  | 'invalid';
 
 export interface TelephonyCallRecord {
   id: string;
   callUuid: string;
+  internalCallId?: string;
+  providerCallId?: string;
   vobizCallUuid?: string;
   sipCallId?: string;
   source?: 'webrtc' | 'softphone' | 'api' | 'inbound';
@@ -61,13 +71,20 @@ export interface TelephonyCallRecord {
   durationSeconds?: number;
   talkSeconds?: number;
   billsec: number;
+  billableSeconds?: number;
+  providerConfirmedDuration?: boolean;
   costInr: number;
   callCost?: number;
   recordingUrl?: string;
   remoteRecordingUrl?: string;
   recordingPath?: string;
   recordingId?: string;
+  recordingProviderId?: string;
   recordingDuration?: number;
+  recordingFormat?: string;
+  recordingFetchedAt?: string;
+  recordingAttempts?: number;
+  lastError?: string;
   recordingChannels?: number;
   recordingSizeBytes?: number;
   recordingStatus?: RecordingStatus;
@@ -112,9 +129,17 @@ export interface VobizNumber {
   active: boolean;
 }
 
+export type DialMode = 'live' | 'test';
+
+export interface RoleDialPolicy {
+  canDial: boolean;
+  freeDial: boolean;
+}
+
 export interface TelephonyComplianceConfig {
   callingHoursStart: string; // HH:mm
   callingHoursEnd: string;   // HH:mm
+  enforceCallingHours: boolean;
   timezone: string;
   maxDailyAttemptsPerAccount: number;
   recordingEnabled: boolean;
@@ -129,9 +154,12 @@ export interface TelephonyComplianceConfig {
   maxCps: number;
   maxConcurrency: number;
   dailyOrgCallCap: number;
+  perAgentDailyCallCap: number;
   perAgentDailyMinuteCap: number;
-  dialAllowListOnly: boolean;
-  dialAllowList: string[];
+  rateLimitPerMinute: number;
+  dialMode: DialMode;
+  testAllowList: string[];
+  roleDialPolicy: Record<string, RoleDialPolicy>;
 }
 
 export interface TelephonyCampaign {
@@ -161,6 +189,16 @@ export interface WebhookLogEntry {
   callUuid: string;
   verified: boolean;
   receivedAt: string;
+}
+
+export interface RawWebhookEvent {
+  id: string;
+  provider: 'vobiz';
+  eventType: string;
+  payload: Record<string, unknown>;
+  receivedAt: string;
+  processed: boolean;
+  error?: string;
 }
 
 export interface TelephonyAgentPresence {

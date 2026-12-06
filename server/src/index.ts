@@ -17,9 +17,9 @@ import { createPortfolioSettingsRouter, startRevertPolicyScheduler } from './rou
 import { setupRealtime } from './socket/realtime.ts';
 import { mockDb } from './data/mockDb.ts';
 import { initPersistence } from './data/persistence.ts';
-import { createTelephonyProvider } from './telephony/provider.ts';
+import { createTelephonyProvider, startRecordingFallbackSync } from './telephony/provider.ts';
 import { createVobizWebhookRouter } from './telephony/webhooks.ts';
-import { createDidRouter, createTelephonyRouter } from './telephony/routes.ts';
+import { createCallLogsRouter, createDidRouter, createTelephonyRouter } from './telephony/routes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -118,8 +118,10 @@ const telephonyProvider = createTelephonyProvider(io);
 const vobizWebhookRouter = createVobizWebhookRouter(io, telephonyProvider);
 const telephonyRouter = createTelephonyRouter(telephonyProvider, io);
 app.use('/webhooks/vobiz', vobizWebhookRouter);
+app.use('/api/webhooks/vobiz', vobizWebhookRouter);
 app.use('/api/telephony/webhook', vobizWebhookRouter);
 app.use('/api/telephony', telephonyRouter);
+app.use('/api/call-logs', createCallLogsRouter(telephonyProvider, io));
 app.use('/api/dids', createDidRouter(telephonyProvider));
 
 const didSyncInterval =
@@ -128,6 +130,9 @@ const didSyncInterval =
         void telephonyProvider.syncDids?.().catch(() => undefined);
       }, 10 * 60 * 1000)
     : null;
+
+const recordingFallbackInterval =
+  NODE_ENV !== 'test' ? startRecordingFallbackSync(telephonyProvider, io) : null;
 
 // Serve built client static files & SPA fallback
 const clientDistDir = path.resolve(__dirname, '../../dist');
@@ -149,6 +154,7 @@ app.use((err: Error, _req: express.Request, res: express.Response, _next: expres
 process.on('SIGTERM', () => {
   clearInterval(ticker);
   if (didSyncInterval) clearInterval(didSyncInterval);
+  if (recordingFallbackInterval) clearInterval(recordingFallbackInterval);
   server.close();
 });
 

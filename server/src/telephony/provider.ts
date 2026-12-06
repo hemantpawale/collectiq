@@ -94,7 +94,10 @@ export interface TelephonyProvider {
   createEndpoint(username: string, password: string, agentId: string, agentName: string): Promise<SipEndpoint>;
   deleteEndpoint(endpointId: string): Promise<void>;
   testConnection(): Promise<{ ok: boolean; message: string; latencyMs: number }>;
-  syncCdrs(): Promise<{ synced: number; updated: number }>;
+  syncCdrs(options?: {
+    startDate?: string;
+    endDate?: string;
+  }): Promise<{ synced: number; updated: number; imported?: number; recordingsFetched?: number }>;
   supervisorControl(
     callUuid: string,
     mode: 'listen' | 'whisper' | 'barge' | 'force-end',
@@ -108,6 +111,32 @@ export interface TelephonyProvider {
   ensureVobizProvisioned?(publicBaseUrl: string): Promise<void>;
   listRemoteEndpoints?(): Promise<RemoteVobizEndpoint[]>;
   listRemoteApplications?(): Promise<RemoteVobizApplication[]>;
+}
+
+/**
+ * Converts raw VOBIZ REST error responses into clear, user-friendly plain-language guidance.
+ */
+export function humanizeVobizError(status: number, rawBody: string): string {
+  const lower = (rawBody || '').toLowerCase();
+  if (status === 402 || lower.includes('insufficient') || lower.includes('balance') || lower.includes('credit')) {
+    return 'VOBIZ prepaid wallet balance is too low to place this call. Please recharge in VOBIZ Console.';
+  }
+  if (lower.includes('kyc') || lower.includes('verification') || lower.includes('not activated')) {
+    return 'Your VOBIZ account or DID KYC verification is pending. Complete verification in VOBIZ Console.';
+  }
+  if (lower.includes('international') || lower.includes('premium') || lower.includes('not permitted') || lower.includes('destination blocked')) {
+    return 'Calling this destination or international/premium prefix is disabled on your VOBIZ account.';
+  }
+  if (lower.includes('unallocated') || lower.includes('invalid number') || lower.includes('not a valid phone')) {
+    return 'Destination phone number is invalid or unreachable on the telecom network.';
+  }
+  if (status === 401 || status === 403 || lower.includes('unauthorized') || lower.includes('authentication')) {
+    return 'VOBIZ API authentication failed. Verify VOBIZ_AUTH_ID and VOBIZ_AUTH_TOKEN.';
+  }
+  if (status === 429 || lower.includes('rate limit') || lower.includes('cps')) {
+    return 'VOBIZ call rate limit (CPS) exceeded. Wait a few seconds and try again.';
+  }
+  return `VOBIZ call request failed (${status}): ${rawBody || 'Unexpected telephony gateway error'}`;
 }
 
 export class VobizProvider implements TelephonyProvider {
@@ -138,7 +167,7 @@ export class VobizProvider implements TelephonyProvider {
     if (!res.ok) {
       telephonyStore.apiErrorsCount += 1;
       const text = await res.text().catch(() => '');
-      throw new Error(`Vobiz API error (${res.status}): ${text || res.statusText}`);
+      throw new Error(humanizeVobizError(res.status, text || res.statusText));
     }
     return (await res.json().catch(() => ({}))) as T;
   }
@@ -330,20 +359,41 @@ export class VobizProvider implements TelephonyProvider {
 
     let remoteUrl = call.remoteRecordingUrl;
     if (!remoteUrl) {
-      const lookupIds = [call.vobizCallUuid, call.callUuid, call.sipCallId].filter((v): v is string => Boolean(v));
+      const lookupIds = Array.from(
+        new Set([call.providerCallId, call.vobizCallUuid, call.parentCallUuid, call.callUuid, call.sipCallId].filter((v): v is string => Boolean(v))),
+      );
       for (const uid of lookupIds) {
         try {
           const data = await this.request<{
-            objects?: Array<{ call_uuid?: string; recording_url?: string; url?: string; recording_id?: string }>;
+            objects?: Array<{
+              call_uuid?: string;
+              record_url?: string;
+              recording_url?: string;
+              file_url?: string;
+              url?: string;
+              recording_id?: string;
+              recording_duration?: number;
+              recording_duration_ms?: number;
+              file_format?: string;
+            }>;
           }>(`/api/v1/Account/${this.authId}/Recording/?call_uuid=${encodeURIComponent(uid)}`);
-          const match = data.objects?.find((o) => o.recording_url || o.url) || data.objects?.[0];
+          const match =
+            data.objects?.find((o) => o.record_url || o.recording_url || o.file_url || o.url) ||
+            data.objects?.[0];
           if (match) {
             remoteUrl =
+              match.record_url ||
               match.recording_url ||
+              match.file_url ||
               match.url ||
               (match.recording_id
-                ? `https://media.vobiz.ai/v1/Account/${this.authId}/Recording/${match.recording_id}.mp3`
+                ? `https://api.vobiz.ai/api/v1/Account/${this.authId}/Recording/${match.recording_id}`
                 : undefined);
+            if (match.recording_id) {
+              call.recordingId = match.recording_id;
+              call.recordingProviderId = match.recording_id;
+            }
+            if (match.file_format) call.recordingFormat = match.file_format;
             if (remoteUrl) {
               call.remoteRecordingUrl = remoteUrl;
               break;
@@ -355,21 +405,46 @@ export class VobizProvider implements TelephonyProvider {
       }
     }
 
-    // Fallback scan of recent recordings if VOBIZ used a child B-leg UUID
+    // Fallback scan of recent recordings if VOBIZ used a child B-leg UUID or time-window match
     if (!remoteUrl) {
       try {
         const list = await this.request<{
           objects?: Array<{
             call_uuid?: string;
+            parent_call_uuid?: string;
+            record_url?: string;
             recording_url?: string;
+            file_url?: string;
+            url?: string;
+            recording_id?: string;
+            from_number?: string;
+            to_number?: string;
             recording_start_time?: string;
+            file_format?: string;
           }>;
-        }>(`/api/v1/Account/${this.authId}/Recording/?limit=30`);
-        const callIds = new Set([call.callUuid, call.vobizCallUuid, call.sipCallId].filter(Boolean));
-        const direct = list.objects?.find((r) => r.call_uuid && callIds.has(r.call_uuid));
-        if (direct?.recording_url) {
-          remoteUrl = direct.recording_url;
+        }>(`/api/v1/Account/${this.authId}/Recording/?limit=50`);
+        const callIds = new Set(
+          [call.providerCallId, call.vobizCallUuid, call.parentCallUuid, call.callUuid, call.sipCallId].filter(Boolean),
+        );
+        const callTo = normalizeToE164(call.to);
+        const callStartMs = Date.parse(call.startedAt);
+        const direct =
+          list.objects?.find((r) => (r.call_uuid && callIds.has(r.call_uuid)) || (r.parent_call_uuid && callIds.has(r.parent_call_uuid))) ||
+          list.objects?.find((r) => {
+            if (!callTo || !r.to_number || !r.recording_start_time) return false;
+            const rTo = normalizeToE164(r.to_number);
+            const rStartMs = Date.parse(r.recording_start_time);
+            return rTo === callTo && Number.isFinite(callStartMs) && Number.isFinite(rStartMs) && Math.abs(rStartMs - callStartMs) <= 90_000;
+          });
+        const directUrl = direct?.record_url || direct?.recording_url || direct?.file_url || direct?.url;
+        if (directUrl) {
+          remoteUrl = directUrl;
           call.remoteRecordingUrl = remoteUrl;
+          if (direct?.recording_id) {
+            call.recordingId = direct.recording_id;
+            call.recordingProviderId = direct.recording_id;
+          }
+          if (direct?.file_format) call.recordingFormat = direct.file_format;
         }
       } catch {
         // ignore fallback lookup failure
@@ -394,9 +469,10 @@ export class VobizProvider implements TelephonyProvider {
 
     const validation = validateRecordingAudio(buffer, call.talkSeconds || call.durationSec);
     if (!validation.valid) {
-      call.recordingStatus = 'invalid';
+      call.recordingStatus = 'failed';
       call.recordingReady = false;
       call.recordingValidationError = validation.reason || 'Recording failed quality validation';
+      call.lastError = call.recordingValidationError;
       mockDb.notifications.unshift({
         id: `ntf-rec-invalid-${Date.now()}`,
         title: 'Call Recording Validation Alert',
@@ -422,12 +498,15 @@ export class VobizProvider implements TelephonyProvider {
     }
     call.recordingPath = storedPath;
     call.recordingDuration = validation.durationSec;
+    call.recordingFormat = detected.ext;
+    call.recordingFetchedAt = new Date().toISOString();
     call.recordingChannels = validation.channels;
     call.recordingSizeBytes = buffer.length;
-    call.recordingStatus = 'ready';
+    call.recordingStatus = 'available';
     call.recordingReady = true;
     call.recordingValidationError = undefined;
-    call.recordingUrl = `/api/telephony/recordings/${call.callUuid}/stream`;
+    call.lastError = undefined;
+    call.recordingUrl = `/api/call-logs/${call.id}/recording`;
     saveDatabase();
     return {
       buffer,
@@ -537,102 +616,232 @@ export class VobizProvider implements TelephonyProvider {
     }
   }
 
-  async syncCdrs(): Promise<{ synced: number; updated: number }> {
+  async syncCdrs(options?: {
+    startDate?: string;
+    endDate?: string;
+  }): Promise<{ synced: number; updated: number; imported: number; recordingsFetched: number }> {
+    const cdrParams = new URLSearchParams({ limit: '100' });
+    const recParams = new URLSearchParams({ limit: '100' });
+    if (options?.startDate) {
+      cdrParams.set('start_date', options.startDate);
+      recParams.set('start_date', options.startDate);
+    }
+    if (options?.endDate) {
+      cdrParams.set('end_date', options.endDate);
+      recParams.set('end_date', options.endDate);
+    }
+
     const [cdrRes, recRes] = await Promise.all([
       this.request<{
         objects?: Array<{
           uuid?: string;
           call_uuid?: string;
           parent_call_uuid?: string;
+          from_number?: string;
+          to_number?: string;
+          call_direction?: string;
+          direction?: string;
           billsec?: number;
+          bill_duration?: number;
           duration?: number;
           total_cost?: number | string;
           cost?: number | string;
           total_amount?: number | string;
+          initiation_time?: string;
           answer_time?: string;
           end_time?: string;
           hangup_cause?: string;
           hangup_cause_code?: string | number;
           hangup_source?: string;
         }>;
-      }>(`/api/v1/Account/${this.authId}/cdr?limit=50`).catch(() => ({ objects: [] })),
+      }>(`/api/v1/Account/${this.authId}/cdr?${cdrParams.toString()}`).catch(() => ({ objects: [] })),
       this.request<{
         objects?: Array<{
           call_uuid?: string;
+          parent_call_uuid?: string;
+          from_number?: string;
+          to_number?: string;
           recording_id?: string;
+          record_url?: string;
           recording_url?: string;
+          file_url?: string;
+          url?: string;
+          recording_duration?: number;
           recording_duration_ms?: number;
+          file_format?: string;
+          recording_start_time?: string;
         }>;
-      }>(`/api/v1/Account/${this.authId}/Recording/?limit=50`).catch(() => ({ objects: [] })),
+      }>(`/api/v1/Account/${this.authId}/Recording/?${recParams.toString()}`).catch(() => ({ objects: [] })),
     ]);
 
     const rows = cdrRes.objects || [];
-    const recMap = new Map<string, { url: string; id?: string; durationSec?: number }>();
+    const recMap = new Map<string, { url: string; id?: string; durationSec?: number; format?: string }>();
     for (const r of recRes.objects || []) {
-      if (r.call_uuid && r.recording_url) {
+      const recUrl = r.record_url || r.recording_url || r.file_url || r.url ||
+        (r.recording_id ? `https://api.vobiz.ai/api/v1/Account/${this.authId}/Recording/${r.recording_id}` : '');
+      if (r.call_uuid && recUrl) {
         recMap.set(r.call_uuid, {
-          url: r.recording_url,
+          url: recUrl,
           id: r.recording_id,
-          durationSec: typeof r.recording_duration_ms === 'number' ? Math.round(r.recording_duration_ms / 1000) : undefined,
+          durationSec:
+            typeof r.recording_duration === 'number'
+              ? Math.round(r.recording_duration)
+              : typeof r.recording_duration_ms === 'number'
+                ? Math.round(r.recording_duration_ms / 1000)
+                : undefined,
+          format: r.file_format || 'mp3',
         });
       }
     }
 
     let updated = 0;
+    let imported = 0;
+    let recordingsFetched = 0;
+
     for (const row of rows) {
       const uid = row.call_uuid || row.uuid;
       const parentUid = row.parent_call_uuid;
       if (!uid) continue;
-      const existing = telephonyStore.calls.find(
+
+      let existing = telephonyStore.calls.find(
         (c) =>
-          c.callUuid === uid ||
+          c.providerCallId === uid ||
           c.vobizCallUuid === uid ||
+          c.callUuid === uid ||
           c.sipCallId === uid ||
-          (parentUid && (c.callUuid === parentUid || c.vobizCallUuid === parentUid)),
+          (parentUid && (c.providerCallId === parentUid || c.vobizCallUuid === parentUid || c.callUuid === parentUid)),
       );
-      if (!existing) continue;
 
-      const billsec = Number(row.billsec ?? 0);
-      existing.billsec = Number.isFinite(billsec) ? billsec : 0;
-      existing.talkSeconds = existing.billsec;
-      existing.durationSec = existing.billsec;
-      existing.durationSeconds = existing.billsec;
-
-      if (row.answer_time) existing.answeredAt = row.answer_time;
-      if (row.end_time) existing.endedAt = row.end_time;
-      if (row.hangup_cause) existing.hangupCause = row.hangup_cause;
-      if (row.hangup_cause_code !== undefined) existing.hangupCauseCode = String(row.hangup_cause_code);
-      if (row.hangup_source) existing.hangupSource = row.hangup_source;
-      if (parentUid) existing.parentCallUuid = parentUid;
-
-      const rawCost = Number(row.total_cost ?? row.cost ?? row.total_amount);
-      if (Number.isFinite(rawCost) && rawCost >= 0) {
-        existing.costInr = Number(rawCost.toFixed(2));
-        existing.callCost = existing.costInr;
-      }
-
-      if (existing.billsec <= 0 && !existing.answeredAt) {
-        existing.status = existing.direction === 'inbound' ? 'missed' : 'no_answer';
-        existing.recordingReady = false;
-        existing.recordingStatus = 'none';
-      } else if (existing.billsec > 0 && existing.status !== 'completed') {
-        existing.status = 'completed';
-      }
-
-      const recMeta = recMap.get(uid) || (parentUid ? recMap.get(parentUid) : undefined);
-      if (recMeta) {
-        existing.remoteRecordingUrl = recMeta.url;
-        if (recMeta.id) existing.recordingId = recMeta.id;
-        if (recMeta.durationSec !== undefined) existing.recordingDuration = recMeta.durationSec;
-        if (existing.recordingStatus !== 'ready' && existing.recordingStatus !== 'invalid') {
-          existing.recordingStatus = 'processing';
+      // Fallback time-window match (±60s) on normalized destination number
+      if (!existing && row.to_number && row.initiation_time) {
+        const normTo = normalizeToE164(row.to_number);
+        const initMs = Date.parse(row.initiation_time);
+        if (normTo && Number.isFinite(initMs)) {
+          existing = telephonyStore.calls.find((c) => {
+            const cTo = normalizeToE164(c.to);
+            const cStartMs = Date.parse(c.startedAt);
+            return cTo === normTo && Number.isFinite(cStartMs) && Math.abs(cStartMs - initMs) <= 60_000;
+          });
         }
       }
-      updated += 1;
+
+      if (!existing) {
+        const fromE164 = row.from_number ? normalizeToE164(row.from_number) || row.from_number : 'sip:solvance';
+        const toE164 = row.to_number ? normalizeToE164(row.to_number) || row.to_number : '';
+        const billsec = Number(row.billsec ?? row.bill_duration ?? row.duration ?? 0);
+        const dirRaw = (row.call_direction || row.direction || 'outbound').toLowerCase();
+        const direction = dirRaw.includes('inbound') ? 'inbound' : 'outbound';
+        const rawCost = Number(row.total_cost ?? row.cost ?? row.total_amount ?? 0);
+        const recMeta = recMap.get(uid) || (parentUid ? recMap.get(parentUid) : undefined);
+
+        existing = {
+          id: `tcall-vbz-${uid.slice(0, 12)}-${Date.now().toString().slice(-4)}`,
+          callUuid: uid,
+          internalCallId: uid,
+          providerCallId: uid,
+          vobizCallUuid: uid,
+          parentCallUuid: parentUid,
+          source: fromE164.startsWith('sip:') ? 'webrtc' : 'api',
+          direction,
+          from: fromE164,
+          to: toE164,
+          maskedFrom: fromE164,
+          maskedTo: toE164 ? maskPhoneNumber(toE164) : '-',
+          customerName: 'Vobiz Synced Call',
+          agentName: 'Super Admin',
+          status: billsec > 0 ? 'completed' : direction === 'inbound' ? 'missed' : 'no_answer',
+          startedAt: row.initiation_time || row.answer_time || new Date().toISOString(),
+          answeredAt: row.answer_time,
+          endedAt: row.end_time,
+          durationSec: billsec,
+          durationSeconds: billsec,
+          talkSeconds: billsec,
+          billsec,
+          billableSeconds: billsec,
+          providerConfirmedDuration: true,
+          costInr: Number.isFinite(rawCost) ? Number(rawCost.toFixed(2)) : 0,
+          callCost: Number.isFinite(rawCost) ? Number(rawCost.toFixed(2)) : 0,
+          hangupCause: row.hangup_cause,
+          hangupCauseCode: row.hangup_cause_code !== undefined ? String(row.hangup_cause_code) : undefined,
+          hangupSource: row.hangup_source,
+          remoteRecordingUrl: recMeta?.url,
+          recordingId: recMeta?.id,
+          recordingProviderId: recMeta?.id,
+          recordingDuration: recMeta?.durationSec,
+          recordingFormat: recMeta?.format,
+          recordingAttempts: 0,
+          recordingReady: false,
+          recordingStatus: recMeta ? 'processing' : billsec > 0 ? 'pending' : 'not_recorded',
+        };
+        telephonyStore.calls.unshift(existing);
+        imported += 1;
+      } else {
+        existing.providerCallId = existing.providerCallId || uid;
+        existing.vobizCallUuid = existing.vobizCallUuid || uid;
+        const billsec = Number(row.billsec ?? row.bill_duration ?? row.duration ?? 0);
+        if (Number.isFinite(billsec)) {
+          existing.billsec = billsec;
+          existing.billableSeconds = billsec;
+          existing.talkSeconds = billsec;
+          existing.durationSec = billsec;
+          existing.durationSeconds = billsec;
+          existing.providerConfirmedDuration = true;
+        }
+        if (row.answer_time) existing.answeredAt = row.answer_time;
+        if (row.end_time) existing.endedAt = row.end_time;
+        if (row.hangup_cause) existing.hangupCause = row.hangup_cause;
+        if (row.hangup_cause_code !== undefined) existing.hangupCauseCode = String(row.hangup_cause_code);
+        if (row.hangup_source) existing.hangupSource = row.hangup_source;
+        if (parentUid) existing.parentCallUuid = parentUid;
+
+        const rawCost = Number(row.total_cost ?? row.cost ?? row.total_amount);
+        if (Number.isFinite(rawCost) && rawCost >= 0) {
+          existing.costInr = Number(rawCost.toFixed(2));
+          existing.callCost = existing.costInr;
+        }
+
+        const recMeta = recMap.get(uid) || (parentUid ? recMap.get(parentUid) : undefined);
+        if (existing.billsec <= 0 && !existing.answeredAt && !recMeta) {
+          existing.status = existing.direction === 'inbound' ? 'missed' : 'no_answer';
+          existing.recordingReady = false;
+          existing.recordingStatus = 'not_recorded';
+        } else if (existing.billsec > 0 && existing.status !== 'completed') {
+          existing.status = 'completed';
+        }
+
+        if (recMeta) {
+          existing.remoteRecordingUrl = recMeta.url;
+          if (recMeta.id) {
+            existing.recordingId = recMeta.id;
+            existing.recordingProviderId = recMeta.id;
+          }
+          if (recMeta.durationSec !== undefined) existing.recordingDuration = recMeta.durationSec;
+          if (recMeta.format) existing.recordingFormat = recMeta.format;
+          if (existing.recordingStatus !== 'available' && existing.recordingStatus !== 'ready') {
+            existing.recordingStatus = 'processing';
+          }
+        }
+        updated += 1;
+      }
+
+      if (
+        existing.remoteRecordingUrl &&
+        existing.recordingStatus !== 'available' &&
+        existing.recordingStatus !== 'ready'
+      ) {
+        const fetched = await this.fetchRecordingAudio(existing).catch(() => null);
+        if (fetched) {
+          recordingsFetched += 1;
+          this.io?.emit('call:recording_ready', {
+            callUuid: existing.callUuid,
+            recordingUrl: existing.recordingUrl,
+          });
+        }
+      }
     }
 
-    if (updated > 0) saveDatabase();
-    return { synced: rows.length, updated };
+    if (updated > 0 || imported > 0 || recordingsFetched > 0) saveDatabase();
+    return { synced: rows.length, updated, imported, recordingsFetched };
   }
 
   async supervisorControl(
@@ -1019,6 +1228,81 @@ export class UnconfiguredTelephonyProvider implements TelephonyProvider {
   async setupApplication(): Promise<{ applicationId: string; message: string }> {
     return this.fail();
   }
+}
+
+export async function runRecordingFallbackSync(
+  provider: TelephonyProvider,
+  io?: SocketIOServer,
+): Promise<{ checked: number; recovered: number; markedFailed: number }> {
+  if (provider.mode !== 'vobiz') {
+    return { checked: 0, recovered: 0, markedFailed: 0 };
+  }
+  const nowMs = Date.now();
+  const candidates = telephonyStore.calls.filter((c) => {
+    const st = c.recordingStatus;
+    if (st !== 'pending' && st !== 'processing') return false;
+    const refTime = c.endedAt ? Date.parse(c.endedAt) : Date.parse(c.startedAt);
+    return Number.isFinite(refTime) && nowMs - refTime >= 30_000;
+  });
+  if (candidates.length === 0) return { checked: 0, recovered: 0, markedFailed: 0 };
+
+  await provider.syncCdrs().catch(() => undefined);
+
+  let recovered = 0;
+  let markedFailed = 0;
+  for (const call of candidates) {
+    if (call.recordingStatus === 'available' || call.recordingStatus === 'ready') {
+      recovered += 1;
+      continue;
+    }
+    const endedMs = call.endedAt ? Date.parse(call.endedAt) : Date.parse(call.startedAt);
+    const ageMs = nowMs - endedMs;
+    const attempts = (call.recordingAttempts || 0) + 1;
+
+    if (ageMs > 30 * 60 * 1000 || attempts > 10) {
+      call.recordingStatus = 'failed';
+      call.recordingReady = false;
+      call.lastError =
+        call.lastError || 'Recording not available from VOBIZ after 10 attempts (30 minutes).';
+      markedFailed += 1;
+      io?.emit('call:updated', call);
+      continue;
+    }
+
+    call.recordingAttempts = attempts;
+    const audio = provider.fetchRecordingAudio
+      ? await provider.fetchRecordingAudio(call).catch(() => null)
+      : null;
+
+    if (audio) {
+      recovered += 1;
+      io?.emit('call:recording_ready', { callUuid: call.callUuid, recordingUrl: call.recordingUrl });
+      io?.emit('call:updated', call);
+    } else if (!call.lastError) {
+      call.lastError = `Pending VOBIZ recording fetch (attempt ${attempts}/10)`;
+    }
+    console.info(
+      JSON.stringify({
+        event: 'recording_fallback_sync',
+        callId: call.id,
+        callUuid: call.callUuid,
+        providerCallId: call.providerCallId || null,
+        attempt: attempts,
+        status: call.recordingStatus,
+      }),
+    );
+  }
+  saveDatabase();
+  return { checked: candidates.length, recovered, markedFailed };
+}
+
+export function startRecordingFallbackSync(
+  provider: TelephonyProvider,
+  io?: SocketIOServer,
+): NodeJS.Timeout {
+  return setInterval(() => {
+    void runRecordingFallbackSync(provider, io).catch(() => undefined);
+  }, 60 * 1000);
 }
 
 export function createTelephonyProvider(io?: SocketIOServer): TelephonyProvider {

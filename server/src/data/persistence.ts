@@ -3,7 +3,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import bcrypt from 'bcryptjs';
 import { mockDb } from './mockDb.ts';
-import { telephonyStore } from '../telephony/store.ts';
+import { DEFAULT_ROLE_DIAL_POLICY, telephonyStore } from '../telephony/store.ts';
 import { generateDefaultSubscriptionPlans } from './seedGenerator.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -64,6 +64,7 @@ export interface PersistedDatabase {
     manualFormats?: typeof mockDb.manualFormats;
     uploadJobs?: typeof mockDb.uploadJobs;
     auditLogs?: typeof mockDb.auditLogs;
+    rawWebhookEvents?: typeof telephonyStore.rawWebhookEvents;
   };
 }
 
@@ -119,6 +120,7 @@ export function snapshotDatabase(): PersistedDatabase {
       manualFormats: mockDb.manualFormats,
       uploadJobs: mockDb.uploadJobs,
       auditLogs: mockDb.auditLogs,
+      rawWebhookEvents: telephonyStore.rawWebhookEvents,
     },
   };
 }
@@ -208,6 +210,7 @@ function resetMemoryToBlankSlate(): void {
   mockDb.liveActivity = [];
   telephonyStore.calls = [];
   telephonyStore.campaigns = [];
+  telephonyStore.rawWebhookEvents = [];
 }
 
 export function applySnapshotToMemory(db: PersistedDatabase): void {
@@ -249,7 +252,23 @@ export function applySnapshotToMemory(db: PersistedDatabase): void {
     );
     telephonyStore.endpoints =
       savedEndpoints.length > 0 ? savedEndpoints : telephonyStore.endpoints;
-    telephonyStore.compliance = db.preserved.telephonyConfig.compliance || telephonyStore.compliance;
+    const savedCompliance = (db.preserved.telephonyConfig.compliance || {}) as unknown as Record<string, unknown>;
+    const envForcesTest = (process.env.DIAL_MODE || '').trim().toLowerCase() === 'test';
+    const migratedDialMode = envForcesTest ? 'test' : savedCompliance.dialMode === 'test' ? 'test' : 'live';
+    const { dialAllowListOnly: _dropGuard, dialAllowList: _dropAllowList, ...cleanSavedCompliance } = savedCompliance;
+    telephonyStore.compliance = {
+      ...telephonyStore.compliance,
+      ...cleanSavedCompliance,
+      dialMode: migratedDialMode,
+      enforceCallingHours: typeof savedCompliance.enforceCallingHours === 'boolean' ? savedCompliance.enforceCallingHours : false,
+      testAllowList: Array.isArray(savedCompliance.testAllowList)
+        ? (savedCompliance.testAllowList as unknown[]).map((v) => String(v))
+        : telephonyStore.compliance.testAllowList,
+      roleDialPolicy: {
+        ...DEFAULT_ROLE_DIAL_POLICY,
+        ...((savedCompliance.roleDialPolicy as Record<string, { canDial: boolean; freeDial: boolean }>) || {}),
+      },
+    };
     telephonyStore.dndList = new Set(db.preserved.telephonyConfig.dndList || []);
     telephonyStore.applicationId = db.preserved.telephonyConfig.applicationId || telephonyStore.applicationId;
     telephonyStore.walletBalanceInr = db.preserved.telephonyConfig.walletBalanceInr ?? telephonyStore.walletBalanceInr;
@@ -269,8 +288,31 @@ export function applySnapshotToMemory(db: PersistedDatabase): void {
   mockDb.modules = db.business.modules || mockDb.modules;
   mockDb.notifications = Array.isArray(db.business.notifications) ? db.business.notifications : [];
   mockDb.liveActivity = Array.isArray(db.business.liveActivity) ? db.business.liveActivity : [];
-  telephonyStore.calls = Array.isArray(db.business.calls) ? db.business.calls : [];
+  telephonyStore.calls = (Array.isArray(db.business.calls) ? db.business.calls : []).map((call) => {
+    const rawStatus = call.recordingStatus;
+    const normalizedRecordingStatus =
+      rawStatus === 'ready'
+        ? 'available'
+        : rawStatus === 'invalid'
+          ? 'failed'
+          : rawStatus === 'none'
+            ? 'not_recorded'
+            : rawStatus || (call.recordingReady ? 'available' : 'not_recorded');
+    return {
+      ...call,
+      internalCallId: call.internalCallId || call.callUuid,
+      providerCallId: call.providerCallId || call.vobizCallUuid,
+      billableSeconds: call.billableSeconds ?? call.billsec ?? call.talkSeconds ?? call.durationSec ?? 0,
+      recordingProviderId: call.recordingProviderId || call.recordingId,
+      recordingAttempts: call.recordingAttempts ?? 0,
+      lastError: call.lastError || call.recordingValidationError,
+      recordingStatus: normalizedRecordingStatus,
+    };
+  });
   telephonyStore.campaigns = Array.isArray(db.business.campaigns) ? db.business.campaigns : [];
+  telephonyStore.rawWebhookEvents = Array.isArray(db.business.rawWebhookEvents)
+    ? db.business.rawWebhookEvents
+    : [];
   mockDb.portfolios = Array.isArray(db.business.portfolios) ? db.business.portfolios : [];
   mockDb.dpCodes = Array.isArray(db.business.dpCodes) ? db.business.dpCodes : [];
   mockDb.portfolioValues = Array.isArray(db.business.portfolioValues) ? db.business.portfolioValues : [];

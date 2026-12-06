@@ -36,3 +36,24 @@ Every file across `src/`, `server/`, `scripts/`, and `public/` was audited for f
    - **Root Cause C (Account Summary Timeout vs Balance/Endpoint 200):** `GET /api/v1/Account/{auth_id}/` timed out on VOBIZ API gateway, whereas `GET /api/v1/Account/{auth_id}/balance/INR` responds HTTP `200` in `<300ms`.
    - **Root Cause D (Application URI Comparison):** VOBIZ `GET /Endpoint/` returns `application` as `/v1/Account/{auth_id}/Application/{app_id}/` rather than raw `{app_id}`.
    - **Root Cause E (Dual-Leg Recording):** `<Record>` placed before `<Dial>` requires `recordSession="true"` (and live `POST /Call/{uuid}/Record/` takes `"record_channel_type": "stereo"`) so both caller and callee voices are captured without blocking `<Dial>`.
+
+---
+
+## 3. Dial Guard & `TEST_PHONE` Allow-List Removal Audit
+
+All references to `Dial Guard`, `DIAL_GUARD`, `TEST_PHONE`, `ALLOW_TEST_NUMBERS_ONLY`, `dialAllowListOnly`, and `dialAllowList` found across the codebase:
+
+| File & Line(s) | Legacy Restriction Found | Replacement / Removal |
+|---|---|---|
+| `server/src/telephony/routing.ts:112-121` | `if (... && telephonyStore.compliance.dialAllowListOnly && !telephonyStore.compliance.dialAllowList.includes(e164))` returning `"Vobiz Dial Guard is ON: only TEST_PHONE numbers in the allow-list can be dialed."` | **Removed.** Replaced with configurable `dialMode: 'live' \| 'test'` (defaults to `'live'`), E.164 normalization, emergency short-code blocking, role `canDial`/`freeDial` enforcement, optional calling hours, DNC warning + Admin override, balance/rate caps, and dial audit trail |
+| `server/src/telephony/types.ts:133-134` | `dialAllowListOnly: boolean; dialAllowList: string[];` | **Deleted.** Replaced with `dialMode: 'live' \| 'test'`, `testAllowList: string[]`, `enforceCallingHours: boolean`, `roleDialPolicy`, `perAgentDailyCallCap`, `rateLimitPerMinute` |
+| `server/src/telephony/store.ts:69-73` | `dialAllowListOnly` + `dialAllowList` seeded from `TEST_PHONE_1` / `TEST_PHONE_2` | **Deleted.** Seeded `dialMode: process.env.DIAL_MODE === 'test' ? 'test' : 'live'` and default `roleDialPolicy` |
+| `server/src/data/persistence.ts:252` | Snapshot loader restored `telephonyStore.compliance` blindly, keeping stale `dialAllowListOnly: true` flags in Render `collectiq-db.json` | **Fixed.** Migrates loaded compliance onto new schema, defaulting `dialMode` to `'live'` unless `DIAL_MODE=test` or explicitly saved in `'test'` |
+| `server/src/telephony/routes.ts:1071-1076` | `PATCH /telephony/compliance` accepted `dialAllowListOnly` and `dialAllowList` | **Replaced** with `dialMode`, `testAllowList`, `enforceCallingHours`, `roleDialPolicy`, plus `POST /telephony/dial-policy/test-number` dry-run endpoint |
+| `src/features/telephony/TelephonySettingsPage.tsx:37-38, 504-534` | `"Vobiz Dial Guard (Only Allow-List Test Numbers)"` checkbox & allow-list input | **Replaced** with `Dial Mode` selector (`LIVE` vs `TEST`), Calling Hours toggle, and Role Dial Permissions matrix |
+| `server/src/data/seedGenerator.ts:500-565` | `TEST_PHONE_1` / `TEST_PHONE_2` seeded test accounts (`AC-TEST-001`, `AC-TEST-002`) | **Removed** `TEST_PHONE_*` env dependency |
+| `.env:18-19`, `server/.env:20-21`, `server/.env.example:46-48` | `ALLOW_TEST_NUMBERS_ONLY`, `TEST_PHONE_1`, `TEST_PHONE_2` | **Removed** `ALLOW_TEST_NUMBERS_ONLY` and `TEST_PHONE_*`; documented and enabled `DIAL_MODE=live` |
+
+### Production Deployment Environment Action Required (Render Dashboard)
+- **Delete env vars:** `TEST_PHONE_1`, `TEST_PHONE_2`, `ALLOW_TEST_NUMBERS_ONLY`, `DIAL_GUARD`
+- **Set env var:** `DIAL_MODE=live`
