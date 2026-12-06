@@ -136,10 +136,10 @@ router.get('/tasks', authenticate, (req: AuthedRequest, res) => {
 });
 
 const createTaskSchema = z.object({
-  title: z.string().min(3),
+  title: z.string().trim().min(1),
   description: z.string().default(''),
   priority: z.enum(['Low', 'Medium', 'High', 'Urgent']).default('Medium'),
-  assignee: z.string().min(2),
+  assignee: z.string().trim().min(1),
   accountNumber: z.string().default(''),
   dueDate: z.string().default(() => new Date().toISOString().slice(0, 10)),
 });
@@ -2022,12 +2022,12 @@ router.post('/modules/:moduleName', authenticate, (req, res) => {
     return;
   }
   const schema = z.object({
-    name: z.string().min(3),
-    category: z.string().min(2),
-    owner: z.string().min(2),
+    name: z.string().trim().min(1),
+    category: z.string().trim().min(1).default('Operations'),
+    owner: z.string().trim().min(1).default('Super Admin'),
     metricLabel: z.string().default('Target'),
     metricValue: z.string().default('100%'),
-    description: z.string().min(4),
+    description: z.string().trim().optional().default(''),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {

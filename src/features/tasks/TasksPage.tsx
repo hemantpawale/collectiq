@@ -43,14 +43,30 @@ export function TasksPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newTitle.trim().length < 3) return;
-    const res = await apiFetch<{ task: TaskItem }>('/tasks', {
-      method: 'POST',
-      body: JSON.stringify({ title: newTitle.trim(), assignee: newAssignee, priority: 'High' }),
-    });
-    setTasks((prev) => [res.task, ...prev]);
-    setNewTitle('');
-    addToast({ title: 'Task created', variant: 'success' });
+    const titleTrimmed = newTitle.trim();
+    if (!titleTrimmed) {
+      addToast({ title: 'Enter a task title', variant: 'error' });
+      return;
+    }
+    try {
+      const res = await apiFetch<{ task: TaskItem }>('/tasks', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: titleTrimmed,
+          assignee: newAssignee.trim() || 'Super Admin',
+          priority: 'High',
+        }),
+      });
+      setTasks((prev) => [res.task, ...prev]);
+      setNewTitle('');
+      addToast({ title: 'Task created', variant: 'success' });
+    } catch (err) {
+      addToast({
+        title: 'Failed to create task',
+        description: err instanceof Error ? err.message : 'Unable to save task',
+        variant: 'error',
+      });
+    }
   };
 
   const handleDelete = async () => {

@@ -34,6 +34,8 @@ export function ModulePage({ moduleKey, title, group }: ModulePageProps) {
   };
 
   useEffect(() => {
+    setCreating(false);
+    setSelected(null);
     void load();
   }, [moduleKey]);
 
@@ -50,16 +52,32 @@ export function ModulePage({ moduleKey, title, group }: ModulePageProps) {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (name.trim().length < 3 || description.trim().length < 4) return;
-    const res = await apiFetch<{ item: ModuleItem }>(`/modules/${moduleKey}`, {
-      method: 'POST',
-      body: JSON.stringify({ name, category, owner, description }),
-    });
-    setItems((prev) => [res.item, ...prev]);
-    setName('');
-    setDescription('');
-    setCreating(false);
-    addToast({ title: `${title} item created`, variant: 'success' });
+    if (!name.trim()) {
+      addToast({ title: 'Enter a title', variant: 'error' });
+      return;
+    }
+    try {
+      const res = await apiFetch<{ item: ModuleItem }>(`/modules/${moduleKey}`, {
+        method: 'POST',
+        body: JSON.stringify({
+          name: name.trim(),
+          category: category.trim() || 'Operations',
+          owner: owner.trim() || 'Super Admin',
+          description: description.trim() || `${name.trim()} rule`,
+        }),
+      });
+      setItems((prev) => [res.item, ...prev]);
+      setName('');
+      setDescription('');
+      setCreating(false);
+      addToast({ title: `${title} item created`, variant: 'success' });
+    } catch (err) {
+      addToast({
+        title: `Failed to save ${title}`,
+        description: err instanceof Error ? err.message : 'Unable to save item',
+        variant: 'error',
+      });
+    }
   };
 
   return (
