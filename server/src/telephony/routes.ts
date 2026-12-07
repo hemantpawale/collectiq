@@ -119,10 +119,17 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
         (e) => e.endpointId !== 'vobiz-ep-01' && !e.endpointId?.startsWith('mock-'),
       );
     }
-    const endpoint =
-      realEndpoints.find((e) => e.agentId === user?.id || e.agentName === user?.name) ||
-      realEndpoints[0] ||
-      null;
+    let endpoint =
+      realEndpoints.find((e) => e.agentId === user?.id || e.agentName === user?.name) || null;
+    if (!endpoint && user && provider.mode === 'vobiz') {
+      const pass = `Sv${Math.random().toString(36).slice(2, 10)}A1`;
+      const uname = `solvance${(user.id || 'u').replace(/[^a-zA-Z0-9]/g, '').slice(-6)}${Date.now().toString().slice(-4)}`;
+      const created = await provider.createEndpoint(uname, pass, user.id, user.name).catch(() => null);
+      if (created) endpoint = created;
+    }
+    if (!endpoint) {
+      endpoint = realEndpoints[0] || null;
+    }
 
     const isSuperAdmin = user?.role === 'Super Admin';
     let liveSuperNumbers: typeof telephonyStore.numbers = [];
@@ -158,9 +165,17 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
         n.agencyId === user?.agencyId &&
         n.status === 'active',
     );
-    const assignedNumber = assignedRecord?.phoneNumber
-      ? normalizeToE164(assignedRecord.phoneNumber)
+    const agencyObj = user?.agencyId
+      ? mockDb.agencies.find((a) => a.id === user.agencyId)
       : null;
+    const agencyPoolNumber = !isSuperAdmin && user?.agencyId
+      ? mockDb.assignedNumbers.find((n) => n.agencyId === user.agencyId && n.status === 'active')?.phoneNumber ||
+        agencyObj?.defaultDid ||
+        null
+      : null;
+    const rawUserOrAgencyDid =
+      assignedRecord?.phoneNumber || user?.assignedMobileNumber || agencyPoolNumber;
+    const assignedNumber = rawUserOrAgencyDid ? normalizeToE164(rawUserOrAgencyDid) : null;
 
     const finalNumbers = isSuperAdmin
       ? liveSuperNumbers
@@ -310,9 +325,19 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       const assignedRecord = mockDb.assignedNumbers.find(
         (n) => n.assignedUserId === user?.id && n.agencyId === user?.agencyId && n.status === 'active',
       );
+      const userAgency = user?.agencyId
+        ? mockDb.agencies.find((a) => a.id === user.agencyId)
+        : null;
+      const fallbackDid =
+        assignedRecord?.phoneNumber ||
+        user?.assignedMobileNumber ||
+        (user?.agencyId
+          ? mockDb.assignedNumbers.find((n) => n.agencyId === user.agencyId && n.status === 'active')?.phoneNumber
+          : undefined) ||
+        userAgency?.defaultDid;
       const enforcedCaller =
-        user?.role !== 'Super Admin' && assignedRecord?.phoneNumber
-          ? normalizeToE164(assignedRecord.phoneNumber)
+        user?.role !== 'Super Admin' && fallbackDid
+          ? normalizeToE164(fallbackDid)
           : normalizeToE164(from || '');
       if (!enforcedCaller) {
         recordDialAttemptAudit(user?.name || 'Agent', to || '', undefined, false, 'Missing or invalid Caller ID DID');

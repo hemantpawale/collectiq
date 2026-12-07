@@ -1624,7 +1624,7 @@ router.get('/admin/users', authenticate, requireRole('Super Admin'), (req: Authe
   });
 });
 
-// ── Agency Admin "My Employees" (HR & personal details only — calling DID is strictly locked) ──
+// ── Agency Admin "My Employees" (Add, Edit, Permissions & Remove within own agency) ──
 router.get('/agency/employees', authenticate, requireRole('Agency Admin', 'Admin'), (req: AuthedRequest, res) => {
   const currentUser = mockDb.users.find((u) => u.id === req.user?.sub);
   const scopedAgencyId = currentUser?.agencyId ?? req.user?.agencyId ?? null;
@@ -1641,11 +1641,189 @@ router.get('/agency/employees', authenticate, requireRole('Agency Admin', 'Admin
       );
       return {
         ...safe,
-        assignedCallingNumber: activeDid?.phoneNumber || null,
+        canUploadAndDelete: safe.canUploadAndDelete !== false,
+        assignedCallingNumber: activeDid?.phoneNumber || agency?.defaultDid || null,
       };
     });
 
   res.json({ agency, employees });
+});
+
+router.post('/agency/employees', authenticate, requireRole('Agency Admin', 'Admin'), async (req: AuthedRequest, res) => {
+  const currentUser = mockDb.users.find((u) => u.id === req.user?.sub);
+  const scopedAgencyId = currentUser?.agencyId ?? req.user?.agencyId ?? null;
+  if (!scopedAgencyId) {
+    res.status(403).json({ error: 'Agency context required' });
+    return;
+  }
+  const agency = mockDb.agencies.find((a) => a.id === scopedAgencyId);
+  if (!agency) {
+    res.status(404).json({ error: 'Agency not found' });
+    return;
+  }
+
+  const schema = z.object({
+    name: z.string().min(2).max(100),
+    email: z.string().email(),
+    role: z.enum(['Manager', 'Agent', 'FOS', 'Employee']).default('Agent'),
+    team: z.string().min(1).max(60).default('Operations'),
+    password: z.string().min(6).default('Agent@12345'),
+    personalMobile: z.string().optional(),
+    address: z.string().optional(),
+    canUploadAndDelete: z.boolean().default(true),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid employee details' });
+    return;
+  }
+
+  const cleanEmail = sanitizeString(parsed.data.email).toLowerCase();
+  if (mockDb.users.some((u) => u.email.toLowerCase() === cleanEmail)) {
+    res.status(409).json({ error: 'An account with this email already exists' });
+    return;
+  }
+
+  const activeSeatCount = mockDb.users.filter((u) => u.agencyId === scopedAgencyId && u.active).length;
+  const maxSeats = agency.seatsTotal || agency.maxSeats || 5;
+  if (activeSeatCount >= maxSeats) {
+    res.status(400).json({
+      error: `Seat limit reached (${activeSeatCount}/${maxSeats}). Upgrade your plan to add more employees.`,
+    });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const cleanName = sanitizeString(parsed.data.name);
+  const initials = cleanName
+    .split(' ')
+    .map((p) => p[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, 2);
+
+  const newUser = {
+    id: `usr-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    agencyId: scopedAgencyId,
+    name: cleanName,
+    email: cleanEmail,
+    passwordHash: bcrypt.hashSync(parsed.data.password, 12),
+    role: parsed.data.role,
+    status: 'Available' as const,
+    appearance: 'light' as const,
+    team: sanitizeString(parsed.data.team),
+    personalMobile: parsed.data.personalMobile ? sanitizeString(parsed.data.personalMobile) : undefined,
+    address: parsed.data.address ? sanitizeString(parsed.data.address) : undefined,
+    assignedMobileNumber: agency.defaultDid || undefined,
+    avatarInitials: initials || 'AG',
+    active: true,
+    lastLogin: now,
+    hasCompletedOnboarding: false,
+    canUploadAndDelete: parsed.data.canUploadAndDelete,
+    credentialsUpdatedAt: now,
+    createdAt: now,
+    updatedAt: now,
+  };
+  mockDb.users.push(newUser);
+  agency.seatsUsed = activeSeatCount + 1;
+
+  if (parsed.data.role === 'FOS') {
+    mockDb.fos.push({
+      id: `fos-${newUser.id}`,
+      name: cleanName,
+      phone: parsed.data.personalMobile || agency.defaultDid || '+919800000000',
+      zone: sanitizeString(parsed.data.team),
+      status: 'On Route',
+      lat: 18.5204,
+      lng: 73.8567,
+      assignedAccounts: 0,
+      visitedToday: 0,
+      collectedToday: 0,
+      batteryPct: 100,
+      lastPing: now,
+    });
+  } else {
+    mockDb.agents.push({
+      id: `agp-${newUser.id}`,
+      agencyId: scopedAgencyId,
+      name: cleanName,
+      team: sanitizeString(parsed.data.team),
+      callsHandled: 0,
+      ptpCount: 0,
+      cbkCount: 0,
+      collectedAmount: 0,
+      conversionRate: 0,
+      avgHandleTimeSec: 0,
+      status: 'Available',
+    });
+  }
+
+  // Provision dedicated WebRTC SIP endpoint for the new employee in live VOBIZ mode
+  if (process.env.TELEPHONY_PROVIDER === 'vobiz') {
+    const prov = createTelephonyProvider();
+    const pass = `Sv${Math.random().toString(36).slice(2, 10)}A1`;
+    const uname = `solvance${newUser.id.replace(/[^a-zA-Z0-9]/g, '').slice(-6)}${Date.now().toString().slice(-4)}`;
+    await prov.createEndpoint(uname, pass, newUser.id, newUser.name).catch(() => undefined);
+  }
+
+  mockDb.history.unshift({
+    id: `hist-${Date.now()}`,
+    agencyId: scopedAgencyId,
+    type: 'Allocation',
+    accountNumber: cleanEmail,
+    actor: req.user?.name || 'Agency Admin',
+    summary: `Added ${parsed.data.role} "${cleanName}" (${cleanEmail})`,
+    timestamp: now,
+  });
+  saveDatabase();
+
+  const { passwordHash: _, ...safe } = newUser;
+  res.status(201).json({
+    employee: {
+      ...safe,
+      assignedCallingNumber: agency.defaultDid || null,
+    },
+  });
+});
+
+router.delete('/agency/employees/:id', authenticate, requireRole('Agency Admin', 'Admin'), (req: AuthedRequest, res) => {
+  const currentUser = mockDb.users.find((u) => u.id === req.user?.sub);
+  const scopedAgencyId = currentUser?.agencyId ?? req.user?.agencyId ?? null;
+  const target = mockDb.users.find((u) => u.id === req.params.id);
+
+  if (!target || target.role === 'Super Admin' || !scopedAgencyId || target.agencyId !== scopedAgencyId) {
+    res.status(404).json({ error: 'Employee not found within your agency.' });
+    return;
+  }
+  if (target.id === currentUser?.id) {
+    res.status(400).json({ error: 'You cannot delete your own Agency Admin account.' });
+    return;
+  }
+
+  mockDb.users = mockDb.users.filter((u) => u.id !== target.id);
+  mockDb.agents = mockDb.agents.filter((a) => a.id !== `agp-${target.id}`);
+  mockDb.fos = mockDb.fos.filter((f) => f.id !== `fos-${target.id}`);
+  for (const num of mockDb.assignedNumbers) {
+    if (num.assignedUserId === target.id && num.agencyId === scopedAgencyId) {
+      num.assignedUserId = null;
+      num.status = 'unassigned';
+    }
+  }
+  const agency = mockDb.agencies.find((a) => a.id === scopedAgencyId);
+  if (agency) {
+    agency.seatsUsed = mockDb.users.filter((u) => u.agencyId === scopedAgencyId && u.active).length;
+  }
+  mockDb.history.unshift({
+    id: `hist-${Date.now()}`,
+    agencyId: scopedAgencyId,
+    type: 'Allocation',
+    accountNumber: target.email,
+    actor: req.user?.name || 'Agency Admin',
+    summary: `Removed employee "${target.name}" (${target.email})`,
+    timestamp: new Date().toISOString(),
+  });
+  saveDatabase();
+  res.json({ deleted: true, employeeId: target.id });
 });
 
 router.patch('/agency/employees/:id', authenticate, requireRole('Agency Admin', 'Admin'), (req: AuthedRequest, res) => {
@@ -1687,6 +1865,9 @@ router.patch('/agency/employees/:id', authenticate, requireRole('Agency Admin', 
   }
   if (typeof req.body.active === 'boolean') {
     target.active = req.body.active;
+  }
+  if (typeof req.body.canUploadAndDelete === 'boolean') {
+    target.canUploadAndDelete = req.body.canUploadAndDelete;
   }
   target.updatedAt = new Date().toISOString();
   saveDatabase();

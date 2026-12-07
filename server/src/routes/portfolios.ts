@@ -3,7 +3,14 @@ import { Server as SocketIOServer } from 'socket.io';
 import { z } from 'zod';
 import { mockDb } from '../data/mockDb.ts';
 import { saveDatabase } from '../data/persistence.ts';
-import { authenticate, AuthedRequest, requireRole, sanitizeString } from '../middleware/auth.ts';
+import {
+  authenticate,
+  AuthedRequest,
+  canUserUploadOrDelete,
+  getScopedAgencyId,
+  requireRole,
+  sanitizeString,
+} from '../middleware/auth.ts';
 import { Account, PortfolioConfig } from '../types.ts';
 
 function shuffleArray<T>(arr: T[]): T[] {
@@ -54,7 +61,12 @@ export function createPortfolioRouter(io: SocketIOServer): Router {
     allocationTo: z.string().min(8),
   });
 
-  router.post('/', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {
+  router.post('/', authenticate, (req: AuthedRequest, res) => {
+    const actorUser = mockDb.users.find((u) => u.id === req.user?.sub);
+    if (!canUserUploadOrDelete(actorUser)) {
+      res.status(403).json({ error: 'You do not have permission to create portfolios.' });
+      return;
+    }
     const parsed = createSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid portfolio details', details: parsed.error.flatten() });
@@ -106,9 +118,15 @@ export function createPortfolioRouter(io: SocketIOServer): Router {
     res.status(201).json({ portfolio: enrichPortfolio(portfolio) });
   });
 
-  router.patch('/:id', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {
+  router.patch('/:id', authenticate, (req: AuthedRequest, res) => {
+    const actorUser = mockDb.users.find((u) => u.id === req.user?.sub);
+    if (!canUserUploadOrDelete(actorUser)) {
+      res.status(403).json({ error: 'You do not have permission to modify portfolios.' });
+      return;
+    }
+    const userAgencyId = getScopedAgencyId(req);
     const portfolio = mockDb.portfolios.find((p) => p.id === req.params.id);
-    if (!portfolio) {
+    if (!portfolio || (userAgencyId && (portfolio.agencyId || 'ag-1') !== userAgencyId)) {
       res.status(404).json({ error: 'Portfolio not found' });
       return;
     }
@@ -157,9 +175,15 @@ export function createPortfolioRouter(io: SocketIOServer): Router {
     address: z.string().optional(),
   });
 
-  router.post('/:id/import-excel', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {
+  router.post('/:id/import-excel', authenticate, (req: AuthedRequest, res) => {
+    const actorUser = mockDb.users.find((u) => u.id === req.user?.sub);
+    if (!canUserUploadOrDelete(actorUser)) {
+      res.status(403).json({ error: 'You do not have permission to upload files.' });
+      return;
+    }
+    const userAgencyId = getScopedAgencyId(req);
     const portfolio = mockDb.portfolios.find((p) => p.id === req.params.id);
-    if (!portfolio) {
+    if (!portfolio || (userAgencyId && (portfolio.agencyId || 'ag-1') !== userAgencyId)) {
       res.status(404).json({ error: 'Portfolio not found' });
       return;
     }
@@ -192,7 +216,10 @@ export function createPortfolioRouter(io: SocketIOServer): Router {
       }
 
       const accNum = sanitizeString(row.accountNumber);
-      const existing = mockDb.accounts.find((a) => a.accountNumber === accNum);
+      const targetAgencyId = portfolio.agencyId || userAgencyId || 'ag-1';
+      const existing = mockDb.accounts.find(
+        (a) => a.accountNumber === accNum && (a.agencyId || 'ag-1') === targetAgencyId,
+      );
       if (existing) {
         existing.customerName = sanitizeString(row.customerName);
         existing.phone = sanitizeString(row.phone);
@@ -209,6 +236,7 @@ export function createPortfolioRouter(io: SocketIOServer): Router {
         const dpd = row.dpd ?? 45;
         const newAcc: Account = {
           id: `acc-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+          agencyId: targetAgencyId,
           accountNumber: accNum,
           customerName: sanitizeString(row.customerName),
           crNumber: `CR-${Math.floor(100000 + Math.random() * 899999)}`,
@@ -266,8 +294,9 @@ export function createPortfolioRouter(io: SocketIOServer): Router {
   });
 
   router.post('/:id/random-allocate', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {
+    const userAgencyId = getScopedAgencyId(req);
     const portfolio = mockDb.portfolios.find((p) => p.id === req.params.id);
-    if (!portfolio) {
+    if (!portfolio || (userAgencyId && (portfolio.agencyId || 'ag-1') !== userAgencyId)) {
       res.status(404).json({ error: 'Portfolio not found' });
       return;
     }
@@ -304,7 +333,9 @@ export function createPortfolioRouter(io: SocketIOServer): Router {
     }
 
     let candidates = mockDb.accounts.filter(
-      (a) => a.portfolioId === portfolio.id || a.campaign === portfolio.code || a.campaign === portfolio.name,
+      (a) =>
+        (!userAgencyId || (a.agencyId || 'ag-1') === userAgencyId) &&
+        (a.portfolioId === portfolio.id || a.campaign === portfolio.code || a.campaign === portfolio.name),
     );
     if (respectValueSet) {
       candidates = candidates.filter(
@@ -380,6 +411,48 @@ export function createPortfolioRouter(io: SocketIOServer): Router {
       distribution,
       message: `Randomly allocated ${targetList.length} accounts (${allocationFrom} to ${allocationTo}).`,
     });
+  });
+
+  router.delete('/:id', authenticate, (req: AuthedRequest, res) => {
+    const actorUser = mockDb.users.find((u) => u.id === req.user?.sub);
+    if (!canUserUploadOrDelete(actorUser)) {
+      res.status(403).json({ error: 'You do not have permission to delete portfolios.' });
+      return;
+    }
+    const userAgencyId = getScopedAgencyId(req);
+    const portfolio = mockDb.portfolios.find((p) => p.id === req.params.id);
+    if (!portfolio || (userAgencyId && (portfolio.agencyId || 'ag-1') !== userAgencyId)) {
+      res.status(404).json({ error: 'Portfolio not found' });
+      return;
+    }
+    const deleteAccounts = req.query.deleteAccounts === '1' || req.query.deleteAccounts === 'true';
+    mockDb.portfolios = mockDb.portfolios.filter((p) => p.id !== portfolio.id);
+    let removedAccounts = 0;
+    if (deleteAccounts) {
+      const before = mockDb.accounts.length;
+      mockDb.accounts = mockDb.accounts.filter(
+        (a) =>
+          !(
+            (!userAgencyId || (a.agencyId || 'ag-1') === userAgencyId) &&
+            (a.portfolioId === portfolio.id || a.campaign === portfolio.code)
+          ),
+      );
+      removedAccounts = before - mockDb.accounts.length;
+    }
+    mockDb.history.unshift({
+      id: `his-${Date.now()}`,
+      agencyId: portfolio.agencyId || userAgencyId || 'ag-1',
+      accountNumber: portfolio.code,
+      customerName: portfolio.name,
+      actor: req.user?.name || 'User',
+      actorRole: req.user?.role || 'Agent',
+      type: 'Allocation',
+      summary: `Deleted portfolio ${portfolio.name}${removedAccounts ? ` (${removedAccounts} accounts removed)` : ''}`,
+      timestamp: new Date().toISOString(),
+    });
+    saveDatabase();
+    io.emit('dashboard:update', { reason: 'portfolio_deleted', portfolioId: portfolio.id });
+    res.json({ deleted: true, portfolioId: portfolio.id, removedAccounts });
   });
 
   return router;

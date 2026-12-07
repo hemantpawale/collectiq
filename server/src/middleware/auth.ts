@@ -23,6 +23,23 @@ export function isAgencyAdminRole(role?: Role): boolean {
   return role === 'Agency Admin' || role === 'Admin';
 }
 
+export function getScopedAgencyId(req: AuthedRequest): string | null {
+  return req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
+}
+
+export function canUserUploadOrDelete(user?: User | null): boolean {
+  if (!user) return false;
+  if (
+    user.role === 'Super Admin' ||
+    user.role === 'Agency Admin' ||
+    user.role === 'Admin' ||
+    user.role === 'Manager'
+  ) {
+    return true;
+  }
+  return user.canUploadAndDelete !== false;
+}
+
 export interface AuthedRequest extends Request {
   user?: AuthPayload;
 }
@@ -53,6 +70,7 @@ export function toSafeUser(user: User): SafeUser {
     safe.subscriptionStatus = 'active';
   }
   safe.toursDisabled = Boolean(user.toursDisabled);
+  safe.canUploadAndDelete = canUserUploadOrDelete(user);
   return safe;
 }
 

@@ -183,6 +183,9 @@ function ProtectedRoute({
 
 export function App() {
   const user = useAuthStore((s) => s.user);
+  const canPortfolio =
+    ['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ||
+    user?.canUploadAndDelete !== false;
   const appearance = useUIStore((s) => s.appearance);
   useEffect(() => {
     applyAppearanceToDom(appearance);
@@ -238,21 +241,15 @@ export function App() {
             <Route path="telephony-settings" element={<TelephonySettingsPage />} />
             <Route
               path="portfolio-settings"
-              element={
-                ['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? (
-                  <PortfolioSettingsPage />
-                ) : (
-                  <Navigate to="/" replace />
-                )
-              }
+              element={canPortfolio ? <PortfolioSettingsPage /> : <Navigate to="/" replace />}
             />
-            <Route path="portfolio-settings/dp-codes" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <SetDpCodesPage /> : <Navigate to="/" replace />} />
-            <Route path="portfolio-settings/excel-to-csv" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <ExcelToCsvPage /> : <Navigate to="/" replace />} />
-            <Route path="portfolio-settings/create" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <CreatePortfolioPage /> : <Navigate to="/" replace />} />
-            <Route path="portfolio-settings/set-values" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <SetValuesPage /> : <Navigate to="/" replace />} />
-            <Route path="portfolio-settings/transfer" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <TransferAccountsPage /> : <Navigate to="/" replace />} />
-            <Route path="portfolio-settings/list" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <PortfolioListPage /> : <Navigate to="/" replace />} />
-            <Route path="portfolio-settings/revert-policy" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <RevertPolicyPage /> : <Navigate to="/" replace />} />
+            <Route path="portfolio-settings/dp-codes" element={canPortfolio ? <SetDpCodesPage /> : <Navigate to="/" replace />} />
+            <Route path="portfolio-settings/excel-to-csv" element={canPortfolio ? <ExcelToCsvPage /> : <Navigate to="/" replace />} />
+            <Route path="portfolio-settings/create" element={canPortfolio ? <CreatePortfolioPage /> : <Navigate to="/" replace />} />
+            <Route path="portfolio-settings/set-values" element={canPortfolio ? <SetValuesPage /> : <Navigate to="/" replace />} />
+            <Route path="portfolio-settings/transfer" element={canPortfolio ? <TransferAccountsPage /> : <Navigate to="/" replace />} />
+            <Route path="portfolio-settings/list" element={canPortfolio ? <PortfolioListPage /> : <Navigate to="/" replace />} />
+            <Route path="portfolio-settings/revert-policy" element={canPortfolio ? <RevertPolicyPage /> : <Navigate to="/" replace />} />
             <Route path="portfolio-settings/random-allocation" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <RandomAllocationPage /> : <Navigate to="/" replace />} />
             <Route path="portfolio-settings/shuffle-revert" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <ShuffleRevertPage /> : <Navigate to="/" replace />} />
             <Route path="portfolio-settings/archive" element={['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? <ArchivePortfolioPage /> : <Navigate to="/" replace />} />

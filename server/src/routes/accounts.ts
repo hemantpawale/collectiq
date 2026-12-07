@@ -2,10 +2,17 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { mockDb } from '../data/mockDb.ts';
 import { saveDatabase } from '../data/persistence.ts';
-import { authenticate, AuthedRequest, requireRole, sanitizeString } from '../middleware/auth.ts';
+import {
+  authenticate,
+  AuthedRequest,
+  canUserUploadOrDelete,
+  getScopedAgencyId,
+  requireRole,
+  sanitizeString,
+} from '../middleware/auth.ts';
 import { filterAccounts } from './dashboard.ts';
 import { DispositionCode, Role } from '../types.ts';
-import { applyDataVisibilityToAccount, isPortfolioArchived } from '../utils/dataVisibility.ts';
+import { applyDataVisibilityToAccount, isPortfolioArchived, recordAuditLog } from '../utils/dataVisibility.ts';
 
 const router = Router();
 
@@ -375,10 +382,12 @@ router.post(
       ? mockDb.fos.find((f) => f.id === parsed.data.fosId)
       : undefined;
 
+    const userAgencyId = getScopedAgencyId(req);
     let updated = 0;
     const nowIso = new Date().toISOString();
     const actor = req.user?.name || 'Admin';
     for (const acc of mockDb.accounts) {
+      if (userAgencyId && (acc.agencyId || 'ag-1') !== userAgencyId) continue;
       if (parsed.data.accountIds.includes(acc.id)) {
         if (agent) {
           acc.agentId = agent.id;
@@ -417,5 +426,187 @@ router.post(
     });
   },
 );
+
+// Update account fields (Agency Admin or permitted Employee within same agency)
+router.patch('/:id', authenticate, (req: AuthedRequest, res) => {
+  const account = findAccount(req.params.id);
+  const userAgencyId = getScopedAgencyId(req);
+  if (!account || (userAgencyId && (account.agencyId || 'ag-1') !== userAgencyId)) {
+    res.status(404).json({ error: 'Account not found' });
+    return;
+  }
+
+  const patchSchema = z.object({
+    customerName: z.string().min(2).max(120).optional(),
+    phone: z.string().min(8).max(20).optional(),
+    altPhone: z.string().max(20).optional(),
+    email: z.string().max(120).optional(),
+    address: z.string().max(240).optional(),
+    city: z.string().max(80).optional(),
+    bucket: z.string().max(40).optional(),
+    overdueAmount: z.number().nonnegative().optional(),
+    principalAmount: z.number().nonnegative().optional(),
+  });
+  const parsed = patchSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid account update payload' });
+    return;
+  }
+
+  if (parsed.data.customerName !== undefined) account.customerName = sanitizeString(parsed.data.customerName);
+  if (parsed.data.phone !== undefined) account.phone = sanitizeString(parsed.data.phone);
+  if (parsed.data.altPhone !== undefined) account.altPhone = sanitizeString(parsed.data.altPhone);
+  if (parsed.data.email !== undefined) account.email = sanitizeString(parsed.data.email);
+  if (parsed.data.address !== undefined) account.address = sanitizeString(parsed.data.address);
+  if (parsed.data.city !== undefined) account.city = sanitizeString(parsed.data.city);
+  if (parsed.data.bucket !== undefined) account.bucket = sanitizeString(parsed.data.bucket);
+  if (parsed.data.overdueAmount !== undefined) account.overdueAmount = parsed.data.overdueAmount;
+  if (parsed.data.principalAmount !== undefined) account.principalAmount = parsed.data.principalAmount;
+
+  mockDb.history.unshift({
+    id: `hist-${Date.now()}`,
+    agencyId: account.agencyId || userAgencyId || 'ag-1',
+    type: 'Note',
+    accountNumber: account.accountNumber,
+    actor: req.user?.name || 'Agent',
+    summary: `Account details updated by ${req.user?.name || 'User'}`,
+    timestamp: new Date().toISOString(),
+  });
+  recordAuditLog({
+    userId: req.user?.sub || '',
+    userName: req.user?.name || 'User',
+    action: 'account_updated',
+    entity: 'account',
+    entityId: account.id,
+    detailsJson: { accountNumber: account.accountNumber },
+  });
+  saveDatabase();
+  res.json(buildAccountDetail(account, req.user?.role));
+});
+
+// Delete account (Agency Admin or permitted Employee within same agency)
+router.delete('/:id', authenticate, (req: AuthedRequest, res) => {
+  const actorUser = mockDb.users.find((u) => u.id === req.user?.sub);
+  if (!canUserUploadOrDelete(actorUser)) {
+    res.status(403).json({ error: 'You do not have permission to delete accounts.' });
+    return;
+  }
+  const account = findAccount(req.params.id);
+  const userAgencyId = getScopedAgencyId(req);
+  if (!account || (userAgencyId && (account.agencyId || 'ag-1') !== userAgencyId)) {
+    res.status(404).json({ error: 'Account not found' });
+    return;
+  }
+
+  mockDb.accounts = mockDb.accounts.filter((a) => a.id !== account.id);
+  mockDb.notes = mockDb.notes.filter((n) => n.accountId !== account.id);
+  mockDb.documents = mockDb.documents.filter((d) => d.accountId !== account.id);
+  mockDb.ptpHistory = mockDb.ptpHistory.filter((p) => p.accountId !== account.id);
+  mockDb.allocations = mockDb.allocations.filter((al) => al.accountId !== account.id);
+
+  mockDb.history.unshift({
+    id: `hist-${Date.now()}`,
+    agencyId: account.agencyId || userAgencyId || 'ag-1',
+    type: 'Note',
+    accountNumber: account.accountNumber,
+    actor: req.user?.name || 'User',
+    summary: `Account ${account.accountNumber} deleted`,
+    timestamp: new Date().toISOString(),
+  });
+  recordAuditLog({
+    userId: req.user?.sub || '',
+    userName: req.user?.name || 'User',
+    action: 'account_deleted',
+    entity: 'account',
+    entityId: account.id,
+    detailsJson: { accountNumber: account.accountNumber },
+  });
+  saveDatabase();
+  res.json({ deleted: true, accountId: account.id });
+});
+
+// Upload document/file to an account (Agency Admin or permitted Employee within same agency)
+router.post('/:id/documents', authenticate, (req: AuthedRequest, res) => {
+  const actorUser = mockDb.users.find((u) => u.id === req.user?.sub);
+  if (!canUserUploadOrDelete(actorUser)) {
+    res.status(403).json({ error: 'You do not have permission to upload documents.' });
+    return;
+  }
+  const account = findAccount(req.params.id);
+  const userAgencyId = getScopedAgencyId(req);
+  if (!account || (userAgencyId && (account.agencyId || 'ag-1') !== userAgencyId)) {
+    res.status(404).json({ error: 'Account not found' });
+    return;
+  }
+
+  const docSchema = z.object({
+    name: z.string().min(1).max(160),
+    type: z.string().min(1).max(60).default('Document'),
+    sizeLabel: z.string().max(40).default('1 KB'),
+    url: z.string().max(2_500_000).optional(),
+  });
+  const parsed = docSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid document payload' });
+    return;
+  }
+
+  const doc = {
+    id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    accountId: account.id,
+    name: sanitizeString(parsed.data.name),
+    type: sanitizeString(parsed.data.type),
+    size: sanitizeString(parsed.data.sizeLabel),
+    uploadedAt: new Date().toISOString(),
+  };
+  mockDb.documents.unshift(doc);
+  mockDb.history.unshift({
+    id: `hist-${Date.now()}`,
+    agencyId: account.agencyId || userAgencyId || 'ag-1',
+    type: 'Note',
+    accountNumber: account.accountNumber,
+    actor: req.user?.name || 'Agent',
+    summary: `Uploaded file "${doc.name}"`,
+    timestamp: doc.uploadedAt,
+  });
+  saveDatabase();
+  res.status(201).json({ document: doc, ...buildAccountDetail(account, req.user?.role) });
+});
+
+// Delete document/file from an account (Agency Admin or permitted Employee within same agency)
+router.delete('/:id/documents/:docId', authenticate, (req: AuthedRequest, res) => {
+  const actorUser = mockDb.users.find((u) => u.id === req.user?.sub);
+  if (!canUserUploadOrDelete(actorUser)) {
+    res.status(403).json({ error: 'You do not have permission to remove documents.' });
+    return;
+  }
+  const account = findAccount(req.params.id);
+  const userAgencyId = getScopedAgencyId(req);
+  if (!account || (userAgencyId && (account.agencyId || 'ag-1') !== userAgencyId)) {
+    res.status(404).json({ error: 'Account not found' });
+    return;
+  }
+
+  const doc = mockDb.documents.find(
+    (d) => d.id === req.params.docId && d.accountId === account.id,
+  );
+  if (!doc) {
+    res.status(404).json({ error: 'Document not found' });
+    return;
+  }
+
+  mockDb.documents = mockDb.documents.filter((d) => d.id !== doc.id);
+  mockDb.history.unshift({
+    id: `hist-${Date.now()}`,
+    agencyId: account.agencyId || userAgencyId || 'ag-1',
+    type: 'Note',
+    accountNumber: account.accountNumber,
+    actor: req.user?.name || 'Agent',
+    summary: `Removed file "${doc.name}"`,
+    timestamp: new Date().toISOString(),
+  });
+  saveDatabase();
+  res.json({ deleted: true, ...buildAccountDetail(account, req.user?.role) });
+});
 
 export default router;

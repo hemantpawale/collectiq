@@ -11,6 +11,8 @@ import {
   MapPin,
   MessageSquarePlus,
   PhoneCall,
+  Trash2,
+  Upload,
   UserCheck,
 } from 'lucide-react';
 import { Badge, Button, Drawer, Skeleton } from '@/components/ui/Primitives';
@@ -105,6 +107,81 @@ export function AccountDetailDrawer({
       setAccountDetailOpen(false);
     };
   }, [accountIdOrNumber, onClose, setAccountDetailOpen]);
+
+  const handleUploadDoc = async (file: File) => {
+    if (!detail) return;
+    setSaving(true);
+    try {
+      const sizeLabel =
+        file.size >= 1024 * 1024
+          ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+          : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+      const updated = await apiFetch<AccountDetailPayload>(
+        `/accounts/${detail.account.id}/documents`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            name: file.name,
+            type: file.type || 'Document',
+            sizeLabel,
+          }),
+        },
+      );
+      setDetail(updated);
+      addToast({ title: `Uploaded "${file.name}"`, variant: 'success' });
+      onMutated?.();
+    } catch (err) {
+      addToast({
+        title: 'Upload failed',
+        description: err instanceof Error ? err.message : 'Error',
+        variant: 'error',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteDoc = async (docId: string) => {
+    if (!detail) return;
+    setSaving(true);
+    try {
+      const updated = await apiFetch<AccountDetailPayload>(
+        `/accounts/${detail.account.id}/documents/${docId}`,
+        { method: 'DELETE' },
+      );
+      setDetail(updated);
+      addToast({ title: 'Document removed', variant: 'success' });
+      onMutated?.();
+    } catch (err) {
+      addToast({
+        title: 'Delete failed',
+        description: err instanceof Error ? err.message : 'Error',
+        variant: 'error',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (!detail) return;
+    if (!window.confirm(`Delete account ${detail.account.accountNumber}?`)) return;
+    setSaving(true);
+    try {
+      await apiFetch(`/accounts/${detail.account.id}`, { method: 'DELETE' });
+      addToast({ title: 'Account deleted', variant: 'success' });
+      onMutated?.();
+      onClose();
+    } catch (err) {
+      addToast({
+        title: 'Delete failed',
+        description: err instanceof Error ? err.message : 'Error',
+        variant: 'error',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const runMutation = async (path: string, method: 'POST' | 'PATCH', body: unknown, successTitle: string) => {
     if (!detail) return;
@@ -738,9 +815,24 @@ export function AccountDetailDrawer({
               </div>
 
               <div>
-                <h3 className="mb-2 flex items-center gap-1.5 font-semibold text-text">
-                  <FileText className="h-4 w-4" /> Documents
-                </h3>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-1.5 font-semibold text-text">
+                    <FileText className="h-4 w-4" /> Documents
+                  </h3>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-primary/30 bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary hover:bg-primary/15">
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>Upload File</span>
+                    <input
+                      type="file"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void handleUploadDoc(f);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
                 <div className="space-y-2">
                   {detail.documents.length === 0 ? (
                     <p className="text-text-muted">No documents attached.</p>
@@ -751,11 +843,28 @@ export function AccountDetailDrawer({
                           <p className="font-medium text-primary">{d.name}</p>
                           <p className="text-text-muted">{d.type} • {d.uploadedAt}</p>
                         </div>
-                        <span className="text-text-muted">{d.size}</span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-text-muted">{d.size}</span>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${d.name}`}
+                            onClick={() => void handleDeleteDoc(d.id)}
+                            className="rounded p-1 text-danger-fg hover:bg-danger-soft"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
                     ))
                   )}
                 </div>
+              </div>
+
+              <div className="border-t border-border pt-3 flex justify-end">
+                <Button variant="danger" size="sm" onClick={() => void handleDeleteAccount()} disabled={saving}>
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete Account
+                </Button>
               </div>
             </div>
           )}

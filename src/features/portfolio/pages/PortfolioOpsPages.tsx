@@ -353,6 +353,13 @@ export function PortfolioListPage() {
     await load();
   };
 
+  const handleDelete = async (p: PortfolioConfig) => {
+    if (!window.confirm(`Delete portfolio "${p.name}" and its uploaded accounts?`)) return;
+    await apiFetch(`/portfolio-settings/portfolios/${p.id}?deleteAccounts=1`, { method: 'DELETE' });
+    addToast({ title: 'Portfolio deleted', variant: 'success' });
+    await load();
+  };
+
   const bucketChart = useMemo(() => {
     const map = new Map<string, number>();
     drawerAccounts.forEach((a) => map.set(a.bucket, (map.get(a.bucket) || 0) + 1));
@@ -446,6 +453,9 @@ export function PortfolioListPage() {
                             <Archive className="h-3.5 w-3.5 text-warning-fg" />
                           </Button>
                         )}
+                        <Button size="sm" variant="ghost" title="Delete" onClick={() => void handleDelete(p)}>
+                          <Trash2 className="h-3.5 w-3.5 text-danger-fg" />
+                        </Button>
                       </div>
                     </td>
                   </tr>

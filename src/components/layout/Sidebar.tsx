@@ -8,7 +8,8 @@ import { NAV_GROUPS } from './navConfig';
 
 export function Sidebar() {
   const location = useLocation();
-  const userRole = useAuthStore((s) => s.user?.role);
+  const user = useAuthStore((s) => s.user);
+  const userRole = user?.role;
   const { sidebarCollapsed, mobileDrawerOpen, setMobileDrawerOpen } = useUIStore();
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() => {
     try {
@@ -86,7 +87,8 @@ export function Sidebar() {
                       userRole === 'Super Admin' ||
                       userRole === 'Agency Admin' ||
                       userRole === 'Admin' ||
-                      userRole === 'Manager'),
+                      userRole === 'Manager' ||
+                      user?.canUploadAndDelete !== false),
                 )
                 .map((item) => {
                 const Icon = item.icon;

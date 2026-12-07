@@ -3,7 +3,13 @@ import { Server as SocketIOServer } from 'socket.io';
 import { z } from 'zod';
 import { mockDb } from '../data/mockDb.ts';
 import { saveDatabase } from '../data/persistence.ts';
-import { authenticate, AuthedRequest, requireRole, sanitizeString } from '../middleware/auth.ts';
+import {
+  authenticate,
+  AuthedRequest,
+  canUserUploadOrDelete,
+  requireRole,
+  sanitizeString,
+} from '../middleware/auth.ts';
 import {
   Account,
   AllocationBatch,
@@ -431,7 +437,12 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
   });
 
   // ── 3.3 CREATE PORTFOLIO + BACKGROUND UPLOAD JOB ──────────────────────────
-  router.post('/upload-jobs', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {
+  router.post('/upload-jobs', authenticate, (req: AuthedRequest, res) => {
+    const actorUser = mockDb.users.find((u) => u.id === req.user?.sub);
+    if (!canUserUploadOrDelete(actorUser)) {
+      res.status(403).json({ error: 'You do not have permission to upload portfolio files.' });
+      return;
+    }
     const agencyId = getAgencyScope(req);
     const mode = (req.body.mode || 'create_portfolio') as UploadJob['type'];
     const portfolioInput = req.body.portfolio || {};
@@ -458,7 +469,13 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
         res.status(400).json({ error: 'Portfolio name is required' });
         return;
       }
-      if (mockDb.portfolios.some((p) => p.name.toLowerCase() === pfName.toLowerCase())) {
+      if (
+        mockDb.portfolios.some(
+          (p) =>
+            p.name.toLowerCase() === pfName.toLowerCase() &&
+            (!agencyId || (p.agencyId || 'ag-1') === agencyId),
+        )
+      ) {
         res.status(409).json({ error: `Portfolio "${pfName}" already exists` });
         return;
       }
@@ -831,7 +848,7 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
   });
 
   // ── 3.6 & 3.10 PORTFOLIO LIST, ARCHIVE, RESTORE, EXPORT ──────────────────
-  router.get('/portfolios', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {
+  router.get('/portfolios', authenticate, (req: AuthedRequest, res) => {
     const agencyId = getAgencyScope(req);
     const search = sanitizeString(req.query.search).toLowerCase();
     const statusFilter = sanitizeString(req.query.status);
@@ -878,9 +895,15 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
     });
   });
 
-  router.patch('/portfolios/:id', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {
+  router.patch('/portfolios/:id', authenticate, (req: AuthedRequest, res) => {
+    const actorUser = mockDb.users.find((u) => u.id === req.user?.sub);
+    if (!canUserUploadOrDelete(actorUser)) {
+      res.status(403).json({ error: 'Permission denied' });
+      return;
+    }
+    const agencyId = getAgencyScope(req);
     const p = mockDb.portfolios.find((pf) => pf.id === req.params.id);
-    if (!p) {
+    if (!p || (agencyId && (p.agencyId || 'ag-1') !== agencyId)) {
       res.status(404).json({ error: 'Portfolio not found' });
       return;
     }
@@ -902,9 +925,53 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
     res.json({ portfolio: p });
   });
 
-  router.post('/portfolios/:id/duplicate', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {
+  router.delete('/portfolios/:id', authenticate, (req: AuthedRequest, res) => {
+    const actorUser = mockDb.users.find((u) => u.id === req.user?.sub);
+    if (!canUserUploadOrDelete(actorUser)) {
+      res.status(403).json({ error: 'You do not have permission to delete portfolios.' });
+      return;
+    }
+    const agencyId = getAgencyScope(req);
+    const p = mockDb.portfolios.find((pf) => pf.id === req.params.id);
+    if (!p || (agencyId && (p.agencyId || 'ag-1') !== agencyId)) {
+      res.status(404).json({ error: 'Portfolio not found' });
+      return;
+    }
+    const deleteAccounts = req.query.deleteAccounts === '1' || req.query.deleteAccounts === 'true';
+    mockDb.portfolios = mockDb.portfolios.filter((pf) => pf.id !== p.id);
+    let removedAccounts = 0;
+    if (deleteAccounts) {
+      const before = mockDb.accounts.length;
+      mockDb.accounts = mockDb.accounts.filter(
+        (a) =>
+          !(
+            (!agencyId || (a.agencyId || 'ag-1') === agencyId) &&
+            (a.portfolioId === p.id || a.campaign === p.code)
+          ),
+      );
+      removedAccounts = before - mockDb.accounts.length;
+    }
+    recordAuditLog({
+      userId: req.user?.sub || 'usr-0',
+      userName: req.user?.name,
+      action: 'delete',
+      entity: 'portfolio',
+      entityId: p.id,
+      detailsJson: { name: p.name, removedAccounts },
+    });
+    saveDatabase();
+    res.json({ deleted: true, portfolioId: p.id, removedAccounts });
+  });
+
+  router.post('/portfolios/:id/duplicate', authenticate, (req: AuthedRequest, res) => {
+    const actorUser = mockDb.users.find((u) => u.id === req.user?.sub);
+    if (!canUserUploadOrDelete(actorUser)) {
+      res.status(403).json({ error: 'Permission denied' });
+      return;
+    }
+    const agencyId = getAgencyScope(req);
     const src = mockDb.portfolios.find((pf) => pf.id === req.params.id);
-    if (!src) {
+    if (!src || (agencyId && (src.agencyId || 'ag-1') !== agencyId)) {
       res.status(404).json({ error: 'Portfolio not found' });
       return;
     }
@@ -925,9 +992,15 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
     res.status(201).json({ portfolio: copy });
   });
 
-  router.post('/portfolios/:id/archive', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {
+  router.post('/portfolios/:id/archive', authenticate, (req: AuthedRequest, res) => {
+    const actorUser = mockDb.users.find((u) => u.id === req.user?.sub);
+    if (!canUserUploadOrDelete(actorUser)) {
+      res.status(403).json({ error: 'Permission denied' });
+      return;
+    }
+    const agencyId = getAgencyScope(req);
     const p = mockDb.portfolios.find((pf) => pf.id === req.params.id);
-    if (!p) {
+    if (!p || (agencyId && (p.agencyId || 'ag-1') !== agencyId)) {
       res.status(404).json({ error: 'Portfolio not found' });
       return;
     }
@@ -945,9 +1018,53 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
     res.json({ portfolio: p });
   });
 
-  router.post('/portfolios/:id/restore', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {
+  router.delete('/portfolios/:id', authenticate, (req: AuthedRequest, res) => {
+    const actorUser = mockDb.users.find((u) => u.id === req.user?.sub);
+    if (!canUserUploadOrDelete(actorUser)) {
+      res.status(403).json({ error: 'You do not have permission to delete portfolios.' });
+      return;
+    }
+    const agencyId = getAgencyScope(req);
     const p = mockDb.portfolios.find((pf) => pf.id === req.params.id);
-    if (!p) {
+    if (!p || (agencyId && (p.agencyId || 'ag-1') !== agencyId)) {
+      res.status(404).json({ error: 'Portfolio not found' });
+      return;
+    }
+    const deleteAccounts = req.query.deleteAccounts === '1' || req.query.deleteAccounts === 'true';
+    mockDb.portfolios = mockDb.portfolios.filter((pf) => pf.id !== p.id);
+    let removedAccounts = 0;
+    if (deleteAccounts) {
+      const before = mockDb.accounts.length;
+      mockDb.accounts = mockDb.accounts.filter(
+        (a) =>
+          !(
+            (!agencyId || (a.agencyId || 'ag-1') === agencyId) &&
+            (a.portfolioId === p.id || a.campaign === p.code)
+          ),
+      );
+      removedAccounts = before - mockDb.accounts.length;
+    }
+    recordAuditLog({
+      userId: req.user?.sub || 'usr-0',
+      userName: req.user?.name,
+      action: 'delete',
+      entity: 'portfolio',
+      entityId: p.id,
+      detailsJson: { name: p.name, removedAccounts },
+    });
+    saveDatabase();
+    res.json({ deleted: true, portfolioId: p.id, removedAccounts });
+  });
+
+  router.post('/portfolios/:id/restore', authenticate, (req: AuthedRequest, res) => {
+    const actorUser = mockDb.users.find((u) => u.id === req.user?.sub);
+    if (!canUserUploadOrDelete(actorUser)) {
+      res.status(403).json({ error: 'Permission denied' });
+      return;
+    }
+    const agencyId = getAgencyScope(req);
+    const p = mockDb.portfolios.find((pf) => pf.id === req.params.id);
+    if (!p || (agencyId && (p.agencyId || 'ag-1') !== agencyId)) {
       res.status(404).json({ error: 'Portfolio not found' });
       return;
     }
@@ -963,6 +1080,44 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
     });
     saveDatabase();
     res.json({ portfolio: p });
+  });
+
+  router.delete('/portfolios/:id', authenticate, (req: AuthedRequest, res) => {
+    const actorUser = mockDb.users.find((u) => u.id === req.user?.sub);
+    if (!canUserUploadOrDelete(actorUser)) {
+      res.status(403).json({ error: 'You do not have permission to delete portfolios.' });
+      return;
+    }
+    const agencyId = getAgencyScope(req);
+    const p = mockDb.portfolios.find((pf) => pf.id === req.params.id);
+    if (!p || (agencyId && (p.agencyId || 'ag-1') !== agencyId)) {
+      res.status(404).json({ error: 'Portfolio not found' });
+      return;
+    }
+    const deleteAccounts = req.query.deleteAccounts === '1' || req.query.deleteAccounts === 'true';
+    mockDb.portfolios = mockDb.portfolios.filter((pf) => pf.id !== p.id);
+    let removedAccounts = 0;
+    if (deleteAccounts) {
+      const before = mockDb.accounts.length;
+      mockDb.accounts = mockDb.accounts.filter(
+        (a) =>
+          !(
+            (!agencyId || (a.agencyId || 'ag-1') === agencyId) &&
+            (a.portfolioId === p.id || a.campaign === p.code)
+          ),
+      );
+      removedAccounts = before - mockDb.accounts.length;
+    }
+    recordAuditLog({
+      userId: req.user?.sub || 'usr-0',
+      userName: req.user?.name,
+      action: 'delete',
+      entity: 'portfolio',
+      entityId: p.id,
+      detailsJson: { name: p.name, removedAccounts },
+    });
+    saveDatabase();
+    res.json({ deleted: true, portfolioId: p.id, removedAccounts });
   });
 
   router.get('/portfolios/:id/export', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {

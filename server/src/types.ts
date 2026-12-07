@@ -118,6 +118,7 @@ export interface User {
   lastLogin: string;
   hasCompletedOnboarding?: boolean;
   toursDisabled?: boolean;
+  canUploadAndDelete?: boolean;
   credentialsUpdatedAt?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -152,6 +153,7 @@ export interface SafeUser {
   lastLogin: string;
   hasCompletedOnboarding?: boolean;
   toursDisabled?: boolean;
+  canUploadAndDelete?: boolean;
   subscriptionStatus?: 'pending' | 'active' | 'suspended';
   credentialsUpdatedAt?: string;
   createdAt?: string;
@@ -330,10 +332,11 @@ export interface PaymentRecord {
 
 export interface HistoryEvent {
   id: string;
+  agencyId?: string | null;
   accountNumber: string;
-  customerName: string;
+  customerName?: string;
   actor: string;
-  actorRole: Role;
+  actorRole?: Role;
   type: 'Call' | 'PTP' | 'Payment' | 'FOS Visit' | 'SMS/OBD' | 'Allocation' | 'Escalation' | 'Note';
   summary: string;
   timestamp: string;

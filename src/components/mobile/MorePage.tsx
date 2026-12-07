@@ -27,7 +27,8 @@ export function MorePage() {
       userRole === 'Super Admin' ||
       userRole === 'Agency Admin' ||
       userRole === 'Admin' ||
-      userRole === 'Manager');
+      userRole === 'Manager' ||
+      user?.canUploadAndDelete !== false);
 
   const appearanceOptions: { id: AppearanceMode; label: string; Icon: typeof Sun }[] = [
     { id: 'light', label: 'Light', Icon: Sun },

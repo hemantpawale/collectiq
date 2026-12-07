@@ -124,6 +124,7 @@ export interface SafeUser {
   lastLogin: string;
   hasCompletedOnboarding?: boolean;
   toursDisabled?: boolean;
+  canUploadAndDelete?: boolean;
   subscriptionStatus?: 'pending' | 'active' | 'suspended';
   createdAt?: string;
   updatedAt?: string;
