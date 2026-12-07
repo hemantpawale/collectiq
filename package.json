@@ -9,6 +9,7 @@
     "dev:server": "tsx watch server/src/index.ts",
     "build": "npm install --include=dev && tsc -b && vite build",
     "start": "tsx server/src/index.ts",
+    "migrate": "tsx scripts/migrate-json-to-postgres.ts",
     "preview": "vite preview",
     "lint": "eslint src server",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"server/**/*.ts\"",

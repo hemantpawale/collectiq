@@ -7,10 +7,8 @@ import {
   snapshotDatabase,
 } from '../server/src/data/persistence.ts';
 
-if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DESTRUCTIVE_RESET !== 'true') {
-  console.error(
-    'REFUSED: db:reset:fresh cannot run when NODE_ENV=production unless ALLOW_DESTRUCTIVE_RESET=true.',
-  );
+if (process.env.NODE_ENV === 'production') {
+  console.error('REFUSED: db:reset:fresh is strictly disabled when NODE_ENV=production.');
   process.exit(1);
 }
 

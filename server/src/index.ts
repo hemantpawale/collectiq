@@ -20,8 +20,11 @@ import { createPortfolioSettingsRouter, startRevertPolicyScheduler } from './rou
 import { setupRealtime } from './socket/realtime.ts';
 import { mockDb } from './data/mockDb.ts';
 import {
+  checkPostgresHealth,
   flushPostgresSave,
+  getMaskedDatabaseHost,
   getStorageMode,
+  getTableRowCounts,
   initPersistence,
   initPostgresPersistence,
   saveDatabase,
@@ -132,12 +135,18 @@ app.get('/healthz', (_req, res) => {
   res.status(200).send('OK');
 });
 
-app.get('/api/health', (_req, res) => {
-  res.json({
-    status: 'ok',
+app.get('/api/health', async (_req, res) => {
+  const pg = await checkPostgresHealth();
+  const mode = getStorageMode();
+  const dbOk = mode === 'postgresql' ? pg.connected : true;
+  res.status(dbOk ? 200 : 503).json({
+    status: dbOk ? 'ok' : 'degraded',
     service: 'solvance-api',
     env: NODE_ENV,
-    storage: getStorageMode(),
+    storage: mode,
+    dbHost: getMaskedDatabaseHost(),
+    dbConnected: mode === 'postgresql' ? pg.connected : true,
+    counts: getTableRowCounts(),
     timestamp: new Date().toISOString(),
   });
 });
@@ -215,11 +224,16 @@ process.on('SIGTERM', () => {
   });
 });
 
-void initPostgresPersistence().finally(() => {
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Solvance (${NODE_ENV}, storage=${getStorageMode()}) listening on http://0.0.0.0:${PORT}`);
-    if (NODE_ENV !== 'test' && process.env.PUBLIC_BASE_URL) {
-      void telephonyProvider.ensureVobizProvisioned?.(process.env.PUBLIC_BASE_URL);
-    }
+initPostgresPersistence()
+  .then(() => {
+    server.listen(PORT, '0.0.0.0', () => {
+      console.log(`Solvance (${NODE_ENV}, storage=${getStorageMode()}) listening on http://0.0.0.0:${PORT}`);
+      if (NODE_ENV !== 'test' && process.env.PUBLIC_BASE_URL) {
+        void telephonyProvider.ensureVobizProvisioned?.(process.env.PUBLIC_BASE_URL);
+      }
+    });
+  })
+  .catch((err) => {
+    console.error('[FATAL] Database startup failed; refusing to serve requests:', err);
+    process.exit(1);
   });
-});

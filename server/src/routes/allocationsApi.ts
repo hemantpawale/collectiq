@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { mockDb } from '../data/mockDb.ts';
-import { saveDatabase } from '../data/persistence.ts';
+import { saveDatabase, snapshotDatabase } from '../data/persistence.ts';
 import { AuthedRequest, authenticate, requireActiveSubscription, requireRole } from '../middleware/auth.ts';
 import {
   formatDdmmyyyy,
@@ -1215,6 +1215,109 @@ router.post('/allocations/seed-demo', authenticate, requireRole('Super Admin'), 
   });
   saveDatabase();
   res.json({ ok: true, addedAccounts: added });
+});
+
+// 15. Recycle Bin & Restore + Full Backup Export (Super Admin)
+router.get('/admin/recycle-bin', authenticate, requireRole('Super Admin'), (_req, res) => {
+  const agencies = mockDb.agencies
+    .filter((a) => Boolean(a.deletedAt))
+    .map((a) => ({
+      entity: 'agency',
+      id: a.id,
+      label: a.agencyName,
+      deletedAt: a.deletedAt,
+      deletedBy: a.deletedBy,
+      reason: a.deletionReason || '',
+    }));
+  const allocations = mockDb.accounts
+    .filter((a) => Boolean(a.deletedAt))
+    .map((a) => ({
+      entity: 'allocation',
+      id: a.id,
+      label: `${a.accountNumber} — ${a.customerName}`,
+      deletedAt: a.deletedAt,
+      deletedBy: a.deletedBy,
+      reason: a.deletionReason || '',
+    }));
+  res.json({ items: [...agencies, ...allocations] });
+});
+
+router.post('/admin/recycle-bin/:entity/:id/restore', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
+  const actor = toActor(req);
+  const { entity, id } = req.params;
+  if (entity === 'agency') {
+    const ag = mockDb.agencies.find((a) => a.id === id && a.deletedAt);
+    if (!ag) {
+      res.status(404).json({ error: 'Deleted agency not found' });
+      return;
+    }
+    ag.deletedAt = null;
+    ag.deletedBy = null;
+    ag.deletionReason = null;
+    ag.status = 'active';
+    ag.updatedAt = new Date().toISOString();
+    recordAllocationAudit({
+      actor,
+      action: 'agency_restored',
+      entity: 'agency',
+      entityId: ag.id,
+      ip: getClientIp(req),
+    });
+    saveDatabase();
+    res.json({ ok: true });
+    return;
+  }
+  if (entity === 'allocation') {
+    const acc = mockDb.accounts.find((a) => a.id === id && a.deletedAt);
+    if (!acc) {
+      res.status(404).json({ error: 'Deleted allocation not found' });
+      return;
+    }
+    acc.deletedAt = null;
+    acc.deletedBy = null;
+    acc.deletionReason = null;
+    acc.updatedAt = new Date().toISOString();
+    recordAllocationAudit({
+      actor,
+      action: 'allocation_restored',
+      entity: 'allocation',
+      entityId: acc.id,
+      ip: getClientIp(req),
+    });
+    saveDatabase();
+    res.json({ ok: true });
+    return;
+  }
+  res.status(400).json({ error: 'Unsupported entity type' });
+});
+
+router.get('/admin/export-backup', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
+  const actor = toActor(req);
+  const snap = snapshotDatabase();
+  // Redact passwordHashes from user export for safety while preserving structure
+  const safeSnap = {
+    ...snap,
+    exportedAt: new Date().toISOString(),
+    exportedBy: actor.email,
+    preserved: {
+      ...snap.preserved,
+      users: snap.preserved.users.map(({ passwordHash: _pw, ...u }) => u),
+    },
+  };
+  recordAllocationAudit({
+    actor,
+    action: 'full_backup_exported',
+    entity: 'database',
+    entityId: 'primary',
+    ip: getClientIp(req),
+  });
+  saveDatabase();
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="solvance-backup-${new Date().toISOString().slice(0, 10)}.json"`,
+  );
+  res.send(JSON.stringify(safeSnap, null, 2));
 });
 
 export default router;

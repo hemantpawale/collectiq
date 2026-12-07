@@ -534,8 +534,8 @@ router.get('/admin/agencies', authenticate, requireRole('Super Admin', 'Agency A
   const scopedAgencyId = currentUser?.agencyId ?? req.user?.agencyId ?? null;
 
   const visibleAgencies = isSuper
-    ? mockDb.agencies
-    : mockDb.agencies.filter((a) => a.id === scopedAgencyId);
+    ? mockDb.agencies.filter((a) => !a.deletedAt)
+    : mockDb.agencies.filter((a) => !a.deletedAt && a.id === scopedAgencyId);
 
   const enriched = visibleAgencies.map((a) => {
     const primaryAdminUser =
@@ -723,18 +723,32 @@ router.patch('/admin/agencies/:id', authenticate, requireRole('Super Admin'), as
 });
 
 router.delete('/admin/agencies/:id', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
-  const idx = mockDb.agencies.findIndex((a) => a.id === req.params.id);
-  if (idx === -1) {
+  const agency = mockDb.agencies.find((a) => a.id === req.params.id && !a.deletedAt);
+  if (!agency) {
     res.status(404).json({ error: 'Agency not found' });
     return;
   }
-  const agencyId = mockDb.agencies[idx].id;
-  mockDb.agencies.splice(idx, 1);
-  mockDb.users = mockDb.users.filter((u) => u.agencyId !== agencyId);
-  mockDb.assignedNumbers = mockDb.assignedNumbers.filter((n) => n.agencyId !== agencyId);
-  mockDb.agencySubscriptions = mockDb.agencySubscriptions.filter((s) => s.agencyId !== agencyId);
+  const now = new Date().toISOString();
+  agency.deletedAt = now;
+  agency.deletedBy = req.user?.sub || 'usr-0';
+  agency.deletionReason = typeof req.body?.reason === 'string' ? req.body.reason : 'Super Admin archived agency';
+  agency.status = 'suspended';
+  agency.updatedAt = now;
+  mockDb.auditLogs.unshift({
+    id: `aud-${Date.now()}`,
+    userId: req.user?.sub || 'usr-0',
+    userName: req.user?.name || 'Super Admin',
+    role: req.user?.role,
+    action: 'agency_soft_deleted',
+    entity: 'agency',
+    entityId: agency.id,
+    beforeJson: { agencyName: agency.agencyName, status: 'active' },
+    afterJson: { deletedAt: now, status: 'suspended' },
+    detailsJson: { agencyName: agency.agencyName },
+    createdAt: now,
+  });
   saveDatabase();
-  res.json({ deleted: true });
+  res.json({ deleted: true, softDeleted: true });
 });
 
 const onboardAgencySchema = z.object({

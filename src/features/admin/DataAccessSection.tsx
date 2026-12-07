@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Database, KeyRound, Send, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
+import { Check, Database, Download, KeyRound, RotateCcw, Send, ShieldCheck, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { Badge, Button, Card } from '@/components/ui/Primitives';
-import { apiFetch } from '@/services/api';
+import { apiFetch, API_BASE } from '@/services/api';
+import { useAuthStore } from '@/store/useAuthStore';
 import { useUIStore } from '@/store/useUIStore';
 
 interface DataRequestRow {
@@ -50,10 +51,14 @@ export function DataAccessSection({
   onSeeded?: () => void;
 }) {
   const addToast = useUIStore((s) => s.addToast);
-  const [tab, setTab] = useState<'requests' | 'grants' | 'retention'>('requests');
+  const token = useAuthStore((s) => s.token);
+  const [tab, setTab] = useState<'requests' | 'grants' | 'retention' | 'recycle'>('requests');
   const [requests, setRequests] = useState<DataRequestRow[]>([]);
   const [grants, setGrants] = useState<DataGrantRow[]>([]);
   const [logs, setLogs] = useState<AuditLogRow[]>([]);
+  const [recycleItems, setRecycleItems] = useState<
+    Array<{ entity: string; id: string; label: string; deletedAt: string; reason: string }>
+  >([]);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [perms, setPerms] = useState({
     maxMonthsAgency: 6,
@@ -72,16 +77,18 @@ export function DataAccessSection({
 
   const loadAll = useCallback(async () => {
     try {
-      const [reqRes, grRes, permRes, audRes] = await Promise.all([
+      const [reqRes, grRes, permRes, audRes, recRes] = await Promise.all([
         apiFetch<{ requests: DataRequestRow[] }>('/data-requests'),
         apiFetch<{ grants: DataGrantRow[] }>('/data-grants'),
         apiFetch<{ permissions: typeof perms }>('/allocation-permissions'),
         apiFetch<{ logs: AuditLogRow[] }>('/audit-logs?limit=50'),
+        apiFetch<{ items: typeof recycleItems }>('/admin/recycle-bin'),
       ]);
       setRequests(reqRes.requests);
       setGrants(grRes.grants);
       setPerms(permRes.permissions);
       setLogs(audRes.logs);
+      setRecycleItems(recRes.items || []);
     } catch {
       // ignore
     }
@@ -157,6 +164,28 @@ export function DataAccessSection({
     void loadAll();
   };
 
+  const exportFullBackup = async () => {
+    const res = await fetch(`${API_BASE}/admin/export-backup`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      credentials: 'include',
+    });
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `solvance-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    addToast({ title: 'Full database backup downloaded', variant: 'success' });
+  };
+
+  const restoreItem = async (entity: string, id: string) => {
+    await apiFetch(`/admin/recycle-bin/${entity}/${id}/restore`, { method: 'POST' });
+    addToast({ title: `${entity} restored from Recycle Bin`, variant: 'success' });
+    onSeeded?.();
+    void loadAll();
+  };
+
   const visibleRequests = requests.filter((r) => statusFilter === 'ALL' || r.status === statusFilter);
 
   return (
@@ -168,6 +197,7 @@ export function DataAccessSection({
               ['requests', 'Data Requests', KeyRound],
               ['grants', 'Active Grants & Direct Share', Send],
               ['retention', 'Retention, Matrix & Audit Log', SlidersHorizontal],
+              ['recycle', `Recycle Bin (${recycleItems.length})`, Trash2],
             ] as const
           ).map(([id, label, Icon]) => (
             <Button
@@ -180,9 +210,14 @@ export function DataAccessSection({
             </Button>
           ))}
         </div>
-        <Button size="sm" variant="outline" onClick={() => void seedDemo()}>
-          <Database className="h-3.5 w-3.5" /> Seed 8-Month Demo Data
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" onClick={() => void exportFullBackup()}>
+            <Download className="h-3.5 w-3.5" /> Export Full Backup
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => void seedDemo()}>
+            <Database className="h-3.5 w-3.5" /> Seed 8-Month Demo Data
+          </Button>
+        </div>
       </div>
 
       {tab === 'requests' && (
@@ -363,6 +398,34 @@ export function DataAccessSection({
             </div>
           </Card>
         </div>
+      )}
+
+      {tab === 'recycle' && (
+        <Card className="p-4 text-xs">
+          <h3 className="mb-3 text-sm font-semibold">Recycle Bin — Soft-Deleted Agencies &amp; Allocations ({recycleItems.length})</h3>
+          {recycleItems.length === 0 ? (
+            <p className="py-6 text-center text-text-muted">No soft-deleted records in Recycle Bin.</p>
+          ) : (
+            <div className="space-y-2">
+              {recycleItems.map((item) => (
+                <div key={`${item.entity}-${item.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
+                  <div>
+                    <p className="font-semibold text-text">
+                      <Badge variant="neutral" className="mr-2 uppercase">{item.entity}</Badge>
+                      {item.label}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-text-muted">
+                      Deleted at {item.deletedAt?.slice(0, 19).replace('T', ' ')} • Reason: {item.reason || '—'}
+                    </p>
+                  </div>
+                  <Button size="sm" variant="outline" onClick={() => void restoreItem(item.entity, item.id)}>
+                    <RotateCcw className="h-3.5 w-3.5" /> Restore
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
       )}
     </div>
   );

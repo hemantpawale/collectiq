@@ -59,6 +59,9 @@ export interface Agency {
   renewalDate?: string | null;
   seatsTotal?: number;
   seatsUsed?: number;
+  deletedAt?: string | null;
+  deletedBy?: string | null;
+  deletionReason?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -120,6 +123,9 @@ export interface User {
   toursDisabled?: boolean;
   canUploadAndDelete?: boolean;
   credentialsUpdatedAt?: string;
+  deletedAt?: string | null;
+  deletedBy?: string | null;
+  deletionReason?: string | null;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -184,6 +190,9 @@ export interface SafeUser {
   canUploadAndDelete?: boolean;
   subscriptionStatus?: 'pending' | 'active' | 'suspended';
   credentialsUpdatedAt?: string;
+  deletedAt?: string | null;
+  deletedBy?: string | null;
+  deletionReason?: string | null;
   createdAt?: string;
   updatedAt?: string;
 }

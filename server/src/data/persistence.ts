@@ -186,6 +186,39 @@ function getPgPool(): Pool | null {
   return pgPool;
 }
 
+export function getMaskedDatabaseHost(): string {
+  const connStr = process.env.DATABASE_URL?.trim();
+  if (!connStr) return 'none (local-json)';
+  try {
+    const parsed = new URL(connStr);
+    return `${parsed.hostname}${parsed.port ? `:${parsed.port}` : ''}/${parsed.pathname.replace(/^\//, '')}`;
+  } catch {
+    return 'configured-postgres';
+  }
+}
+
+export function getTableRowCounts() {
+  return {
+    agencies: mockDb.agencies.filter((a) => !a.deletedAt).length,
+    users: mockDb.users.filter((u) => !u.deletedAt).length,
+    accounts: mockDb.accounts.filter((a) => !a.deletedAt).length,
+    portfolios: mockDb.portfolios.length,
+    calls: telephonyStore.calls.length,
+    auditLogs: mockDb.auditLogs.length,
+  };
+}
+
+export async function checkPostgresHealth(): Promise<{ connected: boolean; error?: string }> {
+  const pool = getPgPool();
+  if (!pool) return { connected: false };
+  try {
+    await pool.query('SELECT 1');
+    return { connected: true };
+  } catch (err) {
+    return { connected: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 export async function flushPostgresSave(): Promise<void> {
   await lastPgSavePromise;
 }
@@ -480,35 +513,36 @@ export function initPersistence(): void {
 }
 
 export async function initPostgresPersistence(): Promise<void> {
+  if (process.env.REQUIRE_POSTGRES === 'true' && !process.env.DATABASE_URL?.trim()) {
+    throw new Error('[DB][Postgres] REQUIRE_POSTGRES=true but DATABASE_URL is missing. Refusing to start.');
+  }
   const pool = getPgPool();
-  if (!pool) return;
-  try {
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS solvance_kv_state (
-        id TEXT PRIMARY KEY,
-        payload JSONB NOT NULL,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `);
-    const res = await pool.query<{ payload: PersistedDatabase }>(
-      `SELECT payload FROM solvance_kv_state WHERE id = 'primary' LIMIT 1`,
+  if (!pool) {
+    console.warn('[DB] DATABASE_URL not set; using file storage:', DB_FILE_PATH, getTableRowCounts());
+    return;
+  }
+  const maskedHost = getMaskedDatabaseHost();
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS solvance_kv_state (
+      id TEXT PRIMARY KEY,
+      payload JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  const res = await pool.query<{ payload: PersistedDatabase }>(
+    `SELECT payload FROM solvance_kv_state WHERE id = 'primary' LIMIT 1`,
+  );
+  if (res.rows.length > 0 && res.rows[0]?.payload) {
+    applySnapshotToMemory(res.rows[0].payload);
+    console.log(`[DB][Postgres] Connected to ${maskedHost}`, getTableRowCounts());
+  } else {
+    const snap = snapshotDatabase();
+    await pool.query(
+      `INSERT INTO solvance_kv_state (id, payload, updated_at)
+       VALUES ('primary', $1::jsonb, NOW())
+       ON CONFLICT (id) DO NOTHING`,
+      [JSON.stringify(snap)],
     );
-    if (res.rows.length > 0 && res.rows[0]?.payload) {
-      applySnapshotToMemory(res.rows[0].payload);
-      console.log(
-        `[DB][Postgres] Loaded primary snapshot (${mockDb.agencies.length} agencies, ${mockDb.users.length} users, ${mockDb.accounts.length} accounts)`,
-      );
-    } else {
-      const snap = snapshotDatabase();
-      await pool.query(
-        `INSERT INTO solvance_kv_state (id, payload, updated_at)
-         VALUES ('primary', $1::jsonb, NOW())
-         ON CONFLICT (id) DO NOTHING`,
-        [JSON.stringify(snap)],
-      );
-      console.log('[DB][Postgres] Initialized primary snapshot in PostgreSQL');
-    }
-  } catch (err) {
-    console.error('[DB][Postgres] Startup sync error:', err instanceof Error ? err.message : err);
+    console.log(`[DB][Postgres] Initialized primary snapshot on ${maskedHost}`, getTableRowCounts());
   }
 }

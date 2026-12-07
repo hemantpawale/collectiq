@@ -63,6 +63,7 @@ export function AdministrationPage() {
   const [agencies, setAgencies] = useState<Agency[]>([]);
   const [adminSection, setAdminSection] = useState<'agencies' | 'data-access'>('agencies');
   const [loadingAgencies, setLoadingAgencies] = useState(true);
+  const [agenciesError, setAgenciesError] = useState<string | null>(null);
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [vobizNumbers, setVobizNumbers] = useState<
     Array<{
@@ -181,6 +182,7 @@ export function AdministrationPage() {
 
   const loadAgencies = useCallback(async () => {
     setLoadingAgencies(true);
+    setAgenciesError(null);
     try {
       const [agRes, plRes, vobRes] = await Promise.all([
         apiFetch<{ agencies: Agency[] }>('/admin/agencies'),
@@ -205,9 +207,11 @@ export function AdministrationPage() {
       setPlans(plRes.plans);
       setVobizNumbers(vobRes.numbers);
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to reach server';
+      setAgenciesError(msg);
       addToast({
         title: 'Failed to load agencies',
-        description: err instanceof Error ? err.message : 'Error',
+        description: msg,
         variant: 'error',
       });
     } finally {
@@ -770,6 +774,16 @@ export function AdministrationPage() {
                 <div className="h-8 w-full animate-pulse rounded-lg bg-bg-muted" />
                 <div className="h-8 w-2/3 animate-pulse rounded-lg bg-bg-muted" />
               </div>
+            ) : agenciesError ? (
+              <EmptyState
+                title="Unable to Load Agencies"
+                description={`Server connection issue (${agenciesError}). Your saved records are safe — click Retry to reload.`}
+                action={
+                  <Button onClick={() => void loadAgencies()}>
+                    <RefreshCw className="h-4 w-4" /> Retry
+                  </Button>
+                }
+              />
             ) : visibleAgencies.length === 0 ? (
               <EmptyState
                 title="0 Agencies"

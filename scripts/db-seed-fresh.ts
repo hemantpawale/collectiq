@@ -11,6 +11,15 @@ import { generateDefaultUsers, generateFreshBusinessData } from '../server/src/d
 
 dotenv.config({ path: path.resolve(process.cwd(), 'server/.env') });
 
+if (process.env.NODE_ENV === 'production') {
+  console.error('REFUSED: db:seed:fresh cannot run when NODE_ENV=production.');
+  process.exit(1);
+}
+if (process.env.SEED_ON_EMPTY !== 'true') {
+  console.error('REFUSED: Set SEED_ON_EMPTY=true to seed an empty database.');
+  process.exit(1);
+}
+
 const args = process.argv.slice(2);
 const isSmall = args.includes('--small');
 const seedArg = args.find((a) => a.startsWith('--seed='));
