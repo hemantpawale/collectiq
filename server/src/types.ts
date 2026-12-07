@@ -135,6 +135,34 @@ export interface UserTourProgress {
   updatedAt: string;
 }
 
+export interface AuthSession {
+  id: string;
+  userId: string;
+  agencyId: string | null;
+  role: Role;
+  refreshTokenHash: string;
+  previousRefreshTokenHash?: string | null;
+  previousTokenGraceUntil?: string | null;
+  rememberMe: boolean;
+  userAgent?: string | null;
+  ipAddress?: string | null;
+  createdAt: string;
+  lastActivityAt: string;
+  expiresAt: string;
+  inactivityExpiresAt: string;
+  revokedAt?: string | null;
+  revokeReason?: string | null;
+}
+
+export interface PasswordResetToken {
+  id: string;
+  userId: string;
+  tokenHash: string;
+  expiresAt: string;
+  usedAt?: string | null;
+  createdAt: string;
+}
+
 export interface SafeUser {
   id: string;
   employeeCode?: string;

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from '@/components/layout/AppShell';
+import { AuthProvider } from '@/components/auth/AuthProvider';
 import { Skeleton } from '@/components/ui/Primitives';
 import { useAuthStore } from '@/store/useAuthStore';
 import { applyAppearanceToDom, useUIStore } from '@/store/useUIStore';
@@ -156,8 +157,18 @@ function ProtectedRoute({
   children: React.ReactNode;
   allowPendingPlanRoute?: boolean;
 }) {
+  const authState = useAuthStore((s) => s.authState);
   const token = useAuthStore((s) => s.token);
   const user = useAuthStore((s) => s.user);
+  if (authState === 'initializing') {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-canvas p-6">
+        <div className="w-full max-w-2xl">
+          <PageLoader />
+        </div>
+      </div>
+    );
+  }
   if (!token) return <Navigate to="/login" replace />;
 
   const isSuperAdmin = user?.role === 'Super Admin';
@@ -198,7 +209,8 @@ export function App() {
 
   return (
     <BrowserRouter>
-      <Suspense fallback={<PageLoader />}>
+      <AuthProvider>
+        <Suspense fallback={<PageLoader />}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route
@@ -276,7 +288,8 @@ export function App() {
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-      </Suspense>
+        </Suspense>
+      </AuthProvider>
     </BrowserRouter>
   );
 }

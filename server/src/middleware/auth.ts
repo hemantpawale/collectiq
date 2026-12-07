@@ -3,11 +3,17 @@ import jwt from 'jsonwebtoken';
 import { mockDb } from '../data/mockDb.ts';
 import { Role, SafeUser, User } from '../types.ts';
 
-export const JWT_SECRET = process.env.JWT_SECRET || 'collectiq-dev-secret-change-in-prod';
-export const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '8h';
+import {
+  JWT_SECRET,
+  touchSessionActivity,
+} from '../auth/sessionService.ts';
+
+export { JWT_SECRET };
+export const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '15m';
 
 export interface AuthPayload {
   sub: string;
+  sid?: string;
   email: string;
   role: Role;
   name: string;
@@ -82,7 +88,7 @@ export function sanitizeString(value: unknown): string {
 export function authenticate(req: AuthedRequest, res: Response, next: NextFunction): void {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Authentication required' });
+    res.status(401).json({ error: 'Authentication required', code: 'TOKEN_MISSING' });
     return;
   }
   const token = authHeader.slice(7);
@@ -90,17 +96,42 @@ export function authenticate(req: AuthedRequest, res: Response, next: NextFuncti
     const decoded = jwt.verify(token, JWT_SECRET) as AuthPayload;
     const user = mockDb.users.find((u) => u.id === decoded.sub);
     if (!user || !user.active) {
-      res.status(401).json({ error: 'Account is inactive or not found' });
+      res.status(401).json({ error: 'Account is inactive or not found', code: 'ACCOUNT_INACTIVE' });
       return;
     }
     if (user.credentialsUpdatedAt && decoded.credAt !== user.credentialsUpdatedAt) {
-      res.status(401).json({ error: 'Session invalidated after credential update. Please sign in again.' });
+      res.status(401).json({
+        error: 'Session invalidated after credential update. Please sign in again.',
+        code: 'SESSION_REVOKED',
+      });
       return;
+    }
+    if (decoded.sid) {
+      const session = mockDb.sessions.find((s) => s.id === decoded.sid);
+      if (!session || session.revokedAt) {
+        res.status(401).json({ error: 'Session has been revoked. Please sign in again.', code: 'SESSION_REVOKED' });
+        return;
+      }
+      const now = Date.now();
+      if (Date.parse(session.expiresAt) <= now || Date.parse(session.inactivityExpiresAt) <= now) {
+        session.revokedAt = new Date(now).toISOString();
+        session.revokeReason = 'expired';
+        res.status(401).json({ error: 'Your session has expired. Please sign in again.', code: 'SESSION_EXPIRED' });
+        return;
+      }
+      // Only extend inactivity window on explicit user activity, not background polling
+      if (req.headers['x-user-activity'] === '1' || ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+        touchSessionActivity(session, user);
+      }
     }
     req.user = decoded;
     next();
-  } catch {
-    res.status(401).json({ error: 'Invalid or expired token' });
+  } catch (err) {
+    const isExpired = err instanceof Error && err.name === 'TokenExpiredError';
+    res.status(401).json({
+      error: isExpired ? 'Access token expired' : 'Invalid or expired token',
+      code: isExpired ? 'TOKEN_EXPIRED' : 'INVALID_TOKEN',
+    });
   }
 }
 

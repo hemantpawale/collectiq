@@ -53,7 +53,11 @@ const SPEAKER_STORAGE_KEY = 'solvance_speaker_device_id';
 
 export function SoftphoneWidget() {
   const { isMobileApp } = useAppMode();
-  const token = useAuthStore((s) => s.token);
+  const userId = useAuthStore((s) => s.user?.id || null);
+  const authState = useAuthStore((s) => s.authState);
+  const isSessionActive =
+    Boolean(userId) &&
+    (authState === 'authenticated' || authState === 'refreshing' || authState === 'disconnected');
   const addToast = useUIStore((s) => s.addToast);
 
   const {
@@ -153,7 +157,7 @@ export function SoftphoneWidget() {
 
   // Initialize softphone config, vobiz-webrtc-sdk registration & recover active calls on refresh
   useEffect(() => {
-    if (!token) return;
+    if (!isSessionActive) return;
     let mounted = true;
 
     const syncWebRtcState = (
@@ -298,7 +302,7 @@ export function SoftphoneWidget() {
       mediaDevices?.removeEventListener?.('devicechange', handleDeviceChange);
       stopSipRegistration();
     };
-  }, [token, refreshAudioDevices, setConfig, setSipStatus, setActiveCall, setSoftphoneOpen, setCallStatusOverride, setMicPermission]);
+  }, [isSessionActive, userId, refreshAudioDevices, setConfig, setSipStatus, setActiveCall, setSoftphoneOpen, setCallStatusOverride, setMicPermission]);
 
   useEffect(() => {
     void applyAudioOutputDevice(remoteAudioRef.current, selectedSpeaker || undefined);
@@ -312,7 +316,7 @@ export function SoftphoneWidget() {
 
   // Socket.IO telephony events
   useEffect(() => {
-    if (!token) return;
+    if (!isSessionActive) return;
     const socket = getSocket();
 
     const onIncoming = (call: TelephonyCall) => {
@@ -355,7 +359,7 @@ export function SoftphoneWidget() {
       socket.off('call:ended', onEnded);
       socket.off('call:recording_ready', onRecordingReady);
     };
-  }, [token, setIncomingCall, setActiveCall, setWrapUpCall, setCallStatusOverride, addToast]);
+  }, [isSessionActive, userId, setIncomingCall, setActiveCall, setWrapUpCall, setCallStatusOverride, addToast]);
 
   // Live call timer
   useEffect(() => {
@@ -523,7 +527,7 @@ export function SoftphoneWidget() {
     addToast({ title: 'Call wrap-up saved', description: 'Dashboard KPIs & call log updated.', variant: 'success' });
   };
 
-  if (!token) return null;
+  if (!isSessionActive) return null;
 
   return (
     <>

@@ -27,6 +27,8 @@ export interface PersistedDatabase {
     agencySubscriptions?: typeof mockDb.agencySubscriptions;
     credentialAuditLogs?: typeof mockDb.credentialAuditLogs;
     userTourProgress?: typeof mockDb.userTourProgress;
+    sessions?: typeof mockDb.sessions;
+    passwordResetTokens?: typeof mockDb.passwordResetTokens;
     users: typeof mockDb.users;
     telephonyConfig: {
       numbers: typeof telephonyStore.numbers;
@@ -84,6 +86,8 @@ export function snapshotDatabase(): PersistedDatabase {
       agencySubscriptions: mockDb.agencySubscriptions,
       credentialAuditLogs: mockDb.credentialAuditLogs,
       userTourProgress: mockDb.userTourProgress,
+      sessions: mockDb.sessions,
+      passwordResetTokens: mockDb.passwordResetTokens,
       users: mockDb.users,
       telephonyConfig: {
         numbers: telephonyStore.numbers,
@@ -184,6 +188,8 @@ function resetMemoryToBlankSlate(): void {
   mockDb.agencySubscriptions = [];
   mockDb.credentialAuditLogs = [];
   mockDb.userTourProgress = [];
+  mockDb.sessions = [];
+  mockDb.passwordResetTokens = [];
   mockDb.subscriptionPlans = generateDefaultSubscriptionPlans();
   mockDb.users = [superAdmin];
   mockDb.agents = [];
@@ -258,6 +264,10 @@ export function applySnapshotToMemory(db: PersistedDatabase): void {
     : [];
   mockDb.userTourProgress = Array.isArray(db.preserved.userTourProgress)
     ? db.preserved.userTourProgress
+    : [];
+  mockDb.sessions = Array.isArray(db.preserved.sessions) ? db.preserved.sessions : [];
+  mockDb.passwordResetTokens = Array.isArray(db.preserved.passwordResetTokens)
+    ? db.preserved.passwordResetTokens
     : [];
   // Ensure Pro plan exists if upgrading from 3-plan seed without clobbering custom edits
   const defaultPlans = generateDefaultSubscriptionPlans();

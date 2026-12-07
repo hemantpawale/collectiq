@@ -55,15 +55,24 @@ app.use(
 
 const allowedOrigins = CORS_ORIGIN
   ? CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean)
-  : ['http://localhost:5173', 'http://127.0.0.1:5173', `http://localhost:${PORT}`];
+  : [
+      'http://localhost:5173',
+      'http://127.0.0.1:5173',
+      `http://localhost:${PORT}`,
+      `http://127.0.0.1:${PORT}`,
+      ...(process.env.PUBLIC_BASE_URL ? [process.env.PUBLIC_BASE_URL.replace(/\/$/, '')] : []),
+      'https://collectiq-kx6d.onrender.com',
+    ];
 
 app.use(
   cors({
     origin: (origin, callback) => {
       if (!origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
         callback(null, true);
-      } else {
+      } else if (NODE_ENV !== 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
         callback(null, true);
+      } else {
+        callback(new Error('CORS origin not allowed'));
       }
     },
     credentials: true,
@@ -78,6 +87,17 @@ app.use((err: { type?: string; status?: number }, _req: express.Request, res: ex
   }
   next(err);
 });
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many authentication attempts. Please wait a few minutes and try again.' },
+});
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/forgot-password', authLimiter);
+app.use('/api/auth/reset-password', authLimiter);
 
 const apiLimiter = rateLimit({
   windowMs: 60 * 1000,
