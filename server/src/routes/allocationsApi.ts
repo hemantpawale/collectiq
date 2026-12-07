@@ -6,9 +6,12 @@ import { mockDb } from '../data/mockDb.ts';
 import { saveDatabase, snapshotDatabase } from '../data/persistence.ts';
 import { AuthedRequest, authenticate, requireActiveSubscription, requireRole } from '../middleware/auth.ts';
 import {
+  checkAccountAccessAndExpiry,
+  checkPortfolioWriteAccess,
   formatDdmmyyyy,
   getAccountAllocationDate,
   getActiveGrantsForActor,
+  getCurrentMonthBoundsIST,
   getRollingWindowBoundsIST,
   PolicyActor,
   queryScopedAllocations,
@@ -79,7 +82,13 @@ router.get('/allocations', authenticate, requireActiveSubscription, (req: Authed
   });
 
   if (result.error) {
-    res.status(result.statusCode || 403).json({ error: result.error, windowInfo: result.windowInfo });
+    res.status(result.statusCode || 403).json({
+      error: result.error,
+      code: result.errorCode,
+      windowInfo: result.windowInfo,
+      portfolioExpired: result.portfolioExpired,
+      selectedPortfolio: result.selectedPortfolio,
+    });
     return;
   }
 
@@ -103,6 +112,8 @@ router.get('/allocations', authenticate, requireActiveSubscription, (req: Authed
     totalPages: result.totalPages,
     windowInfo: result.windowInfo,
     activeGrantsCount: result.activeGrantsCount,
+    portfolioExpired: result.portfolioExpired,
+    selectedPortfolio: result.selectedPortfolio,
     permissions: {
       roleKey,
       ...mockDb.allocationPermissions,
@@ -286,6 +297,11 @@ router.post('/allocations', authenticate, requireActiveSubscription, (req: Authe
   }
 
   const d = parsed.data;
+  const writeCheck = checkPortfolioWriteAccess(actor, d.portfolioId);
+  if (!writeCheck.allowed) {
+    res.status(writeCheck.status || 409).json({ error: writeCheck.error, code: writeCheck.code });
+    return;
+  }
   const targetAgencyId = roleKey === 'AGENCY' ? actor.agencyId : d.agencyId ?? actor.agencyId;
   if (roleKey === 'AGENCY') {
     const rolling = getRollingWindowBoundsIST(mockDb.allocationPermissions.maxMonthsAgency || 6);
@@ -376,8 +392,9 @@ router.put('/allocations/:id', authenticate, requireActiveSubscription, (req: Au
     res.status(404).json({ error: 'Allocation record not found' });
     return;
   }
-  if (roleKey === 'AGENCY' && (!actor.agencyId || acc.agencyId !== actor.agencyId)) {
-    res.status(403).json({ error: 'Cross-agency access denied' });
+  const accessCheck = checkAccountAccessAndExpiry(actor, acc, 'edit');
+  if (!accessCheck.allowed) {
+    res.status(accessCheck.status || 403).json({ error: accessCheck.error, code: accessCheck.code });
     return;
   }
   if (roleKey === 'AGENCY') {
@@ -447,8 +464,9 @@ router.delete('/allocations/:id', authenticate, requireActiveSubscription, (req:
     res.status(404).json({ error: 'Allocation record not found' });
     return;
   }
-  if (roleKey === 'AGENCY' && (!actor.agencyId || acc.agencyId !== actor.agencyId)) {
-    res.status(403).json({ error: 'Cross-agency access denied' });
+  const delAccessCheck = checkAccountAccessAndExpiry(actor, acc, 'delete');
+  if (!delAccessCheck.allowed) {
+    res.status(delAccessCheck.status || 403).json({ error: delAccessCheck.error, code: delAccessCheck.code });
     return;
   }
   if (roleKey === 'AGENCY') {
@@ -509,30 +527,15 @@ const feedbackSchema = z.object({
 
 router.post('/allocations/:id/feedback', authenticate, requireActiveSubscription, (req: AuthedRequest, res) => {
   const actor = toActor(req);
-  const roleKey = resolvePolicyRole(actor.role);
   const acc = mockDb.accounts.find((a) => a.id === req.params.id && !a.deletedAt);
   if (!acc) {
     res.status(404).json({ error: 'Allocation record not found' });
     return;
   }
-  if (roleKey === 'AGENCY' && (!actor.agencyId || acc.agencyId !== actor.agencyId)) {
-    res.status(403).json({ error: 'Cross-agency access denied' });
+  const fbAccessCheck = checkAccountAccessAndExpiry(actor, acc, 'feedback');
+  if (!fbAccessCheck.allowed) {
+    res.status(fbAccessCheck.status || 403).json({ error: fbAccessCheck.error, code: fbAccessCheck.code });
     return;
-  }
-  if (roleKey === 'EMPLOYEE') {
-    if (actor.agencyId && acc.agencyId !== actor.agencyId) {
-      res.status(403).json({ error: 'Cross-agency access denied' });
-      return;
-    }
-    const isAssigned =
-      acc.agentId === actor.sub ||
-      acc.fosId === actor.sub ||
-      acc.agentName === actor.name ||
-      acc.fosName === actor.name;
-    if (!isAssigned) {
-      res.status(403).json({ error: 'You can only submit feedback on your assigned allocations.' });
-      return;
-    }
   }
 
   const parsed = feedbackSchema.safeParse(req.body);
@@ -605,7 +608,7 @@ const uploadSchema = z.object({
   rows: z.array(z.record(z.unknown())).min(1).max(10000),
 });
 
-router.post('/allocations/upload', authenticate, requireActiveSubscription, heavyOpLimiter, (req: AuthedRequest, res) => {
+function handleBulkUpload(req: AuthedRequest, res: import('express').Response): void {
   const actor = toActor(req);
   const roleKey = resolvePolicyRole(actor.role);
   if (roleKey === 'EMPLOYEE' || (roleKey === 'ADMIN' && !mockDb.allocationPermissions.adminEditDeleteEnabled)) {
@@ -620,6 +623,11 @@ router.post('/allocations/upload', authenticate, requireActiveSubscription, heav
   }
 
   const { fileName, duplicateMode, rows, portfolioId } = parsed.data;
+  const writeCheck = checkPortfolioWriteAccess(actor, portfolioId);
+  if (!writeCheck.allowed) {
+    res.status(writeCheck.status || 409).json({ error: writeCheck.error, code: writeCheck.code });
+    return;
+  }
   const targetAgencyId = roleKey === 'AGENCY' ? actor.agencyId : parsed.data.agencyId ?? actor.agencyId;
   const rolling = getRollingWindowBoundsIST(mockDb.allocationPermissions.maxMonthsAgency || 6);
   const batchId = `batch-${Date.now()}`;
@@ -756,6 +764,12 @@ router.post('/allocations/upload', authenticate, requireActiveSubscription, heav
   });
   saveDatabase();
   res.status(201).json({ batch: job });
+}
+
+router.post('/allocations/upload', authenticate, requireActiveSubscription, heavyOpLimiter, handleBulkUpload);
+router.post('/portfolios/:id/upload', authenticate, requireActiveSubscription, heavyOpLimiter, (req: AuthedRequest, res) => {
+  req.body = { ...(req.body || {}), portfolioId: req.params.id };
+  handleBulkUpload(req, res);
 });
 
 // 10. Allocation Windows (GET / PUT)
@@ -848,24 +862,34 @@ router.post('/data-requests', authenticate, requireActiveSubscription, (req: Aut
     return;
   }
   const schema = z.object({
+    requestType: z.enum(['OLD_DATA', 'EXPIRY_EXTENSION']).default('OLD_DATA'),
     portfolioId: z.string().nullable().optional(),
     agencyId: z.string().nullable().optional(),
-    dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    requestedExpiryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
     reason: z.string().min(5).max(500),
   });
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success || parsed.data.dateTo < parsed.data.dateFrom) {
+  if (!parsed.success || (parsed.data.dateFrom && parsed.data.dateTo && parsed.data.dateTo < parsed.data.dateFrom)) {
     res.status(400).json({ error: 'Valid portfolio, date range, and reason (min 5 chars) are required.' });
     return;
   }
   const d = parsed.data;
+  const curBounds = getCurrentMonthBoundsIST();
+  const effDateFrom = d.dateFrom || curBounds.dateFrom;
+  const effDateTo = d.dateTo || d.requestedExpiryDate || curBounds.dateTo;
+  if (d.requestType === 'EXPIRY_EXTENSION' && !d.portfolioId) {
+    res.status(400).json({ error: 'Portfolio is required for an expiry extension request.' });
+    return;
+  }
   const targetAgencyId = roleKey === 'AGENCY' ? actor.agencyId : d.agencyId || actor.agencyId;
   const agency = targetAgencyId ? mockDb.agencies.find((a) => a.id === targetAgencyId) : undefined;
   const portfolio = d.portfolioId ? mockDb.portfolios.find((p) => p.id === d.portfolioId) : undefined;
   const now = new Date().toISOString();
   const reqObj = {
     id: `dreq-${Date.now()}`,
+    requestType: d.requestType,
     requestedBy: actor.sub,
     requesterName: actor.name,
     requesterRole: actor.role as typeof mockDb.users[number]['role'],
@@ -873,8 +897,9 @@ router.post('/data-requests', authenticate, requireActiveSubscription, (req: Aut
     agencyName: agency?.agencyName || 'Platform / Admin',
     portfolioId: d.portfolioId || null,
     portfolioName: portfolio?.name || 'All Portfolios',
-    dateFrom: d.dateFrom,
-    dateTo: d.dateTo,
+    dateFrom: effDateFrom,
+    dateTo: effDateTo,
+    requestedExpiryDate: d.requestedExpiryDate || null,
     reason: d.reason.trim(),
     status: 'PENDING' as const,
     createdAt: now,
@@ -883,8 +908,11 @@ router.post('/data-requests', authenticate, requireActiveSubscription, (req: Aut
   mockDb.notifications.unshift({
     id: `notif-${Date.now()}`,
     agencyId: null,
-    title: 'New Older Data Request',
-    message: `${actor.name} (${reqObj.agencyName}) requested ${formatDdmmyyyy(d.dateFrom)} → ${formatDdmmyyyy(d.dateTo)}`,
+    title: d.requestType === 'EXPIRY_EXTENSION' ? 'New Portfolio Expiry Extension Request' : 'New Older Data Request',
+    message:
+      d.requestType === 'EXPIRY_EXTENSION'
+        ? `${actor.name} (${reqObj.agencyName}) requested expiry extension for ${reqObj.portfolioName}${d.requestedExpiryDate ? ` until ${formatDdmmyyyy(d.requestedExpiryDate)}` : ''}`
+        : `${actor.name} (${reqObj.agencyName}) requested ${formatDdmmyyyy(effDateFrom)} → ${formatDdmmyyyy(effDateTo)}`,
     severity: 'info',
     read: false,
     createdAt: now,
@@ -915,6 +943,7 @@ router.patch('/data-requests/:id/decision', authenticate, requireRole('Super Adm
     expiryDays: z.number().int().min(1).max(90).default(15),
     dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    requestedExpiryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -933,33 +962,74 @@ router.patch('/data-requests/:id/decision', authenticate, requireRole('Super Adm
   reqObj.decisionNote = d.decisionNote?.trim() || null;
 
   let grant = null;
+  let updatedPortfolio = null;
   if (d.decision === 'APPROVED') {
-    const expiresAt = new Date(now.getTime() + d.expiryDays * 86400_000).toISOString();
-    grant = {
-      id: `grant-${Date.now()}`,
-      requestId: reqObj.id,
-      grantedToAgencyId: reqObj.agencyId,
-      grantedToUserId: reqObj.agencyId ? null : reqObj.requestedBy,
-      portfolioId: reqObj.portfolioId,
-      dateFrom: d.dateFrom || reqObj.dateFrom,
-      dateTo: d.dateTo || reqObj.dateTo,
-      accessMode: d.accessMode,
-      expiresAt,
-      createdBy: actor.sub,
-      createdAt: now.toISOString(),
-      revokedAt: null,
-    };
-    mockDb.dataGrants.unshift(grant);
+    if (reqObj.requestType === 'EXPIRY_EXTENSION' && reqObj.portfolioId) {
+      const pf = mockDb.portfolios.find((p) => p.id === reqObj.portfolioId && !p.deletedAt);
+      if (pf) {
+        const fallbackDate = new Date(now.getTime() + d.expiryDays * 86400_000).toISOString().slice(0, 10);
+        const newExpiry = d.requestedExpiryDate || reqObj.requestedExpiryDate || fallbackDate;
+        const prevExpiry = pf.expiryDate || null;
+        pf.expiryDate = newExpiry;
+        pf.expiryExtendedCount = (pf.expiryExtendedCount || 0) + 1;
+        if (pf.status === 'EXPIRED') {
+          pf.status = 'Active';
+        }
+        pf.updatedAt = now.toISOString();
+        updatedPortfolio = pf;
+        mockDb.portfolioExpiryHistory.unshift({
+          id: `pexp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          portfolioId: pf.id,
+          oldExpiryDate: prevExpiry,
+          newExpiryDate: newExpiry,
+          changedBy: actor.sub,
+          role: actor.role as typeof mockDb.users[number]['role'],
+          reason: d.decisionNote?.trim() || `Approved extension request (${reqObj.reason})`,
+          createdAt: now.toISOString(),
+        });
+        recordAllocationAudit({
+          actor,
+          action: 'portfolio_expiry_extended',
+          entity: 'portfolio',
+          entityId: pf.id,
+          beforeJson: { expiryDate: prevExpiry },
+          afterJson: { expiryDate: newExpiry, status: pf.status },
+          ip: getClientIp(req),
+        });
+      }
+    } else {
+      const expiresAt = new Date(now.getTime() + d.expiryDays * 86400_000).toISOString();
+      grant = {
+        id: `grant-${Date.now()}`,
+        requestId: reqObj.id,
+        grantedToAgencyId: reqObj.agencyId,
+        grantedToUserId: reqObj.agencyId ? null : reqObj.requestedBy,
+        portfolioId: reqObj.portfolioId,
+        dateFrom: d.dateFrom || reqObj.dateFrom,
+        dateTo: d.dateTo || reqObj.dateTo,
+        accessMode: d.accessMode,
+        expiresAt,
+        createdBy: actor.sub,
+        createdAt: now.toISOString(),
+        revokedAt: null,
+      };
+      mockDb.dataGrants.unshift(grant);
+    }
   }
 
   mockDb.notifications.unshift({
     id: `notif-${Date.now()}`,
     agencyId: reqObj.agencyId,
-    title: `Data Request ${d.decision}`,
+    title:
+      reqObj.requestType === 'EXPIRY_EXTENSION'
+        ? `Portfolio Expiry Extension ${d.decision}`
+        : `Data Request ${d.decision}`,
     message:
       d.decision === 'APPROVED'
-        ? `Archived data (${formatDdmmyyyy(grant!.dateFrom)} → ${formatDdmmyyyy(grant!.dateTo)}) is now available in Allocations.`
-        : `Your data request was rejected: ${reqObj.decisionNote}`,
+        ? reqObj.requestType === 'EXPIRY_EXTENSION' && updatedPortfolio
+          ? `Portfolio "${updatedPortfolio.name}" extended until ${formatDdmmyyyy(updatedPortfolio.expiryDate || '')}. Employee & write access restored.`
+          : `Archived data (${formatDdmmyyyy(grant!.dateFrom)} → ${formatDdmmyyyy(grant!.dateTo)}) is now available in Allocations.`
+        : `Your request was rejected: ${reqObj.decisionNote}`,
     severity: d.decision === 'APPROVED' ? 'success' : 'warning',
     read: false,
     createdAt: now.toISOString(),
@@ -1072,6 +1142,7 @@ router.put('/allocation-permissions', authenticate, requireRole('Super Admin'), 
   const before = { ...mockDb.allocationPermissions };
   const schema = z.object({
     maxMonthsAgency: z.number().int().min(1).max(24).optional(),
+    maxExpiryDays: z.number().int().min(1).max(365).optional(),
     maskSensitiveForEmployee: z.boolean().optional(),
     maskSensitiveForAgency: z.boolean().optional(),
     employeeExportEnabled: z.boolean().optional(),
@@ -1157,6 +1228,43 @@ router.post('/allocations/seed-demo', authenticate, requireRole('Super Admin'), 
   ensureUser('usr-emp-alpha', 'employee.alpha@solvance.demo', 'Alpha Employee', 'Employee', 'ag-alpha');
   ensureUser('usr-ag-beta', 'agency.beta@solvance.demo', 'Beta Agency Admin', 'Agency Admin', 'ag-beta');
 
+  const ensurePortfolio = (
+    id: string,
+    agencyId: string,
+    name: string,
+    expiryOffsetDays: number,
+    status: 'Active' | 'EXPIRED',
+  ) => {
+    if (!mockDb.portfolios.some((p) => p.id === id)) {
+      const expDate = new Date(now.getTime() + expiryOffsetDays * 86400_000).toISOString().slice(0, 10);
+      mockDb.portfolios.push({
+        id,
+        agencyId,
+        name,
+        code: id.toUpperCase(),
+        clientName: 'Solvance Demo Bank',
+        productType: 'Personal Loan',
+        bucket: '0-30',
+        minOverdueAmount: 0,
+        maxOverdueAmount: 1000000,
+        minLoanAmount: 0,
+        maxLoanAmount: 5000000,
+        allocationFrom: nowIso.slice(0, 10),
+        allocationTo: expDate,
+        status,
+        expiryDate: expDate,
+        originalExpiryDate: expDate,
+        expiryExtendedCount: 0,
+        createdBy: actor.sub,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+    }
+  };
+  ensurePortfolio('pf-demo-active', 'ag-alpha', 'Demo Active Portfolio', 30, 'Active');
+  ensurePortfolio('pf-demo-expiring', 'ag-alpha', 'Demo Expiring Soon', 3, 'Active');
+  ensurePortfolio('pf-demo-expired', 'ag-alpha', 'Demo Expired Portfolio', -5, 'EXPIRED');
+
   let added = 0;
   for (let mOffset = 0; mOffset < 8; mOffset += 1) {
     const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - mOffset, 10));
@@ -1164,9 +1272,18 @@ router.post('/allocations/seed-demo', authenticate, requireRole('Super Admin'), 
     for (const ag of ['ag-alpha', 'ag-beta']) {
       const accNo = `DEMO-${ag === 'ag-alpha' ? 'A' : 'B'}-M${mOffset}`;
       if (!mockDb.accounts.some((a) => a.accountNumber === accNo)) {
+        const pfId =
+          ag === 'ag-alpha'
+            ? mOffset === 0
+              ? 'pf-demo-active'
+              : mOffset === 1
+                ? 'pf-demo-expiring'
+                : 'pf-demo-expired'
+            : undefined;
         mockDb.accounts.push({
           id: `acc-demo-${ag}-${mOffset}`,
           agencyId: ag,
+          portfolioId: pfId,
           accountNumber: accNo,
           customerName: `${ag === 'ag-alpha' ? 'Alpha' : 'Beta'} Borrower M-${mOffset}`,
           crNumber: `CR-${mOffset}00`,

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { Download, FileSpreadsheet, Lock, Upload, X } from 'lucide-react';
 import { Badge, Button } from '@/components/ui/Primitives';
@@ -331,17 +331,30 @@ export function RequestOlderDataModal({
   open,
   onClose,
   portfolios,
+  defaultRequestType = 'OLD_DATA',
+  defaultPortfolioId = '',
 }: {
   open: boolean;
   onClose: () => void;
   portfolios: PortfolioConfig[];
+  defaultRequestType?: 'OLD_DATA' | 'EXPIRY_EXTENSION';
+  defaultPortfolioId?: string;
 }) {
   const addToast = useUIStore((s) => s.addToast);
-  const [portfolioId, setPortfolioId] = useState('');
+  const [requestType, setRequestType] = useState<'OLD_DATA' | 'EXPIRY_EXTENSION'>(defaultRequestType);
+  const [portfolioId, setPortfolioId] = useState(defaultPortfolioId);
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [requestedExpiryDate, setRequestedExpiryDate] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setRequestType(defaultRequestType);
+      setPortfolioId(defaultPortfolioId);
+    }
+  }, [open, defaultRequestType, defaultPortfolioId]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -349,9 +362,27 @@ export function RequestOlderDataModal({
     try {
       await apiFetch('/data-requests', {
         method: 'POST',
-        body: JSON.stringify({ portfolioId: portfolioId || null, dateFrom, dateTo, reason }),
+        body: JSON.stringify(
+          requestType === 'EXPIRY_EXTENSION'
+            ? {
+                requestType: 'EXPIRY_EXTENSION',
+                portfolioId,
+                requestedExpiryDate: requestedExpiryDate || null,
+                reason,
+              }
+            : {
+                requestType: 'OLD_DATA',
+                portfolioId: portfolioId || null,
+                dateFrom,
+                dateTo,
+                reason,
+              },
+        ),
       });
-      addToast({ title: 'Data request submitted to Super Admin', variant: 'success' });
+      addToast({
+        title: requestType === 'EXPIRY_EXTENSION' ? 'Expiry extension request submitted to Super Admin' : 'Data request submitted to Super Admin',
+        variant: 'success',
+      });
       setReason('');
       onClose();
     } catch (err) {
@@ -362,31 +393,85 @@ export function RequestOlderDataModal({
   };
 
   return (
-    <ModalShell open={open} title="Request Older Archived Data" onClose={onClose}>
+    <ModalShell
+      open={open}
+      title={requestType === 'EXPIRY_EXTENSION' ? 'Request Portfolio Expiry Extension' : 'Request Older Archived Data'}
+      onClose={onClose}
+    >
       <form onSubmit={submit} className="space-y-3 text-xs">
-        <p className="text-text-muted">Request Super Admin access to allocations older than your 6-month rolling window.</p>
+        <div className="grid grid-cols-2 gap-2 rounded-lg border border-border bg-bg-app p-1">
+          <button
+            type="button"
+            onClick={() => setRequestType('OLD_DATA')}
+            className={`rounded-md py-1.5 font-medium transition ${
+              requestType === 'OLD_DATA' ? 'bg-bg-surface text-text-main shadow-sm' : 'text-text-muted'
+            }`}
+          >
+            Older Data (&gt;6 months)
+          </button>
+          <button
+            type="button"
+            onClick={() => setRequestType('EXPIRY_EXTENSION')}
+            className={`rounded-md py-1.5 font-medium transition ${
+              requestType === 'EXPIRY_EXTENSION' ? 'bg-bg-surface text-text-main shadow-sm' : 'text-text-muted'
+            }`}
+          >
+            Expiry Extension
+          </button>
+        </div>
+
+        <p className="text-text-muted">
+          {requestType === 'EXPIRY_EXTENSION'
+            ? 'Request Super Admin approval to extend an expired or expiring portfolio so Employees and write actions can resume.'
+            : 'Request Super Admin access to allocations older than your 6-month rolling window.'}
+        </p>
         <div>
-          <label className="mb-1 block font-medium">Portfolio</label>
-          <select value={portfolioId} onChange={(e) => setPortfolioId(e.target.value)} className="h-9 w-full rounded-lg border border-border bg-bg-surface px-2">
-            <option value="">All Portfolios</option>
+          <label className="mb-1 block font-medium">
+            Portfolio {requestType === 'EXPIRY_EXTENSION' ? '*' : ''}
+          </label>
+          <select
+            required={requestType === 'EXPIRY_EXTENSION'}
+            value={portfolioId}
+            onChange={(e) => setPortfolioId(e.target.value)}
+            className="h-9 w-full rounded-lg border border-border bg-bg-surface px-2"
+          >
+            <option value="">{requestType === 'EXPIRY_EXTENSION' ? 'Select Portfolio...' : 'All Portfolios'}</option>
             {portfolios.map((p) => (
-              <option key={p.id} value={p.id}>{p.name}</option>
+              <option key={p.id} value={p.id}>
+                {p.name}
+                {p.isExpired ? ' (EXPIRED)' : ''}
+              </option>
             ))}
           </select>
         </div>
-        <div className="grid grid-cols-2 gap-3">
+
+        {requestType === 'EXPIRY_EXTENSION' ? (
           <div>
-            <label className="mb-1 block font-medium">Date From *</label>
-            <input type="date" required value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="h-9 w-full rounded-lg border border-border bg-bg-surface px-2" />
+            <label className="mb-1 block font-medium">Requested New Expiry Date *</label>
+            <input
+              type="date"
+              required
+              value={requestedExpiryDate}
+              onChange={(e) => setRequestedExpiryDate(e.target.value)}
+              className="h-9 w-full rounded-lg border border-border bg-bg-surface px-2"
+            />
           </div>
-          <div>
-            <label className="mb-1 block font-medium">Date To *</label>
-            <input type="date" required value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="h-9 w-full rounded-lg border border-border bg-bg-surface px-2" />
+        ) : (
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block font-medium">Date From *</label>
+              <input type="date" required value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="h-9 w-full rounded-lg border border-border bg-bg-surface px-2" />
+            </div>
+            <div>
+              <label className="mb-1 block font-medium">Date To *</label>
+              <input type="date" required value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="h-9 w-full rounded-lg border border-border bg-bg-surface px-2" />
+            </div>
           </div>
-        </div>
+        )}
+
         <div>
           <label className="mb-1 block font-medium">Business Reason *</label>
-          <textarea required minLength={5} rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Audit reconciliation / customer dispute verification..." className="w-full rounded-lg border border-border bg-bg-surface p-2" />
+          <textarea required minLength={5} rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Audit reconciliation / campaign extension..." className="w-full rounded-lg border border-border bg-bg-surface p-2" />
         </div>
         <div className="flex justify-end gap-2 pt-2">
           <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>

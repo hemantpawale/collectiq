@@ -214,7 +214,14 @@ export interface PortfolioConfig {
   endDate?: string;
   archivedAt?: string | null;
   manualFormatId?: string | null;
-  status: 'Active' | 'Paused' | 'Inactive' | 'Archived';
+  status: 'Active' | 'Paused' | 'Inactive' | 'Archived' | 'EXPIRED';
+  agencyId?: string | null;
+  expiryDate?: string | null;
+  originalExpiryDate?: string | null;
+  expiryExtendedCount?: number;
+  expiryState?: 'ACTIVE' | 'EXPIRING_SOON' | 'EXPIRED' | 'NO_EXPIRY';
+  daysLeft?: number | null;
+  isExpired?: boolean;
   createdBy: string;
   createdAt: string;
   updatedAt: string;

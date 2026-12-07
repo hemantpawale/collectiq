@@ -41,6 +41,8 @@ import {
   AllocationEditTarget,
   ExportAllocationsModal,
 } from './AllocationExtraModals';
+import { CreatePortfolioWizardModal } from './CreatePortfolioWizardModal';
+import { EditExpiryModal } from './EditExpiryModal';
 
 interface ScopedAllocation extends Account {
   allocationDate: string;
@@ -64,9 +66,18 @@ interface AllocationsResponse {
     locked: boolean;
   };
   activeGrantsCount: number;
+  portfolioExpired?: boolean;
+  selectedPortfolio?: {
+    id: string;
+    name: string;
+    expiryDate: string | null;
+    expiryState: 'ACTIVE' | 'EXPIRING_SOON' | 'EXPIRED' | 'NO_EXPIRY';
+    daysLeft: number | null;
+  } | null;
   permissions: {
     roleKey: 'EMPLOYEE' | 'AGENCY' | 'ADMIN' | 'SUPER_ADMIN';
     maxMonthsAgency: number;
+    maxExpiryDays?: number;
     employeeExportEnabled: boolean;
     adminEditDeleteEnabled: boolean;
   };
@@ -166,7 +177,12 @@ export function AllocationsPage() {
   const [feedbackTarget, setFeedbackTarget] = useState<{ id: string; name: string } | null>(null);
   const [windowModalOpen, setWindowModalOpen] = useState(false);
   const [requestOldOpen, setRequestOldOpen] = useState(false);
+  const [requestDefaultType, setRequestDefaultType] = useState<'OLD_DATA' | 'EXPIRY_EXTENSION'>('OLD_DATA');
+  const [requestDefaultPortfolioId, setRequestDefaultPortfolioId] = useState('');
   const [exportOpen, setExportOpen] = useState(false);
+  const [createWizardOpen, setCreateWizardOpen] = useState(false);
+  const [editExpiryTarget, setEditExpiryTarget] = useState<PortfolioConfig | null>(null);
+  const [expiryFilter, setExpiryFilter] = useState<'' | 'ACTIVE' | 'EXPIRING_SOON' | 'EXPIRED'>('');
 
   const [visibleCols, setVisibleCols] = useState({
     customer: true,
@@ -178,11 +194,28 @@ export function AllocationsPage() {
     disposition: true,
   });
 
-  useEffect(() => {
+  const loadPortfolios = useCallback(() => {
     void apiFetch<{ portfolios: PortfolioConfig[] }>('/portfolios')
       .then((res) => setPortfolios(res.portfolios))
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    loadPortfolios();
+  }, [loadPortfolios]);
+
+  const visiblePortfolios = useMemo(() => {
+    if (!expiryFilter || (roleKey !== 'ADMIN' && roleKey !== 'SUPER_ADMIN')) return portfolios;
+    return portfolios.filter((p) => p.expiryState === expiryFilter);
+  }, [portfolios, expiryFilter, roleKey]);
+
+  const selectedPortfolioObj = useMemo(
+    () => portfolios.find((p) => p.id === selectedCampaign) || null,
+    [portfolios, selectedCampaign],
+  );
+  const isSelectedPortfolioExpired = Boolean(
+    data?.portfolioExpired || selectedPortfolioObj?.isExpired,
+  );
 
   const queryParams = useMemo(() => {
     const params = new URLSearchParams({
@@ -345,9 +378,9 @@ export function AllocationsPage() {
   };
 
   const canModify =
-    roleKey === 'SUPER_ADMIN' ||
-    roleKey === 'AGENCY' ||
-    (roleKey === 'ADMIN' && (data?.permissions?.adminEditDeleteEnabled ?? true));
+    (roleKey === 'SUPER_ADMIN' ||
+      (roleKey === 'AGENCY' && !isSelectedPortfolioExpired) ||
+      (roleKey === 'ADMIN' && (data?.permissions?.adminEditDeleteEnabled ?? true)));
 
   const canExport =
     roleKey !== 'EMPLOYEE' || Boolean(data?.permissions?.employeeExportEnabled);
@@ -364,19 +397,60 @@ export function AllocationsPage() {
       <Card className="p-4 sm:p-5">
         <form onSubmit={handleOpenQueue} className="space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto] lg:items-end">
-            <label className="flex flex-col gap-1 text-xs">
-              <span className="font-medium text-text-secondary">Portfolio / Campaign</span>
-              <select
-                value={selectedCampaign}
-                onChange={(e) => setSelectedCampaign(e.target.value)}
-                className="h-10 rounded-control border border-border bg-bg-surface px-3 text-sm text-text"
-              >
-                <option value="">All Portfolios</option>
-                {portfolios.map((p) => (
-                  <option key={p.id} value={p.id}>{p.name}</option>
-                ))}
-              </select>
-            </label>
+            <div className="flex flex-col gap-1 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-text-secondary">Portfolio / Campaign</span>
+                {(roleKey === 'ADMIN' || roleKey === 'SUPER_ADMIN') && (
+                  <select
+                    aria-label="Filter portfolios by expiry state"
+                    value={expiryFilter}
+                    onChange={(e) => setExpiryFilter(e.target.value as '' | 'ACTIVE' | 'EXPIRING_SOON' | 'EXPIRED')}
+                    className="h-6 rounded border border-border bg-bg-surface px-1.5 text-[11px] text-text-secondary"
+                  >
+                    <option value="">All States</option>
+                    <option value="ACTIVE">Active</option>
+                    <option value="EXPIRING_SOON">Expiring Soon</option>
+                    <option value="EXPIRED">Expired</option>
+                  </select>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={selectedCampaign}
+                  onChange={(e) => setSelectedCampaign(e.target.value)}
+                  className="h-10 min-w-0 flex-1 rounded-control border border-border bg-bg-surface px-3 text-sm text-text"
+                >
+                  <option value="">All Portfolios</option>
+                  {visiblePortfolios.map((p) => {
+                    const expTag =
+                      p.expiryState === 'EXPIRED'
+                        ? ' (EXPIRED)'
+                        : p.expiryState === 'EXPIRING_SOON'
+                          ? ` (Expiring · ${p.daysLeft ?? 0}d)`
+                          : p.expiryDate
+                            ? ` (Active · ${formatDdmmyyyy(p.expiryDate)})`
+                            : '';
+                    return (
+                      <option key={p.id} value={p.id}>
+                        {p.name}{expTag}
+                      </option>
+                    );
+                  })}
+                </select>
+                {(roleKey === 'ADMIN' || roleKey === 'SUPER_ADMIN') && selectedPortfolioObj && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    title="Edit Portfolio Expiry"
+                    onClick={() => setEditExpiryTarget(selectedPortfolioObj)}
+                    className="h-10 shrink-0 px-2.5 text-xs"
+                  >
+                    <Calendar className="h-3.5 w-3.5" />
+                  </Button>
+                )}
+              </div>
+            </div>
 
             <label className="flex flex-col gap-1 text-xs">
               <span className="flex items-center gap-1 font-medium text-text-secondary">
@@ -539,18 +613,47 @@ export function AllocationsPage() {
         </Card>
       ) : (
         <>
-          {/* Active Window Banner */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary-soft px-4 py-2.5 text-xs text-primary">
+          {/* Active Window & Expiry Banner */}
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs ${
+              isSelectedPortfolioExpired && roleKey === 'AGENCY'
+                ? 'border-amber-300 bg-amber-50 text-amber-900'
+                : 'border-primary/25 bg-primary-soft text-primary'
+            }`}
+          >
             <span className="flex items-center gap-2 font-medium">
               <Calendar className="h-4 w-4 shrink-0" />
               {data?.windowInfo?.bannerText ||
                 `Showing ${formatDdmmyyyy(allocationFrom)} → ${formatDdmmyyyy(allocationTo)}`}
             </span>
-            {(roleKey === 'AGENCY' || roleKey === 'ADMIN') && (
-              <Button size="sm" variant="outline" onClick={() => setRequestOldOpen(true)}>
-                <History className="h-3.5 w-3.5" /> Request Older Data
-              </Button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {roleKey === 'AGENCY' && isSelectedPortfolioExpired && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setRequestDefaultType('EXPIRY_EXTENSION');
+                    setRequestDefaultPortfolioId(selectedPortfolioObj?.id || '');
+                    setRequestOldOpen(true);
+                  }}
+                >
+                  <Calendar className="h-3.5 w-3.5" /> Request Expiry Extension
+                </Button>
+              )}
+              {(roleKey === 'AGENCY' || roleKey === 'ADMIN') && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setRequestDefaultType('OLD_DATA');
+                    setRequestDefaultPortfolioId(selectedPortfolioObj?.id || '');
+                    setRequestOldOpen(true);
+                  }}
+                >
+                  <History className="h-3.5 w-3.5" /> Request Older Data
+                </Button>
+              )}
+            </div>
           </div>
 
           {errorMsg && (
@@ -582,12 +685,28 @@ export function AllocationsPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {(roleKey === 'AGENCY' || roleKey === 'SUPER_ADMIN' || roleKey === 'ADMIN') && (
+                  <Button size="sm" variant="outline" onClick={() => setCreateWizardOpen(true)}>
+                    <Plus className="h-3.5 w-3.5" /> Create Portfolio
+                  </Button>
+                )}
                 {(roleKey === 'AGENCY' || roleKey === 'SUPER_ADMIN') && (
                   <>
-                    <Button size="sm" onClick={() => setUploadOpen(true)}>
+                    <Button
+                      size="sm"
+                      disabled={roleKey === 'AGENCY' && isSelectedPortfolioExpired}
+                      title={roleKey === 'AGENCY' && isSelectedPortfolioExpired ? 'Portfolio expired — read-only' : 'Upload Data'}
+                      onClick={() => setUploadOpen(true)}
+                    >
                       <Upload className="h-3.5 w-3.5" /> Upload Data
                     </Button>
-                    <Button size="sm" variant="outline" onClick={() => { setEditTarget(null); setAddEditOpen(true); }}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={roleKey === 'AGENCY' && isSelectedPortfolioExpired}
+                      title={roleKey === 'AGENCY' && isSelectedPortfolioExpired ? 'Portfolio expired — read-only' : 'Add Record'}
+                      onClick={() => { setEditTarget(null); setAddEditOpen(true); }}
+                    >
                       <Plus className="h-3.5 w-3.5" /> Add Record
                     </Button>
                     <Button size="sm" variant="outline" onClick={() => void downloadTemplate()}>
@@ -867,6 +986,7 @@ export function AllocationsPage() {
         accountIdOrNumber={selectedAccountId}
         onClose={() => setSelectedAccountId(null)}
         onMutated={() => void load()}
+        portfolioExpired={Boolean(isSelectedPortfolioExpired && (roleKey === 'AGENCY' || roleKey === 'EMPLOYEE'))}
       />
       <UploadAllocationsModal
         open={uploadOpen}
@@ -900,6 +1020,27 @@ export function AllocationsPage() {
         open={requestOldOpen}
         onClose={() => setRequestOldOpen(false)}
         portfolios={portfolios}
+        defaultRequestType={requestDefaultType}
+        defaultPortfolioId={requestDefaultPortfolioId}
+      />
+      <CreatePortfolioWizardModal
+        open={createWizardOpen}
+        onClose={() => setCreateWizardOpen(false)}
+        maxExpiryDays={data?.permissions?.maxExpiryDays ?? 90}
+        isAgency={roleKey === 'AGENCY'}
+        onCreated={(pf) => {
+          loadPortfolios();
+          setSelectedCampaign(pf.id);
+        }}
+      />
+      <EditExpiryModal
+        open={Boolean(editExpiryTarget)}
+        onClose={() => setEditExpiryTarget(null)}
+        portfolio={editExpiryTarget}
+        onUpdated={() => {
+          loadPortfolios();
+          void load();
+        }}
       />
       <ExportAllocationsModal
         open={exportOpen}

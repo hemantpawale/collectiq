@@ -17,6 +17,7 @@ import operationsRoutes from './routes/operations.ts';
 import { authenticate, requireActiveSubscription } from './middleware/auth.ts';
 import { createPortfolioRouter } from './routes/portfolios.ts';
 import { createPortfolioSettingsRouter, startRevertPolicyScheduler } from './routes/portfolioSettings.ts';
+import { startExpirySchedulers } from './services/expiryScheduler.ts';
 import { setupRealtime } from './socket/realtime.ts';
 import { mockDb } from './data/mockDb.ts';
 import {
@@ -171,6 +172,7 @@ const ticker = setupRealtime(io);
 app.use('/api/portfolios', authenticate, requireActiveSubscription, createPortfolioRouter(io));
 app.use('/api/portfolio-settings', authenticate, requireActiveSubscription, createPortfolioSettingsRouter(io));
 startRevertPolicyScheduler(io);
+const expirySchedulerTimer = NODE_ENV !== 'test' ? startExpirySchedulers() : null;
 
 // Telephony (VOBIZ Real-Time WebRTC & Webhooks)
 const telephonyProvider = createTelephonyProvider(io);
@@ -214,6 +216,7 @@ process.on('SIGTERM', () => {
   clearInterval(ticker);
   if (didSyncInterval) clearInterval(didSyncInterval);
   if (recordingFallbackInterval) clearInterval(recordingFallbackInterval);
+  if (expirySchedulerTimer) clearInterval(expirySchedulerTimer);
   try {
     saveDatabase();
   } catch {

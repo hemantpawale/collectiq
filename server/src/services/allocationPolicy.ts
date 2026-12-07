@@ -3,6 +3,7 @@ import {
   Account,
   DataGrant,
   PolicyRoleKey,
+  PortfolioConfig,
   Role,
 } from '../types.ts';
 
@@ -233,6 +234,154 @@ export function resolveEffectiveWindow(
   };
 }
 
+export interface PortfolioExpiryState {
+  expiryDate: string | null;
+  isExpired: boolean;
+  isExpiringSoon: boolean;
+  daysLeft: number | null;
+  expiryState: 'ACTIVE' | 'EXPIRING_SOON' | 'EXPIRED';
+}
+
+export function computePortfolioExpiryState(
+  portfolio: Pick<PortfolioConfig, 'expiryDate' | 'status'>,
+  refNow: Date = new Date(),
+): PortfolioExpiryState {
+  const todayIST = getIstDateStr(refNow);
+  if (portfolio.expiryDate && /^\d{4}-\d{2}-\d{2}/.test(portfolio.expiryDate)) {
+    const exp = portfolio.expiryDate.slice(0, 10);
+    const diffDays = Math.floor(
+      (Date.parse(`${exp}T00:00:00Z`) - Date.parse(`${todayIST}T00:00:00Z`)) / 86400_000,
+    );
+    if (diffDays < 0 || portfolio.status === 'EXPIRED') {
+      return {
+        expiryDate: exp,
+        isExpired: true,
+        isExpiringSoon: false,
+        daysLeft: diffDays,
+        expiryState: 'EXPIRED',
+      };
+    }
+    if (diffDays <= 7) {
+      return {
+        expiryDate: exp,
+        isExpired: false,
+        isExpiringSoon: true,
+        daysLeft: diffDays,
+        expiryState: 'EXPIRING_SOON',
+      };
+    }
+    return {
+      expiryDate: exp,
+      isExpired: false,
+      isExpiringSoon: false,
+      daysLeft: diffDays,
+      expiryState: 'ACTIVE',
+    };
+  }
+  const isExpired = portfolio.status === 'EXPIRED' || portfolio.status === 'Archived';
+  return {
+    expiryDate: null,
+    isExpired,
+    isExpiringSoon: false,
+    daysLeft: null,
+    expiryState: isExpired ? 'EXPIRED' : 'ACTIVE',
+  };
+}
+
+export function findPortfolioForAccount(acc: Account): PortfolioConfig | undefined {
+  if (acc.portfolioId) {
+    const byId = mockDb.portfolios.find((p) => p.id === acc.portfolioId);
+    if (byId) return byId;
+  }
+  if (acc.campaign) {
+    return mockDb.portfolios.find(
+      (p) =>
+        (!acc.agencyId || !p.agencyId || p.agencyId === acc.agencyId) &&
+        (p.code === acc.campaign || p.name === acc.campaign),
+    );
+  }
+  return undefined;
+}
+
+export function checkPortfolioWriteAccess(
+  actor: PolicyActor,
+  portfolioId: string | null | undefined,
+  refNow: Date = new Date(),
+): { allowed: boolean; code?: string; status?: number; error?: string } {
+  const roleKey = resolvePolicyRole(actor.role);
+  if (roleKey === 'EMPLOYEE') {
+    return { allowed: false, code: 'FORBIDDEN_ROLE', status: 403, error: 'Employees have view-only access.' };
+  }
+  if (!portfolioId || roleKey === 'SUPER_ADMIN' || roleKey === 'ADMIN') {
+    return { allowed: true };
+  }
+  const pf = mockDb.portfolios.find((p) => p.id === portfolioId && !p.deletedAt);
+  if (!pf) return { allowed: true };
+  if (roleKey === 'AGENCY' && actor.agencyId && pf.agencyId && pf.agencyId !== actor.agencyId) {
+    return { allowed: false, code: 'FORBIDDEN_ROLE', status: 403, error: 'Cross-agency access denied.' };
+  }
+  const exp = computePortfolioExpiryState(pf, refNow);
+  if (roleKey === 'AGENCY' && exp.isExpired) {
+    return {
+      allowed: false,
+      code: 'PORTFOLIO_EXPIRED',
+      status: 409,
+      error: `Portfolio "${pf.name}" expired on ${formatDdmmyyyy(exp.expiryDate || '')}. Read-only mode active; request an expiry extension from Super Admin.`,
+    };
+  }
+  return { allowed: true };
+}
+
+export function checkAccountAccessAndExpiry(
+  actor: PolicyActor,
+  acc: Account,
+  action: 'view' | 'edit' | 'delete' | 'feedback' | 'call',
+  refNow: Date = new Date(),
+): { allowed: boolean; code?: string; status?: number; error?: string } {
+  const roleKey = resolvePolicyRole(actor.role);
+  if (roleKey === 'AGENCY' && (!actor.agencyId || acc.agencyId !== actor.agencyId)) {
+    return { allowed: false, code: 'FORBIDDEN_ROLE', status: 403, error: 'Cross-agency access denied.' };
+  }
+  if (roleKey === 'EMPLOYEE') {
+    if (actor.agencyId && acc.agencyId !== actor.agencyId) {
+      return { allowed: false, code: 'FORBIDDEN_ROLE', status: 403, error: 'Cross-agency access denied.' };
+    }
+    const isAssigned =
+      acc.agentId === actor.sub ||
+      acc.fosId === actor.sub ||
+      acc.agentName === actor.name ||
+      acc.fosName === actor.name;
+    if (!isAssigned) {
+      return { allowed: false, code: 'FORBIDDEN_ROLE', status: 403, error: 'Not assigned to this account.' };
+    }
+    if (action === 'edit' || action === 'delete') {
+      return { allowed: false, code: 'FORBIDDEN_ROLE', status: 403, error: 'Employees cannot edit or delete records.' };
+    }
+  }
+
+  const pf = findPortfolioForAccount(acc);
+  const exp = pf ? computePortfolioExpiryState(pf, refNow) : null;
+  if (exp?.isExpired) {
+    if (roleKey === 'EMPLOYEE') {
+      return {
+        allowed: false,
+        code: 'PORTFOLIO_EXPIRED',
+        status: 403,
+        error: `Portfolio "${pf?.name}" expired on ${formatDdmmyyyy(exp.expiryDate || '')}. Employee access is closed.`,
+      };
+    }
+    if (roleKey === 'AGENCY' && (action === 'edit' || action === 'delete')) {
+      return {
+        allowed: false,
+        code: 'PORTFOLIO_EXPIRED',
+        status: 409,
+        error: `Portfolio "${pf?.name}" expired on ${formatDdmmyyyy(exp.expiryDate || '')}. Read-only mode active.`,
+      };
+    }
+  }
+  return { allowed: true };
+}
+
 export function maskMobile(phone: string): string {
   const clean = (phone || '').trim();
   if (clean.length <= 4) return '****';
@@ -283,8 +432,10 @@ export interface ScopedAllocationRow extends Account {
 export function queryScopedAllocations(
   actor: PolicyActor,
   filters: AllocationQueryFilters,
+  refNow: Date = new Date(),
 ): {
   error?: string;
+  errorCode?: string;
   statusCode?: number;
   items: ScopedAllocationRow[];
   total: number;
@@ -292,11 +443,47 @@ export function queryScopedAllocations(
   totalPages: number;
   windowInfo: WindowResolution;
   activeGrantsCount: number;
+  portfolioExpired: boolean;
+  selectedPortfolio?: {
+    id: string;
+    name: string;
+    expiryDate: string | null;
+    expiryState: 'ACTIVE' | 'EXPIRING_SOON' | 'EXPIRED';
+    daysLeft: number | null;
+  } | null;
 } {
   expireStaleGrantsAndRequests();
   const roleKey = resolvePolicyRole(actor.role);
   const portfolioFilter = filters.portfolioId || filters.campaign || undefined;
   const includeGranted = Boolean(filters.includeGranted);
+
+  const selectedPf = portfolioFilter
+    ? mockDb.portfolios.find((p) => p.id === portfolioFilter || p.code === portfolioFilter)
+    : undefined;
+  const selectedPfExp = selectedPf ? computePortfolioExpiryState(selectedPf, refNow) : null;
+
+  if (roleKey === 'EMPLOYEE' && selectedPf && selectedPfExp?.isExpired) {
+    const emptyWin = resolveEffectiveWindow(actor, filters.dateFrom, filters.dateTo, portfolioFilter, false);
+    return {
+      error: `Portfolio "${selectedPf.name}" expired on ${formatDdmmyyyy(selectedPfExp.expiryDate || '')} and is no longer accessible.`,
+      errorCode: 'PORTFOLIO_EXPIRED',
+      statusCode: 403,
+      items: [],
+      total: 0,
+      page: 1,
+      totalPages: 1,
+      windowInfo: emptyWin,
+      activeGrantsCount: 0,
+      portfolioExpired: true,
+      selectedPortfolio: {
+        id: selectedPf.id,
+        name: selectedPf.name,
+        expiryDate: selectedPfExp.expiryDate,
+        expiryState: selectedPfExp.expiryState,
+        daysLeft: selectedPfExp.daysLeft,
+      },
+    };
+  }
 
   const windowInfo = resolveEffectiveWindow(
     actor,
@@ -308,6 +495,7 @@ export function queryScopedAllocations(
   if (!windowInfo.allowed) {
     return {
       error: windowInfo.error,
+      errorCode: 'OUTSIDE_6_MONTH_WINDOW',
       statusCode: 403,
       items: [],
       total: 0,
@@ -315,7 +503,23 @@ export function queryScopedAllocations(
       totalPages: 1,
       windowInfo,
       activeGrantsCount: 0,
+      portfolioExpired: Boolean(selectedPfExp?.isExpired),
+      selectedPortfolio: selectedPf && selectedPfExp ? {
+        id: selectedPf.id,
+        name: selectedPf.name,
+        expiryDate: selectedPfExp.expiryDate,
+        expiryState: selectedPfExp.expiryState,
+        daysLeft: selectedPfExp.daysLeft,
+      } : null,
     };
+  }
+
+  if (roleKey === 'AGENCY' && selectedPfExp?.isExpired) {
+    const fromMmYyyy = `${windowInfo.effectiveFrom.slice(5, 7)}-${windowInfo.effectiveFrom.slice(0, 4)}`;
+    const toMmYyyy = `${windowInfo.effectiveTo.slice(5, 7)}-${windowInfo.effectiveTo.slice(0, 4)}`;
+    windowInfo.bannerText = `Read-only – expired · Showing latest 6 months only (${fromMmYyyy} → ${toMmYyyy})`;
+  } else if (roleKey === 'EMPLOYEE' && selectedPf && selectedPfExp?.expiryDate) {
+    windowInfo.bannerText = `Data available until ${formatDdmmyyyy(selectedPfExp.expiryDate)}`;
   }
 
   const activeGrants = getActiveGrantsForActor(actor);
@@ -348,6 +552,10 @@ export function queryScopedAllocations(
         acc.agentName === actor.name ||
         acc.fosName === actor.name;
       if (!isAssigned) continue;
+      const accPf = findPortfolioForAccount(acc);
+      if (accPf && computePortfolioExpiryState(accPf, refNow).isExpired) {
+        continue;
+      }
     } else if ((roleKey === 'ADMIN' || roleKey === 'SUPER_ADMIN') && filters.agencyId) {
       if (acc.agencyId !== filters.agencyId) continue;
     }
@@ -470,6 +678,17 @@ export function queryScopedAllocations(
     totalPages,
     windowInfo,
     activeGrantsCount: activeGrants.length,
+    portfolioExpired: Boolean(selectedPfExp?.isExpired),
+    selectedPortfolio:
+      selectedPf && selectedPfExp
+        ? {
+            id: selectedPf.id,
+            name: selectedPf.name,
+            expiryDate: selectedPfExp.expiryDate,
+            expiryState: selectedPfExp.expiryState,
+            daysLeft: selectedPfExp.daysLeft,
+          }
+        : null,
   };
 }
 

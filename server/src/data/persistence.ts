@@ -58,6 +58,7 @@ export interface PersistedDatabase {
     calls: typeof telephonyStore.calls;
     campaigns: typeof telephonyStore.campaigns;
     portfolios?: typeof mockDb.portfolios;
+    portfolioExpiryHistory?: typeof mockDb.portfolioExpiryHistory;
     dpCodes?: typeof mockDb.dpCodes;
     portfolioValues?: typeof mockDb.portfolioValues;
     portfolioValueHistory?: typeof mockDb.portfolioValueHistory;
@@ -122,6 +123,7 @@ export function snapshotDatabase(): PersistedDatabase {
       calls: telephonyStore.calls,
       campaigns: telephonyStore.campaigns,
       portfolios: mockDb.portfolios,
+      portfolioExpiryHistory: mockDb.portfolioExpiryHistory,
       dpCodes: mockDb.dpCodes,
       portfolioValues: mockDb.portfolioValues,
       portfolioValueHistory: mockDb.portfolioValueHistory,
@@ -455,6 +457,9 @@ export function applySnapshotToMemory(db: PersistedDatabase): void {
     ? db.business.rawWebhookEvents
     : [];
   mockDb.portfolios = Array.isArray(db.business.portfolios) ? db.business.portfolios : [];
+  mockDb.portfolioExpiryHistory = Array.isArray(db.business.portfolioExpiryHistory)
+    ? db.business.portfolioExpiryHistory
+    : [];
   mockDb.dpCodes = Array.isArray(db.business.dpCodes) ? db.business.dpCodes : [];
   mockDb.portfolioValues = Array.isArray(db.business.portfolioValues) ? db.business.portfolioValues : [];
   mockDb.portfolioValueHistory = Array.isArray(db.business.portfolioValueHistory)

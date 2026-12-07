@@ -26,6 +26,7 @@ interface AccountDetailDrawerProps {
   accountIdOrNumber: string | null;
   onClose: () => void;
   onMutated?: () => void;
+  portfolioExpired?: boolean;
 }
 
 type TabKey = 'actions' | 'history' | 'ptp' | 'docs';
@@ -34,6 +35,7 @@ export function AccountDetailDrawer({
   accountIdOrNumber,
   onClose,
   onMutated,
+  portfolioExpired = false,
 }: AccountDetailDrawerProps) {
   const addToast = useUIStore((s) => s.addToast);
   const setAccountDetailOpen = useUIStore((s) => s.setAccountDetailOpen);
@@ -243,12 +245,19 @@ export function AccountDetailDrawer({
             <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
               <div>
                 <p className="text-text-muted">Primary / Alt Phone</p>
-                <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                  <ClickToCallButton phone={detail.account.phone} accountId={detail.account.id} />
-                  {detail.account.altPhone && detail.account.altPhone !== detail.account.phone && (
-                    <ClickToCallButton phone={detail.account.altPhone} accountId={detail.account.id} />
-                  )}
-                </div>
+                {portfolioExpired ? (
+                  <div className="mt-1 space-y-1">
+                    <p className="font-mono text-xs text-text">{detail.account.phone}</p>
+                    <p className="text-[11px] text-amber-700">Calling disabled — portfolio expired</p>
+                  </div>
+                ) : (
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <ClickToCallButton phone={detail.account.phone} accountId={detail.account.id} />
+                    {detail.account.altPhone && detail.account.altPhone !== detail.account.phone && (
+                      <ClickToCallButton phone={detail.account.altPhone} accountId={detail.account.id} />
+                    )}
+                  </div>
+                )}
               </div>
               <div>
                 <p className="text-text-muted">Location</p>
@@ -610,8 +619,8 @@ export function AccountDetailDrawer({
                         />
                       </div>
                     </div>
-                    <Button type="submit" variant="secondary" size="sm" className="w-full" disabled={saving}>
-                      Log Call
+                    <Button type="submit" variant="secondary" size="sm" className="w-full" disabled={saving || portfolioExpired}>
+                      {portfolioExpired ? 'Feedback Disabled (Portfolio Expired)' : 'Log Call'}
                     </Button>
                   </form>
 

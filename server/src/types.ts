@@ -267,7 +267,13 @@ export interface PortfolioConfig {
   endDate?: string;
   archivedAt?: string | null;
   manualFormatId?: string | null;
-  status: 'Active' | 'Paused' | 'Inactive' | 'Archived';
+  expiryDate?: string; // YYYY-MM-DD (inclusive until 23:59:59 IST)
+  originalExpiryDate?: string;
+  expiryExtendedCount?: number;
+  deletedAt?: string | null;
+  deletedBy?: string | null;
+  deletionReason?: string | null;
+  status: 'Active' | 'Paused' | 'Inactive' | 'Archived' | 'DRAFT' | 'ACTIVE' | 'EXPIRED' | 'SUSPENDED';
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -668,6 +674,7 @@ export type DataRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'EXPIRED' 
 
 export interface DataRequest {
   id: string;
+  requestType?: 'OLD_DATA' | 'EXPIRY_EXTENSION';
   requestedBy: string;
   requesterName?: string;
   requesterRole: Role;
@@ -677,11 +684,23 @@ export interface DataRequest {
   portfolioName?: string;
   dateFrom: string;
   dateTo: string;
+  requestedExpiryDate?: string | null;
   reason: string;
   status: DataRequestStatus;
   decidedBy?: string | null;
   decidedAt?: string | null;
   decisionNote?: string | null;
+  createdAt: string;
+}
+
+export interface PortfolioExpiryHistory {
+  id: string;
+  portfolioId: string;
+  oldExpiryDate: string | null;
+  newExpiryDate: string;
+  changedBy: string;
+  role: Role;
+  reason: string;
   createdAt: string;
 }
 
@@ -704,6 +723,7 @@ export type PolicyRoleKey = 'EMPLOYEE' | 'AGENCY' | 'ADMIN' | 'SUPER_ADMIN';
 
 export interface AllocationPermissionMatrix {
   maxMonthsAgency: number;
+  maxExpiryDays: number;
   maskSensitiveForEmployee: boolean;
   maskSensitiveForAgency: boolean;
   employeeExportEnabled: boolean;

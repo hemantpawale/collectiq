@@ -34,6 +34,7 @@ import {
   PasswordResetToken,
   PaymentRecord,
   PortfolioConfig,
+  PortfolioExpiryHistory,
   PortfolioValueHistoryEntry,
   PortfolioValuesConfig,
   PtpRecord,
@@ -108,6 +109,7 @@ export const mockDb = {
   fos: [] as FosOfficer[],
   accounts: [] as Account[],
   portfolios: [] as PortfolioConfig[],
+  portfolioExpiryHistory: [] as PortfolioExpiryHistory[],
   dpCodes: [] as DpCodeConfig[],
   portfolioValues: [] as PortfolioValuesConfig[],
   portfolioValueHistory: [] as PortfolioValueHistoryEntry[],
@@ -126,6 +128,7 @@ export const mockDb = {
   dataGrants: [] as DataGrant[],
   allocationPermissions: {
     maxMonthsAgency: 6,
+    maxExpiryDays: 90,
     maskSensitiveForEmployee: true,
     maskSensitiveForAgency: false,
     employeeExportEnabled: false,

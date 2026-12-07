@@ -12,6 +12,13 @@ import {
   sanitizeString,
 } from '../middleware/auth.ts';
 import { Account, PortfolioConfig } from '../types.ts';
+import {
+  computePortfolioExpiryState,
+  formatDdmmyyyy,
+  getIstDateStr,
+  recordAllocationAudit,
+  resolvePolicyRole,
+} from '../services/allocationPolicy.ts';
 
 function shuffleArray<T>(arr: T[]): T[] {
   const copy = [...arr];
@@ -24,10 +31,15 @@ function shuffleArray<T>(arr: T[]): T[] {
 
 function enrichPortfolio(p: PortfolioConfig) {
   const matching = mockDb.accounts.filter(
-    (a) => a.portfolioId === p.id || a.campaign === p.code || a.campaign === p.name,
+    (a) => !a.deletedAt && (a.portfolioId === p.id || a.campaign === p.code || a.campaign === p.name),
   );
+  const exp = computePortfolioExpiryState(p);
   return {
     ...p,
+    expiryDate: exp.expiryDate,
+    expiryState: exp.expiryState,
+    daysLeft: exp.daysLeft,
+    isExpired: exp.isExpired,
     accountCount: matching.length,
     totalOverdue: matching.reduce((sum, a) => sum + a.overdueAmount, 0),
   };
@@ -37,12 +49,20 @@ export function createPortfolioRouter(io: SocketIOServer): Router {
   const router = Router();
 
   router.get('/', authenticate, (req: AuthedRequest, res) => {
-    const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
-    const visiblePortfolios = !userAgencyId
-      ? mockDb.portfolios
-      : mockDb.portfolios.filter((p) => (p.agencyId || 'ag-1') === userAgencyId);
+    const roleKey = resolvePolicyRole(req.user?.role);
+    const userAgencyId = roleKey === 'SUPER_ADMIN' || roleKey === 'ADMIN' ? null : (req.user?.agencyId || 'ag-1');
+    let visiblePortfolios = !userAgencyId
+      ? mockDb.portfolios.filter((p) => !p.deletedAt)
+      : mockDb.portfolios.filter((p) => !p.deletedAt && (p.agencyId || 'ag-1') === userAgencyId);
+
+    let enriched = visiblePortfolios.map(enrichPortfolio);
+    if (roleKey === 'EMPLOYEE') {
+      enriched = enriched.filter((p) => !p.isExpired);
+    }
+
     res.json({
-      portfolios: visiblePortfolios.map(enrichPortfolio),
+      portfolios: enriched,
+      maxExpiryDays: mockDb.allocationPermissions.maxExpiryDays || 90,
       agents: mockDb.agents.map((a) => ({ id: a.id, name: a.name, team: a.team, status: a.status })),
       fos: mockDb.fos.map((f) => ({ id: f.id, name: f.name, zone: f.zone })),
     });
@@ -50,21 +70,25 @@ export function createPortfolioRouter(io: SocketIOServer): Router {
 
   const createSchema = z.object({
     name: z.string().min(2).max(80),
-    code: z.string().min(2).max(40),
-    productType: z.string().min(2).max(40),
-    bucket: z.string().min(2).max(30),
-    minOverdueAmount: z.number().min(0),
-    maxOverdueAmount: z.number().positive(),
-    minLoanAmount: z.number().min(0),
-    maxLoanAmount: z.number().positive(),
-    allocationFrom: z.string().min(8),
-    allocationTo: z.string().min(8),
+    code: z.string().min(2).max(40).optional(),
+    clientName: z.string().max(80).optional(),
+    productType: z.string().min(2).max(40).default('Personal Loan'),
+    description: z.string().max(400).optional(),
+    bucket: z.string().min(1).max(30).default('0-30'),
+    minOverdueAmount: z.number().min(0).default(0),
+    maxOverdueAmount: z.number().nonnegative().default(10000000),
+    minLoanAmount: z.number().min(0).default(0),
+    maxLoanAmount: z.number().nonnegative().default(50000000),
+    allocationFrom: z.string().min(8).optional(),
+    allocationTo: z.string().min(8).optional(),
+    expiryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   });
 
   router.post('/', authenticate, (req: AuthedRequest, res) => {
     const actorUser = mockDb.users.find((u) => u.id === req.user?.sub);
+    const roleKey = resolvePolicyRole(actorUser?.role || req.user?.role);
     if (!canUserUploadOrDelete(actorUser)) {
-      res.status(403).json({ error: 'You do not have permission to create portfolios.' });
+      res.status(403).json({ error: 'You do not have permission to create portfolios.', code: 'FORBIDDEN_ROLE' });
       return;
     }
     const parsed = createSchema.safeParse(req.body);
@@ -77,25 +101,52 @@ export function createPortfolioRouter(io: SocketIOServer): Router {
       res.status(400).json({ error: 'Value Set max amount must be >= min amount' });
       return;
     }
-    if (d.allocationTo < d.allocationFrom) {
+    const todayIST = getIstDateStr();
+    const defaultExp = new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10);
+    const expiryDate = d.expiryDate || defaultExp;
+    const maxExpiryDays = mockDb.allocationPermissions.maxExpiryDays || 90;
+    const maxAllowedExp = new Date(Date.now() + maxExpiryDays * 86400_000).toISOString().slice(0, 10);
+
+    if (expiryDate < todayIST) {
+      res.status(400).json({ error: 'Data Expiry Date must be today or a future date.' });
+      return;
+    }
+    if (roleKey === 'AGENCY' && expiryDate > maxAllowedExp) {
+      res.status(400).json({
+        error: `Agency cannot set expiry beyond ${maxExpiryDays} days (${formatDdmmyyyy(maxAllowedExp)}).`,
+      });
+      return;
+    }
+
+    const allocFrom = d.allocationFrom || todayIST;
+    const allocTo = d.allocationTo || expiryDate;
+    if (allocTo < allocFrom) {
       res.status(400).json({ error: 'Allocation To Date must be on or after From Date' });
       return;
     }
 
     const now = new Date().toISOString().slice(0, 10);
+    const generatedCode =
+      d.code ||
+      `${d.name.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 6) || 'PF'}${Date.now().toString().slice(-3)}`;
     const portfolio: PortfolioConfig = {
       id: `pf-${Date.now()}`,
       agencyId: req.user?.agencyId ?? 'ag-1',
       name: sanitizeString(d.name),
-      code: sanitizeString(d.code),
+      code: sanitizeString(generatedCode),
+      clientName: d.clientName ? sanitizeString(d.clientName) : undefined,
       productType: sanitizeString(d.productType),
+      description: d.description ? sanitizeString(d.description) : undefined,
       bucket: sanitizeString(d.bucket),
       minOverdueAmount: d.minOverdueAmount,
       maxOverdueAmount: d.maxOverdueAmount,
       minLoanAmount: d.minLoanAmount,
       maxLoanAmount: d.maxLoanAmount,
-      allocationFrom: d.allocationFrom,
-      allocationTo: d.allocationTo,
+      allocationFrom: allocFrom,
+      allocationTo: allocTo,
+      expiryDate,
+      originalExpiryDate: expiryDate,
+      expiryExtendedCount: 0,
       status: 'Active',
       createdBy: req.user?.name || 'Admin',
       createdAt: now,
@@ -103,19 +154,89 @@ export function createPortfolioRouter(io: SocketIOServer): Router {
     };
 
     mockDb.portfolios.unshift(portfolio);
-    mockDb.history.unshift({
-      id: `his-${Date.now()}`,
-      accountNumber: portfolio.code,
-      customerName: portfolio.name,
-      actor: req.user?.name || 'Admin',
-      actorRole: req.user?.role || 'Admin',
-      type: 'Allocation',
-      summary: `Created portfolio ${portfolio.name} (${portfolio.code}) with Value Set ₹${portfolio.minOverdueAmount.toLocaleString('en-IN')}–₹${portfolio.maxOverdueAmount.toLocaleString('en-IN')}`,
-      timestamp: new Date().toISOString(),
+    recordAllocationAudit({
+      actor: {
+        sub: req.user?.sub || '',
+        email: req.user?.email || '',
+        role: req.user?.role || 'Agency Admin',
+        name: req.user?.name || 'User',
+        agencyId: req.user?.agencyId ?? null,
+      },
+      action: 'portfolio_created',
+      entity: 'portfolio',
+      entityId: portfolio.id,
+      afterJson: { name: portfolio.name, expiryDate },
     });
     saveDatabase();
     io.emit('dashboard:update', { reason: 'portfolio_created', portfolioId: portfolio.id });
     res.status(201).json({ portfolio: enrichPortfolio(portfolio) });
+  });
+
+  router.patch('/:id/expiry', authenticate, requireRole('Super Admin', 'Admin', 'Manager'), (req: AuthedRequest, res) => {
+    const portfolio = mockDb.portfolios.find((p) => p.id === req.params.id && !p.deletedAt);
+    if (!portfolio) {
+      res.status(404).json({ error: 'Portfolio not found' });
+      return;
+    }
+    const schema = z.object({
+      expiryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      reason: z.string().min(3).max(400),
+      confirmPast: z.boolean().optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Valid expiryDate (YYYY-MM-DD) and reason (min 3 chars) are required.' });
+      return;
+    }
+    const todayIST = getIstDateStr();
+    const roleKey = resolvePolicyRole(req.user?.role);
+    if (parsed.data.expiryDate < todayIST && (roleKey !== 'SUPER_ADMIN' || !parsed.data.confirmPast)) {
+      res.status(400).json({ error: 'Reducing expiry into the past requires Super Admin confirmation.' });
+      return;
+    }
+
+    const oldExpiry = portfolio.expiryDate || null;
+    const nowIso = new Date().toISOString();
+    portfolio.expiryDate = parsed.data.expiryDate;
+    portfolio.status = parsed.data.expiryDate >= todayIST ? 'Active' : 'EXPIRED';
+    portfolio.expiryExtendedCount = (portfolio.expiryExtendedCount || 0) + 1;
+    portfolio.updatedAt = nowIso;
+
+    mockDb.portfolioExpiryHistory.unshift({
+      id: `pfexp-${Date.now()}`,
+      portfolioId: portfolio.id,
+      oldExpiryDate: oldExpiry,
+      newExpiryDate: parsed.data.expiryDate,
+      changedBy: req.user?.sub || '',
+      role: req.user?.role || 'Admin',
+      reason: parsed.data.reason.trim(),
+      createdAt: nowIso,
+    });
+    mockDb.notifications.unshift({
+      id: `notif-${Date.now()}`,
+      agencyId: portfolio.agencyId || null,
+      title: 'Portfolio Expiry Updated',
+      message: `Portfolio "${portfolio.name}" expiry changed from ${oldExpiry ? formatDdmmyyyy(oldExpiry) : 'unset'} to ${formatDdmmyyyy(parsed.data.expiryDate)}.`,
+      severity: 'info',
+      read: false,
+      createdAt: nowIso,
+    });
+    recordAllocationAudit({
+      actor: {
+        sub: req.user?.sub || '',
+        email: req.user?.email || '',
+        role: req.user?.role || 'Admin',
+        name: req.user?.name || 'Admin',
+        agencyId: req.user?.agencyId ?? null,
+      },
+      action: 'portfolio_expiry_updated',
+      entity: 'portfolio',
+      entityId: portfolio.id,
+      beforeJson: { expiryDate: oldExpiry },
+      afterJson: { expiryDate: parsed.data.expiryDate, reason: parsed.data.reason.trim() },
+    });
+    saveDatabase();
+    res.json({ portfolio: enrichPortfolio(portfolio) });
   });
 
   router.patch('/:id', authenticate, (req: AuthedRequest, res) => {
@@ -128,6 +249,12 @@ export function createPortfolioRouter(io: SocketIOServer): Router {
     const portfolio = mockDb.portfolios.find((p) => p.id === req.params.id);
     if (!portfolio || (userAgencyId && (portfolio.agencyId || 'ag-1') !== userAgencyId)) {
       res.status(404).json({ error: 'Portfolio not found' });
+      return;
+    }
+    const pfExp = computePortfolioExpiryState(portfolio);
+    const roleKey = resolvePolicyRole(req.user?.role);
+    if (pfExp.isExpired && roleKey !== 'SUPER_ADMIN' && roleKey !== 'ADMIN') {
+      res.status(409).json({ error: `Portfolio "${portfolio.name}" is expired. Read-only mode active.`, code: 'PORTFOLIO_EXPIRED' });
       return;
     }
     const patchSchema = z.object({
@@ -185,6 +312,12 @@ export function createPortfolioRouter(io: SocketIOServer): Router {
     const portfolio = mockDb.portfolios.find((p) => p.id === req.params.id);
     if (!portfolio || (userAgencyId && (portfolio.agencyId || 'ag-1') !== userAgencyId)) {
       res.status(404).json({ error: 'Portfolio not found' });
+      return;
+    }
+    const pfExp = computePortfolioExpiryState(portfolio);
+    const roleKey = resolvePolicyRole(req.user?.role);
+    if (pfExp.isExpired && roleKey !== 'SUPER_ADMIN' && roleKey !== 'ADMIN') {
+      res.status(409).json({ error: `Portfolio "${portfolio.name}" is expired. Read-only mode active.`, code: 'PORTFOLIO_EXPIRED' });
       return;
     }
     const bodySchema = z.object({
@@ -298,6 +431,12 @@ export function createPortfolioRouter(io: SocketIOServer): Router {
     const portfolio = mockDb.portfolios.find((p) => p.id === req.params.id);
     if (!portfolio || (userAgencyId && (portfolio.agencyId || 'ag-1') !== userAgencyId)) {
       res.status(404).json({ error: 'Portfolio not found' });
+      return;
+    }
+    const pfExp = computePortfolioExpiryState(portfolio);
+    const roleKey = resolvePolicyRole(req.user?.role);
+    if (pfExp.isExpired && roleKey !== 'SUPER_ADMIN' && roleKey !== 'ADMIN') {
+      res.status(409).json({ error: `Portfolio "${portfolio.name}" is expired. Read-only mode active.`, code: 'PORTFOLIO_EXPIRED' });
       return;
     }
 
@@ -423,6 +562,12 @@ export function createPortfolioRouter(io: SocketIOServer): Router {
     const portfolio = mockDb.portfolios.find((p) => p.id === req.params.id);
     if (!portfolio || (userAgencyId && (portfolio.agencyId || 'ag-1') !== userAgencyId)) {
       res.status(404).json({ error: 'Portfolio not found' });
+      return;
+    }
+    const pfExp = computePortfolioExpiryState(portfolio);
+    const roleKey = resolvePolicyRole(req.user?.role);
+    if (pfExp.isExpired && roleKey !== 'SUPER_ADMIN' && roleKey !== 'ADMIN') {
+      res.status(409).json({ error: `Portfolio "${portfolio.name}" is expired. Read-only mode active.`, code: 'PORTFOLIO_EXPIRED' });
       return;
     }
     const deleteAccounts = req.query.deleteAccounts === '1' || req.query.deleteAccounts === 'true';

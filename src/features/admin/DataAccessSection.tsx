@@ -7,6 +7,8 @@ import { useUIStore } from '@/store/useUIStore';
 
 interface DataRequestRow {
   id: string;
+  requestType?: 'OLD_DATA' | 'EXPIRY_EXTENSION';
+  requestedExpiryDate?: string | null;
   requesterName?: string;
   requesterRole: string;
   agencyId: string | null;
@@ -62,6 +64,7 @@ export function DataAccessSection({
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [perms, setPerms] = useState({
     maxMonthsAgency: 6,
+    maxExpiryDays: 90,
     maskSensitiveForEmployee: true,
     maskSensitiveForAgency: false,
     employeeExportEnabled: false,
@@ -254,7 +257,15 @@ export function DataAccessSection({
                         <p className="text-[11px] text-text-muted">{r.agencyName}</p>
                       </td>
                       <td className="py-2.5 pr-3">{r.portfolioName || 'All'}</td>
-                      <td className="py-2.5 pr-3 font-mono">{r.dateFrom} → {r.dateTo}</td>
+                      <td className="py-2.5 pr-3 font-mono">
+                        {r.requestType === 'EXPIRY_EXTENSION' ? (
+                          <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800">
+                            Extend → {r.requestedExpiryDate || r.dateTo}
+                          </span>
+                        ) : (
+                          `${r.dateFrom} → ${r.dateTo}`
+                        )}
+                      </td>
                       <td className="py-2.5 pr-3 max-w-xs truncate" title={r.reason}>{r.reason}</td>
                       <td className="py-2.5 pr-3">
                         <Badge variant={r.status === 'APPROVED' ? 'success' : r.status === 'PENDING' ? 'warning' : 'danger'}>
@@ -351,16 +362,29 @@ export function DataAccessSection({
             <h3 className="flex items-center gap-2 text-sm font-semibold">
               <ShieldCheck className="h-4 w-4 text-primary" /> Retention &amp; Permission Matrix
             </h3>
-            <div>
-              <label className="mb-1 block font-medium">Max Rolling Months for Agency</label>
-              <input
-                type="number"
-                min={1}
-                max={24}
-                value={perms.maxMonthsAgency}
-                onChange={(e) => setPerms((p) => ({ ...p, maxMonthsAgency: Number(e.target.value) || 6 }))}
-                className="h-9 w-32 rounded-lg border border-border bg-bg-surface px-2"
-              />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block font-medium">Max Rolling Months for Agency</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={24}
+                  value={perms.maxMonthsAgency}
+                  onChange={(e) => setPerms((p) => ({ ...p, maxMonthsAgency: Number(e.target.value) || 6 }))}
+                  className="h-9 w-32 rounded-lg border border-border bg-bg-surface px-2"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-medium">Max Portfolio Expiry Days (Agency)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={perms.maxExpiryDays}
+                  onChange={(e) => setPerms((p) => ({ ...p, maxExpiryDays: Number(e.target.value) || 90 }))}
+                  className="h-9 w-32 rounded-lg border border-border bg-bg-surface px-2"
+                />
+              </div>
             </div>
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={perms.employeeExportEnabled} onChange={(e) => setPerms((p) => ({ ...p, employeeExportEnabled: e.target.checked }))} />
