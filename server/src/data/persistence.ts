@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import bcrypt from 'bcryptjs';
+import { Pool } from 'pg';
 import { mockDb } from './mockDb.ts';
 import { DEFAULT_ROLE_DIAL_POLICY, telephonyStore } from '../telephony/store.ts';
 import { generateDefaultSubscriptionPlans } from './seedGenerator.ts';
@@ -147,13 +148,62 @@ export function scheduleSaveDatabase(delayMs = 200): void {
   }, delayMs);
 }
 
+let pgPool: Pool | null = null;
+let lastPgSavePromise: Promise<void> = Promise.resolve();
+
+export function getStorageMode(): 'postgresql' | 'persistent-disk' | 'ephemeral-json' {
+  if (process.env.DATABASE_URL) return 'postgresql';
+  if (fs.existsSync('/var/data')) return 'persistent-disk';
+  return 'ephemeral-json';
+}
+
+function getPgPool(): Pool | null {
+  const connStr = process.env.DATABASE_URL?.trim();
+  if (!connStr) return null;
+  if (!pgPool) {
+    const needsSsl =
+      process.env.NODE_ENV === 'production' ||
+      connStr.includes('render.com') ||
+      connStr.includes('sslmode=require');
+    pgPool = new Pool({
+      connectionString: connStr,
+      max: 5,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 10_000,
+      ...(needsSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+    });
+  }
+  return pgPool;
+}
+
+export async function flushPostgresSave(): Promise<void> {
+  await lastPgSavePromise;
+}
+
 export function saveDatabase(snap?: PersistedDatabase): void {
+  const data = snap || snapshotDatabase();
   const dir = path.dirname(DB_FILE_PATH);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  const data = snap || snapshotDatabase();
   const tmpPath = `${DB_FILE_PATH}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
   fs.renameSync(tmpPath, DB_FILE_PATH);
+
+  const pool = getPgPool();
+  if (pool) {
+    lastPgSavePromise = lastPgSavePromise
+      .then(() =>
+        pool.query(
+          `INSERT INTO solvance_kv_state (id, payload, updated_at)
+           VALUES ('primary', $1::jsonb, NOW())
+           ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
+          [JSON.stringify(data)],
+        ),
+      )
+      .then(() => undefined)
+      .catch((err) => {
+        console.error('[DB][Postgres] Failed to persist snapshot:', err instanceof Error ? err.message : err);
+      });
+  }
 }
 
 function createOnlySuperAdminUser() {
@@ -236,15 +286,8 @@ function resetMemoryToBlankSlate(): void {
 }
 
 export function applySnapshotToMemory(db: PersistedDatabase): void {
-  if (!db.purgedV2) {
-    // One-time complete purge of legacy mock/seed data
-    if (Array.isArray(db.preserved?.subscriptionPlans) && db.preserved.subscriptionPlans.length > 0) {
-      mockDb.subscriptionPlans = db.preserved.subscriptionPlans;
-    }
-    const oldSuper = db.preserved?.users?.find((u) => u.email.toLowerCase() === 'superadmin@demo.com');
-    if (oldSuper) mockDb.users = [oldSuper];
-    resetMemoryToBlankSlate();
-    saveDatabase();
+  if (!db.preserved || !db.business) {
+    console.warn('[DB] Snapshot missing preserved/business sections; preserving in-memory state.');
     return;
   }
 
@@ -385,24 +428,6 @@ export function applySnapshotToMemory(db: PersistedDatabase): void {
   mockDb.manualFormats = Array.isArray(db.business.manualFormats) ? db.business.manualFormats : [];
   mockDb.uploadJobs = Array.isArray(db.business.uploadJobs) ? db.business.uploadJobs : [];
   mockDb.auditLogs = Array.isArray(db.business.auditLogs) ? db.business.auditLogs : [];
-
-  if (!db.purgedPortfolioV3) {
-    mockDb.accounts = [];
-    mockDb.portfolios = [];
-    mockDb.dpCodes = [];
-    mockDb.portfolioValues = [];
-    mockDb.portfolioValueHistory = [];
-    mockDb.allocationBatches = [];
-    mockDb.batchAllocationHistory = [];
-    mockDb.revertPolicies = [];
-    mockDb.revertPolicyRuns = [];
-    mockDb.dataVisibilityRules = [];
-    mockDb.campaignFormats = [];
-    mockDb.manualFormats = [];
-    mockDb.uploadJobs = [];
-    mockDb.auditLogs = [];
-    saveDatabase();
-  }
 }
 
 export function initPersistence(): void {
@@ -413,9 +438,53 @@ export function initPersistence(): void {
       applySnapshotToMemory(parsed);
       return;
     } catch (err) {
-      console.warn('[DB] Could not parse existing DB file, initializing clean slate:', err);
+      const backupCorrupt = `${DB_FILE_PATH}.corrupt-${Date.now()}.bak`;
+      try {
+        fs.copyFileSync(DB_FILE_PATH, backupCorrupt);
+        console.error(`[DB] Existing DB file unreadable; backed up to ${backupCorrupt} without overwriting:`, err);
+      } catch {
+        console.error('[DB] Existing DB file unreadable:', err);
+      }
+      if (mockDb.users.length === 0) {
+        mockDb.users = [createOnlySuperAdminUser()];
+      }
+      return;
     }
   }
   resetMemoryToBlankSlate();
   saveDatabase();
+}
+
+export async function initPostgresPersistence(): Promise<void> {
+  const pool = getPgPool();
+  if (!pool) return;
+  try {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS solvance_kv_state (
+        id TEXT PRIMARY KEY,
+        payload JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    const res = await pool.query<{ payload: PersistedDatabase }>(
+      `SELECT payload FROM solvance_kv_state WHERE id = 'primary' LIMIT 1`,
+    );
+    if (res.rows.length > 0 && res.rows[0]?.payload) {
+      applySnapshotToMemory(res.rows[0].payload);
+      console.log(
+        `[DB][Postgres] Loaded primary snapshot (${mockDb.agencies.length} agencies, ${mockDb.users.length} users, ${mockDb.accounts.length} accounts)`,
+      );
+    } else {
+      const snap = snapshotDatabase();
+      await pool.query(
+        `INSERT INTO solvance_kv_state (id, payload, updated_at)
+         VALUES ('primary', $1::jsonb, NOW())
+         ON CONFLICT (id) DO NOTHING`,
+        [JSON.stringify(snap)],
+      );
+      console.log('[DB][Postgres] Initialized primary snapshot in PostgreSQL');
+    }
+  } catch (err) {
+    console.error('[DB][Postgres] Startup sync error:', err instanceof Error ? err.message : err);
+  }
 }

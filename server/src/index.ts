@@ -18,7 +18,14 @@ import { createPortfolioRouter } from './routes/portfolios.ts';
 import { createPortfolioSettingsRouter, startRevertPolicyScheduler } from './routes/portfolioSettings.ts';
 import { setupRealtime } from './socket/realtime.ts';
 import { mockDb } from './data/mockDb.ts';
-import { initPersistence, saveDatabase, scheduleSaveDatabase } from './data/persistence.ts';
+import {
+  flushPostgresSave,
+  getStorageMode,
+  initPersistence,
+  initPostgresPersistence,
+  saveDatabase,
+  scheduleSaveDatabase,
+} from './data/persistence.ts';
 import { createTelephonyProvider, startRecordingFallbackSync } from './telephony/provider.ts';
 import { createVobizWebhookRouter } from './telephony/webhooks.ts';
 import { createCallLogsRouter, createDidRouter, createTelephonyRouter } from './telephony/routes.ts';
@@ -125,7 +132,13 @@ app.get('/healthz', (_req, res) => {
 });
 
 app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', service: 'solvance-api', env: NODE_ENV, timestamp: new Date().toISOString() });
+  res.json({
+    status: 'ok',
+    service: 'solvance-api',
+    env: NODE_ENV,
+    storage: getStorageMode(),
+    timestamp: new Date().toISOString(),
+  });
 });
 
 // API Routes
@@ -195,12 +208,16 @@ process.on('SIGTERM', () => {
   } catch {
     // ignore shutdown save error
   }
-  server.close();
+  void flushPostgresSave().finally(() => {
+    server.close();
+  });
 });
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Solvance (${NODE_ENV}) listening on http://0.0.0.0:${PORT}`);
-  if (NODE_ENV !== 'test' && process.env.PUBLIC_BASE_URL) {
-    void telephonyProvider.ensureVobizProvisioned?.(process.env.PUBLIC_BASE_URL);
-  }
+void initPostgresPersistence().finally(() => {
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`Solvance (${NODE_ENV}, storage=${getStorageMode()}) listening on http://0.0.0.0:${PORT}`);
+    if (NODE_ENV !== 'test' && process.env.PUBLIC_BASE_URL) {
+      void telephonyProvider.ensureVobizProvisioned?.(process.env.PUBLIC_BASE_URL);
+    }
+  });
 });

@@ -60,6 +60,7 @@ export function AdministrationPage() {
   const addToast = useUIStore((s) => s.addToast);
 
   const [agencies, setAgencies] = useState<Agency[]>([]);
+  const [loadingAgencies, setLoadingAgencies] = useState(true);
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [vobizNumbers, setVobizNumbers] = useState<
     Array<{
@@ -177,6 +178,7 @@ export function AdministrationPage() {
   });
 
   const loadAgencies = useCallback(async () => {
+    setLoadingAgencies(true);
     try {
       const [agRes, plRes, vobRes] = await Promise.all([
         apiFetch<{ agencies: Agency[] }>('/admin/agencies'),
@@ -206,6 +208,8 @@ export function AdministrationPage() {
         description: err instanceof Error ? err.message : 'Error',
         variant: 'error',
       });
+    } finally {
+      setLoadingAgencies(false);
     }
   }, [addToast]);
 
@@ -734,7 +738,13 @@ export function AdministrationPage() {
           )}
 
           <Card className="p-5">
-            {visibleAgencies.length === 0 ? (
+            {loadingAgencies ? (
+              <div className="space-y-3 py-6">
+                <div className="h-8 w-full animate-pulse rounded-lg bg-bg-muted" />
+                <div className="h-8 w-full animate-pulse rounded-lg bg-bg-muted" />
+                <div className="h-8 w-2/3 animate-pulse rounded-lg bg-bg-muted" />
+              </div>
+            ) : visibleAgencies.length === 0 ? (
               <EmptyState
                 title="0 Agencies"
                 description="No agencies onboarded yet. Click '+ Onboard New Agency' to add your first agency."
