@@ -70,6 +70,11 @@ export interface PersistedDatabase {
     manualFormats?: typeof mockDb.manualFormats;
     uploadJobs?: typeof mockDb.uploadJobs;
     auditLogs?: typeof mockDb.auditLogs;
+    allocationFeedback?: typeof mockDb.allocationFeedback;
+    allocationWindows?: typeof mockDb.allocationWindows;
+    dataRequests?: typeof mockDb.dataRequests;
+    dataGrants?: typeof mockDb.dataGrants;
+    allocationPermissions?: typeof mockDb.allocationPermissions;
     rawWebhookEvents?: typeof telephonyStore.rawWebhookEvents;
   };
 }
@@ -129,6 +134,11 @@ export function snapshotDatabase(): PersistedDatabase {
       manualFormats: mockDb.manualFormats,
       uploadJobs: mockDb.uploadJobs,
       auditLogs: mockDb.auditLogs,
+      allocationFeedback: mockDb.allocationFeedback,
+      allocationWindows: mockDb.allocationWindows,
+      dataRequests: mockDb.dataRequests,
+      dataGrants: mockDb.dataGrants,
+      allocationPermissions: mockDb.allocationPermissions,
       rawWebhookEvents: telephonyStore.rawWebhookEvents,
     },
   };
@@ -428,6 +438,20 @@ export function applySnapshotToMemory(db: PersistedDatabase): void {
   mockDb.manualFormats = Array.isArray(db.business.manualFormats) ? db.business.manualFormats : [];
   mockDb.uploadJobs = Array.isArray(db.business.uploadJobs) ? db.business.uploadJobs : [];
   mockDb.auditLogs = Array.isArray(db.business.auditLogs) ? db.business.auditLogs : [];
+  mockDb.allocationFeedback = Array.isArray(db.business.allocationFeedback)
+    ? db.business.allocationFeedback
+    : [];
+  mockDb.allocationWindows = Array.isArray(db.business.allocationWindows)
+    ? db.business.allocationWindows
+    : [];
+  mockDb.dataRequests = Array.isArray(db.business.dataRequests) ? db.business.dataRequests : [];
+  mockDb.dataGrants = Array.isArray(db.business.dataGrants) ? db.business.dataGrants : [];
+  if (db.business.allocationPermissions) {
+    mockDb.allocationPermissions = {
+      ...mockDb.allocationPermissions,
+      ...db.business.allocationPermissions,
+    };
+  }
 }
 
 export function initPersistence(): void {

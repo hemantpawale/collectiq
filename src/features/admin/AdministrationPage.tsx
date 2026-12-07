@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { BulkEmployeeDraft, BulkEmployeeGrid } from './BulkEmployeeGrid';
+import { DataAccessSection } from './DataAccessSection';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge, Button, Card, ConfirmDialog, EmptyState } from '@/components/ui/Primitives';
 import { apiFetch } from '@/services/api';
@@ -60,6 +61,7 @@ export function AdministrationPage() {
   const addToast = useUIStore((s) => s.addToast);
 
   const [agencies, setAgencies] = useState<Agency[]>([]);
+  const [adminSection, setAdminSection] = useState<'agencies' | 'data-access'>('agencies');
   const [loadingAgencies, setLoadingAgencies] = useState(true);
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [vobizNumbers, setVobizNumbers] = useState<
@@ -638,12 +640,29 @@ export function AdministrationPage() {
               : ['System', 'Agency Administration']
           }
         />
-        <div>
-          {!selectedAgency ? (
-            <Button onClick={() => setShowOnboardModal(true)}>
-              <Plus className="h-4 w-4" /> Onboard New Agency
-            </Button>
-          ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          {!selectedAgency && (
+            <>
+              <Button
+                variant={adminSection === 'agencies' ? 'primary' : 'outline'}
+                size="sm"
+                onClick={() => setAdminSection('agencies')}
+              >
+                <Building2 className="h-4 w-4" /> Agencies
+              </Button>
+              <Button
+                variant={adminSection === 'data-access' ? 'primary' : 'outline'}
+                size="sm"
+                onClick={() => setAdminSection('data-access')}
+              >
+                <KeyRound className="h-4 w-4" /> Data Access
+              </Button>
+              <Button onClick={() => setShowOnboardModal(true)}>
+                <Plus className="h-4 w-4" /> Onboard New Agency
+              </Button>
+            </>
+          )}
+          {selectedAgency && (
             <Button
               variant="outline"
               onClick={() => {
@@ -657,8 +676,15 @@ export function AdministrationPage() {
         </div>
       </div>
 
+      {!selectedAgency && adminSection === 'data-access' && (
+        <DataAccessSection
+          agencies={agencies.map((a) => ({ id: a.id, agencyName: a.agencyName }))}
+          onSeeded={() => void loadAgencies()}
+        />
+      )}
+
       {/* ── MASTER VIEW: AUTHORIZED RECOVERY AGENCIES TABLE ── */}
-      {!selectedAgency && (
+      {!selectedAgency && adminSection === 'agencies' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">

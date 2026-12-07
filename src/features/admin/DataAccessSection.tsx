@@ -1,0 +1,369 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Check, Database, KeyRound, Send, ShieldCheck, SlidersHorizontal, X } from 'lucide-react';
+import { Badge, Button, Card } from '@/components/ui/Primitives';
+import { apiFetch } from '@/services/api';
+import { useUIStore } from '@/store/useUIStore';
+
+interface DataRequestRow {
+  id: string;
+  requesterName?: string;
+  requesterRole: string;
+  agencyId: string | null;
+  agencyName?: string;
+  portfolioName?: string;
+  dateFrom: string;
+  dateTo: string;
+  reason: string;
+  status: string;
+  decisionNote?: string | null;
+  createdAt: string;
+}
+
+interface DataGrantRow {
+  id: string;
+  requestId: string | null;
+  grantedToAgencyId: string | null;
+  grantedToUserId: string | null;
+  portfolioId: string | null;
+  dateFrom: string;
+  dateTo: string;
+  accessMode: 'VIEW_ONLY' | 'VIEW_EXPORT';
+  expiresAt: string;
+  revokedAt?: string | null;
+}
+
+interface AuditLogRow {
+  id: string;
+  userName?: string;
+  role?: string;
+  action: string;
+  entity: string;
+  entityId: string;
+  createdAt: string;
+}
+
+export function DataAccessSection({
+  agencies,
+  onSeeded,
+}: {
+  agencies: { id: string; agencyName: string }[];
+  onSeeded?: () => void;
+}) {
+  const addToast = useUIStore((s) => s.addToast);
+  const [tab, setTab] = useState<'requests' | 'grants' | 'retention'>('requests');
+  const [requests, setRequests] = useState<DataRequestRow[]>([]);
+  const [grants, setGrants] = useState<DataGrantRow[]>([]);
+  const [logs, setLogs] = useState<AuditLogRow[]>([]);
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [perms, setPerms] = useState({
+    maxMonthsAgency: 6,
+    maskSensitiveForEmployee: true,
+    maskSensitiveForAgency: false,
+    employeeExportEnabled: false,
+    adminEditDeleteEnabled: true,
+  });
+
+  // Direct Share form
+  const [shareTargetAgency, setShareTargetAgency] = useState('');
+  const [shareFrom, setShareFrom] = useState('');
+  const [shareTo, setShareTo] = useState('');
+  const [shareMode, setShareMode] = useState<'VIEW_ONLY' | 'VIEW_EXPORT'>('VIEW_ONLY');
+  const [shareDays, setShareDays] = useState('15');
+
+  const loadAll = useCallback(async () => {
+    try {
+      const [reqRes, grRes, permRes, audRes] = await Promise.all([
+        apiFetch<{ requests: DataRequestRow[] }>('/data-requests'),
+        apiFetch<{ grants: DataGrantRow[] }>('/data-grants'),
+        apiFetch<{ permissions: typeof perms }>('/allocation-permissions'),
+        apiFetch<{ logs: AuditLogRow[] }>('/audit-logs?limit=50'),
+      ]);
+      setRequests(reqRes.requests);
+      setGrants(grRes.grants);
+      setPerms(permRes.permissions);
+      setLogs(audRes.logs);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  const decideRequest = async (id: string, decision: 'APPROVED' | 'REJECTED') => {
+    let decisionNote = '';
+    if (decision === 'REJECTED') {
+      const input = window.prompt('Enter rejection reason (required):');
+      if (!input || !input.trim()) return;
+      decisionNote = input.trim();
+    }
+    try {
+      await apiFetch(`/data-requests/${id}/decision`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          decision,
+          decisionNote,
+          accessMode: 'VIEW_ONLY',
+          expiryDays: 15,
+        }),
+      });
+      addToast({ title: `Request ${decision.toLowerCase()}`, variant: 'success' });
+      void loadAll();
+    } catch (err) {
+      addToast({ title: 'Decision failed', description: err instanceof Error ? err.message : 'Error', variant: 'error' });
+    }
+  };
+
+  const revokeGrant = async (id: string) => {
+    await apiFetch(`/data-grants/${id}/revoke`, { method: 'PATCH' });
+    addToast({ title: 'Grant revoked immediately', variant: 'success' });
+    void loadAll();
+  };
+
+  const shareDirect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/data-grants', {
+        method: 'POST',
+        body: JSON.stringify({
+          grantedToAgencyId: shareTargetAgency,
+          dateFrom: shareFrom,
+          dateTo: shareTo,
+          accessMode: shareMode,
+          expiryDays: Number(shareDays) || 15,
+        }),
+      });
+      addToast({ title: 'Archived data shared directly', variant: 'success' });
+      void loadAll();
+    } catch (err) {
+      addToast({ title: 'Share failed', description: err instanceof Error ? err.message : 'Error', variant: 'error' });
+    }
+  };
+
+  const savePermissions = async () => {
+    await apiFetch('/allocation-permissions', {
+      method: 'PUT',
+      body: JSON.stringify(perms),
+    });
+    addToast({ title: 'Retention & permission matrix saved', variant: 'success' });
+    void loadAll();
+  };
+
+  const seedDemo = async () => {
+    const res = await apiFetch<{ addedAccounts: number }>('/allocations/seed-demo', { method: 'POST' });
+    addToast({ title: `Seeded 2 agencies & ${res.addedAccounts} multi-month allocations`, variant: 'success' });
+    onSeeded?.();
+    void loadAll();
+  };
+
+  const visibleRequests = requests.filter((r) => statusFilter === 'ALL' || r.status === statusFilter);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex gap-2">
+          {(
+            [
+              ['requests', 'Data Requests', KeyRound],
+              ['grants', 'Active Grants & Direct Share', Send],
+              ['retention', 'Retention, Matrix & Audit Log', SlidersHorizontal],
+            ] as const
+          ).map(([id, label, Icon]) => (
+            <Button
+              key={id}
+              size="sm"
+              variant={tab === id ? 'primary' : 'outline'}
+              onClick={() => setTab(id)}
+            >
+              <Icon className="h-3.5 w-3.5" /> {label}
+            </Button>
+          ))}
+        </div>
+        <Button size="sm" variant="outline" onClick={() => void seedDemo()}>
+          <Database className="h-3.5 w-3.5" /> Seed 8-Month Demo Data
+        </Button>
+      </div>
+
+      {tab === 'requests' && (
+        <Card className="p-4 text-xs">
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="text-sm font-semibold">Older Data Access Requests</h3>
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="h-8 rounded-lg border border-border bg-bg-surface px-2">
+              <option value="ALL">All Statuses</option>
+              {['PENDING', 'APPROVED', 'REJECTED', 'EXPIRED', 'REVOKED'].map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+          </div>
+          {visibleRequests.length === 0 ? (
+            <p className="py-6 text-center text-text-muted">No data requests found.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="border-b border-border text-text-muted">
+                    <th className="py-2 pr-3">Requester / Agency</th>
+                    <th className="py-2 pr-3">Portfolio</th>
+                    <th className="py-2 pr-3">Date Range</th>
+                    <th className="py-2 pr-3">Reason</th>
+                    <th className="py-2 pr-3">Status</th>
+                    <th className="py-2 text-right">Decision</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {visibleRequests.map((r) => (
+                    <tr key={r.id}>
+                      <td className="py-2.5 pr-3">
+                        <p className="font-semibold">{r.requesterName || 'User'}</p>
+                        <p className="text-[11px] text-text-muted">{r.agencyName}</p>
+                      </td>
+                      <td className="py-2.5 pr-3">{r.portfolioName || 'All'}</td>
+                      <td className="py-2.5 pr-3 font-mono">{r.dateFrom} → {r.dateTo}</td>
+                      <td className="py-2.5 pr-3 max-w-xs truncate" title={r.reason}>{r.reason}</td>
+                      <td className="py-2.5 pr-3">
+                        <Badge variant={r.status === 'APPROVED' ? 'success' : r.status === 'PENDING' ? 'warning' : 'danger'}>
+                          {r.status}
+                        </Badge>
+                      </td>
+                      <td className="py-2.5 text-right whitespace-nowrap">
+                        {r.status === 'PENDING' && (
+                          <div className="inline-flex gap-1">
+                            <Button size="sm" variant="outline" onClick={() => void decideRequest(r.id, 'APPROVED')}>
+                              <Check className="h-3.5 w-3.5 text-success" /> Approve
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={() => void decideRequest(r.id, 'REJECTED')}>
+                              <X className="h-3.5 w-3.5 text-danger-fg" /> Reject
+                            </Button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
+
+      {tab === 'grants' && (
+        <div className="grid gap-4 lg:grid-cols-3">
+          <Card className="p-4 text-xs">
+            <h3 className="mb-3 text-sm font-semibold">Share Archived Data Directly</h3>
+            <form onSubmit={shareDirect} className="space-y-3">
+              <div>
+                <label className="mb-1 block font-medium">Target Agency *</label>
+                <select required value={shareTargetAgency} onChange={(e) => setShareTargetAgency(e.target.value)} className="h-9 w-full rounded-lg border border-border bg-bg-surface px-2">
+                  <option value="">Select Agency...</option>
+                  {agencies.map((a) => <option key={a.id} value={a.id}>{a.agencyName}</option>)}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input type="date" required value={shareFrom} onChange={(e) => setShareFrom(e.target.value)} className="h-9 rounded-lg border border-border bg-bg-surface px-2" />
+                <input type="date" required value={shareTo} onChange={(e) => setShareTo(e.target.value)} className="h-9 rounded-lg border border-border bg-bg-surface px-2" />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <select value={shareMode} onChange={(e) => setShareMode(e.target.value as 'VIEW_ONLY' | 'VIEW_EXPORT')} className="h-9 rounded-lg border border-border bg-bg-surface px-2">
+                  <option value="VIEW_ONLY">View Only</option>
+                  <option value="VIEW_EXPORT">View + Export</option>
+                </select>
+                <input type="number" min="1" max="180" value={shareDays} onChange={(e) => setShareDays(e.target.value)} placeholder="Expiry days" className="h-9 rounded-lg border border-border bg-bg-surface px-2" />
+              </div>
+              <Button type="submit" className="w-full"><Send className="h-3.5 w-3.5" /> Grant Access</Button>
+            </form>
+          </Card>
+
+          <Card className="p-4 text-xs lg:col-span-2">
+            <h3 className="mb-3 text-sm font-semibold">Active &amp; Historical Grants ({grants.length})</h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="border-b border-border text-text-muted">
+                    <th className="py-2 pr-3">Agency / User</th>
+                    <th className="py-2 pr-3">Range</th>
+                    <th className="py-2 pr-3">Mode</th>
+                    <th className="py-2 pr-3">Expires</th>
+                    <th className="py-2 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {grants.map((g) => (
+                    <tr key={g.id}>
+                      <td className="py-2 pr-3 font-mono">{g.grantedToAgencyId || g.grantedToUserId}</td>
+                      <td className="py-2 pr-3 font-mono">{g.dateFrom} → {g.dateTo}</td>
+                      <td className="py-2 pr-3"><Badge variant="info">{g.accessMode}</Badge></td>
+                      <td className="py-2 pr-3 font-mono">{g.expiresAt.slice(0, 10)}</td>
+                      <td className="py-2 text-right">
+                        {g.revokedAt ? (
+                          <Badge variant="danger">Revoked</Badge>
+                        ) : (
+                          <Button size="sm" variant="ghost" onClick={() => void revokeGrant(g.id)}>Revoke</Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {tab === 'retention' && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Card className="space-y-3 p-4 text-xs">
+            <h3 className="flex items-center gap-2 text-sm font-semibold">
+              <ShieldCheck className="h-4 w-4 text-primary" /> Retention &amp; Permission Matrix
+            </h3>
+            <div>
+              <label className="mb-1 block font-medium">Max Rolling Months for Agency</label>
+              <input
+                type="number"
+                min={1}
+                max={24}
+                value={perms.maxMonthsAgency}
+                onChange={(e) => setPerms((p) => ({ ...p, maxMonthsAgency: Number(e.target.value) || 6 }))}
+                className="h-9 w-32 rounded-lg border border-border bg-bg-surface px-2"
+              />
+            </div>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={perms.employeeExportEnabled} onChange={(e) => setPerms((p) => ({ ...p, employeeExportEnabled: e.target.checked }))} />
+              <span>Allow Employee Export</span>
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={perms.adminEditDeleteEnabled} onChange={(e) => setPerms((p) => ({ ...p, adminEditDeleteEnabled: e.target.checked }))} />
+              <span>Allow Admin Edit &amp; Soft Delete</span>
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={perms.maskSensitiveForEmployee} onChange={(e) => setPerms((p) => ({ ...p, maskSensitiveForEmployee: e.target.checked }))} />
+              <span>Mask Mobile Numbers for Employees</span>
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={perms.maskSensitiveForAgency} onChange={(e) => setPerms((p) => ({ ...p, maskSensitiveForAgency: e.target.checked }))} />
+              <span>Mask Mobile Numbers for Agencies</span>
+            </label>
+            <Button onClick={() => void savePermissions()}>Save Policy Settings</Button>
+          </Card>
+
+          <Card className="p-4 text-xs">
+            <h3 className="mb-3 text-sm font-semibold">Audit Log ({logs.length})</h3>
+            <div className="max-h-72 overflow-y-auto space-y-2">
+              {logs.map((l) => (
+                <div key={l.id} className="rounded-lg border border-border/70 bg-bg-muted/30 p-2">
+                  <div className="flex justify-between font-medium">
+                    <span>{l.action}</span>
+                    <span className="font-mono text-[10px] text-text-muted">{l.createdAt.slice(0, 19).replace('T', ' ')}</span>
+                  </div>
+                  <p className="text-[11px] text-text-muted">
+                    {l.userName} ({l.role}) • {l.entity}:{l.entityId}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </Card>
+        </div>
+      )}
+    </div>
+  );
+}

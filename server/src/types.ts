@@ -226,6 +226,16 @@ export interface Account {
   dueDate?: string;
   extraJson?: Record<string, string | number | boolean | null>;
   createdAt?: string;
+  updatedAt?: string;
+  allocationDate?: string; // YYYY-MM-DD (drives date-window filtering)
+  outstanding?: number;
+  emiAmount?: number;
+  product?: string;
+  uploadedBy?: string;
+  uploadBatchId?: string | null;
+  deletedAt?: string | null;
+  deletedBy?: string | null;
+  deletionReason?: string | null;
   status: 'Active' | 'Settled' | 'Escalated' | 'Legal';
 }
 
@@ -590,6 +600,7 @@ export interface ManualFormat {
 
 export interface UploadJob {
   id: string;
+  agencyId?: string | null;
   type: 'create_portfolio' | 'add_accounts' | 'update_accounts';
   portfolioId?: string;
   fileName: string;
@@ -607,9 +618,87 @@ export interface AuditLogEntry {
   id: string;
   userId: string;
   userName?: string;
+  role?: Role;
   action: string;
   entity: string;
   entityId: string;
+  beforeJson?: Record<string, unknown> | null;
+  afterJson?: Record<string, unknown> | null;
+  ip?: string | null;
   detailsJson: Record<string, unknown>;
   createdAt: string;
+}
+
+export interface AllocationFeedback {
+  id: string;
+  allocationId: string;
+  employeeId: string;
+  employeeName: string;
+  callStatus: string;
+  disposition: DispositionCode;
+  remarks: string;
+  ptpDate?: string | null;
+  ptpAmount?: number | null;
+  nextFollowupAt?: string | null;
+  createdAt: string;
+}
+
+export interface AllocationWindow {
+  id: string;
+  scope: 'GLOBAL' | 'PORTFOLIO' | 'AGENCY';
+  scopeId: string | null;
+  dateFrom: string; // YYYY-MM-DD
+  dateTo: string; // YYYY-MM-DD
+  locked: boolean;
+  maxMonthsAgency: number;
+  setBy: string;
+  updatedAt: string;
+}
+
+export type DataRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'EXPIRED' | 'REVOKED';
+
+export interface DataRequest {
+  id: string;
+  requestedBy: string;
+  requesterName?: string;
+  requesterRole: Role;
+  agencyId: string | null;
+  agencyName?: string;
+  portfolioId: string | null;
+  portfolioName?: string;
+  dateFrom: string;
+  dateTo: string;
+  reason: string;
+  status: DataRequestStatus;
+  decidedBy?: string | null;
+  decidedAt?: string | null;
+  decisionNote?: string | null;
+  createdAt: string;
+}
+
+export interface DataGrant {
+  id: string;
+  requestId: string | null;
+  grantedToAgencyId: string | null;
+  grantedToUserId: string | null;
+  portfolioId: string | null;
+  dateFrom: string;
+  dateTo: string;
+  accessMode: 'VIEW_ONLY' | 'VIEW_EXPORT';
+  expiresAt: string;
+  createdBy: string;
+  createdAt: string;
+  revokedAt?: string | null;
+}
+
+export type PolicyRoleKey = 'EMPLOYEE' | 'AGENCY' | 'ADMIN' | 'SUPER_ADMIN';
+
+export interface AllocationPermissionMatrix {
+  maxMonthsAgency: number;
+  maskSensitiveForEmployee: boolean;
+  maskSensitiveForAgency: boolean;
+  employeeExportEnabled: boolean;
+  adminEditDeleteEnabled: boolean;
+  updatedAt: string;
+  updatedBy: string;
 }

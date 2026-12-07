@@ -12,6 +12,7 @@ import authRoutes from './routes/auth.ts';
 import onboardingRoutes from './routes/onboarding.ts';
 import dashboardRoutes from './routes/dashboard.ts';
 import accountRoutes from './routes/accounts.ts';
+import allocationsApiRoutes from './routes/allocationsApi.ts';
 import operationsRoutes from './routes/operations.ts';
 import { authenticate, requireActiveSubscription } from './middleware/auth.ts';
 import { createPortfolioRouter } from './routes/portfolios.ts';
@@ -147,6 +148,7 @@ app.use('/api', onboardingRoutes);
 app.use('/api/dashboard', authenticate, requireActiveSubscription, dashboardRoutes);
 app.use('/api/accounts', authenticate, requireActiveSubscription, accountRoutes);
 app.use('/api', operationsRoutes);
+app.use('/api', allocationsApiRoutes);
 
 // Socket.IO
 const io = new SocketIOServer(server, {
