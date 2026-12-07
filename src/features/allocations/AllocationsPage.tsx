@@ -363,7 +363,7 @@ export function AllocationsPage() {
       {/* Gate Filter Card */}
       <Card className="p-4 sm:p-5">
         <form onSubmit={handleOpenQueue} className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:items-end">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_auto] lg:items-end">
             <label className="flex flex-col gap-1 text-xs">
               <span className="font-medium text-text-secondary">Portfolio / Campaign</span>
               <select
@@ -414,18 +414,18 @@ export function AllocationsPage() {
               />
             </label>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Button type="submit" className="h-10 flex-1">
-                {queueOpened ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+            <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-1">
+              <Button type="submit" className="min-h-[40px] whitespace-nowrap px-4">
+                {queueOpened ? <Unlock className="h-4 w-4 shrink-0" /> : <Lock className="h-4 w-4 shrink-0" />}
                 {queueOpened ? 'Refresh Queue' : 'Open Allocation Queue'}
               </Button>
               <Button
                 type="button"
                 variant="outline"
-                className="h-10"
+                className="min-h-[40px] whitespace-nowrap px-3"
                 onClick={() => setMoreFiltersOpen((v) => !v)}
               >
-                <Filter className="h-4 w-4" />
+                <Filter className="h-4 w-4 shrink-0" />
                 More Filters
               </Button>
             </div>
