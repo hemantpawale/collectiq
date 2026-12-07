@@ -192,24 +192,26 @@ export function RandomAllocationPage() {
         {preview && (
           <div className="rounded-control border border-border bg-bg-subtle/40 p-3">
             <p className="mb-2 font-semibold">Available Pool: {preview.poolCount} unallocated accounts</p>
-            <table className="w-full text-left">
-              <thead>
-                <tr className="border-b border-border text-text-muted">
-                  <th className="py-1.5 pr-3">Agent</th>
-                  <th className="py-1.5 pr-3">Count</th>
-                  <th className="py-1.5">Total Amount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {preview.preview.map((row) => (
-                  <tr key={row.agentId}>
-                    <td className="py-1.5 pr-3 font-medium">{row.agentName}</td>
-                    <td className="py-1.5 pr-3 font-mono">{row.count}</td>
-                    <td className="py-1.5 font-mono">{formatCurrency(row.totalAmount)}</td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="border-b border-border text-text-muted">
+                    <th className="py-1.5 pr-3">Agent</th>
+                    <th className="py-1.5 pr-3">Count</th>
+                    <th className="py-1.5">Total Amount</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {preview.preview.map((row) => (
+                    <tr key={row.agentId}>
+                      <td className="py-1.5 pr-3 font-medium">{row.agentName}</td>
+                      <td className="py-1.5 pr-3 font-mono">{row.count}</td>
+                      <td className="py-1.5 font-mono">{formatCurrency(row.totalAmount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </Card>
