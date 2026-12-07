@@ -71,8 +71,8 @@ export function MobileHeader() {
         style={{ paddingTop: 'env(safe-area-inset-top)' }}
         className="sticky top-0 z-30 border-b border-border/60 bg-[var(--glass-bg)] backdrop-blur-[20px] backdrop-saturate-[180%] supports-[not(backdrop-filter:blur(1px))]:bg-bg-surface"
       >
-        <div className="flex h-12 items-center justify-between px-4">
-          <div className="flex flex-1 items-center justify-start">
+        <div className="flex h-12 items-center justify-between gap-2 px-4">
+          <div className="flex w-10 shrink-0 items-center justify-start">
             {!isRootTab && (
               <button
                 type="button"
@@ -81,18 +81,18 @@ export function MobileHeader() {
                   triggerHaptic();
                   navigate(-1);
                 }}
-                className="flex h-11 w-11 -ml-2 items-center justify-center rounded-full text-primary active:scale-95"
+                className="flex h-10 w-10 -ml-2 items-center justify-center rounded-full text-primary active:scale-95"
               >
                 <ChevronLeft className="h-6 w-6" strokeWidth={2} />
               </button>
             )}
           </div>
 
-          <h1 className="truncate text-[17px] font-semibold tracking-tight text-text">
+          <h1 className="min-w-0 flex-1 truncate text-center text-[16px] font-semibold tracking-tight text-text">
             {title}
           </h1>
 
-          <div className="flex flex-1 items-center justify-end gap-1">
+          <div className="flex shrink-0 items-center justify-end gap-1">
             <button
               type="button"
               aria-label="Open Softphone"

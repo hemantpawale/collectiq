@@ -70,7 +70,7 @@ export function MobileShell({ children }: { children: React.ReactNode }) {
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
-      className="flex min-h-[100dvh] flex-col bg-[var(--bg-page)] text-text"
+      className="flex min-h-[100dvh] flex-col overflow-x-hidden bg-[var(--bg-page)] text-text"
     >
       <MobileHeader />
 
@@ -88,7 +88,7 @@ export function MobileShell({ children }: { children: React.ReactNode }) {
         style={{
           paddingBottom: 'calc(var(--nav-h) + env(safe-area-inset-bottom) + 28px)',
         }}
-        className="flex-1 px-4 pt-3"
+        className="min-w-0 flex-1 overflow-x-hidden px-4 pt-3"
       >
         <AddToHomePrompt />
 
