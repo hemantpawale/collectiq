@@ -162,6 +162,19 @@ export function scheduleSaveDatabase(delayMs = 200): void {
 
 let pgPool: Pool | null = null;
 let lastPgSavePromise: Promise<void> = Promise.resolve();
+let lastPgSaveError: string | null = null;
+let lastPgSavedAt: string | null = null;
+let knownNonZeroAgencies = false;
+
+export function getPersistenceDiagnostics() {
+  return {
+    storageMode: getStorageMode(),
+    dbHost: getMaskedDatabaseHost(),
+    lastPgSaveError,
+    lastPgSavedAt,
+    knownNonZeroAgencies,
+  };
+}
 
 export function getStorageMode(): 'postgresql' | 'persistent-disk' | 'ephemeral-json' {
   if (process.env.DATABASE_URL) return 'postgresql';
@@ -227,9 +240,20 @@ export async function flushPostgresSave(): Promise<void> {
 
 export function saveDatabase(snap?: PersistedDatabase): void {
   const data = snap || snapshotDatabase();
+
+  // Guard against accidental blank-slate overwrite of non-empty agency data
+  const incomingAgenciesCount = Array.isArray(data.preserved?.agencies) ? data.preserved.agencies.length : 0;
+  if (knownNonZeroAgencies && incomingAgenciesCount === 0) {
+    console.error('[DB][CRITICAL_GUARD] Refusing to overwrite non-empty agencies with 0 agencies.');
+    return;
+  }
+  if (incomingAgenciesCount > 0) {
+    knownNonZeroAgencies = true;
+  }
+
   const dir = path.dirname(DB_FILE_PATH);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  const tmpPath = `${DB_FILE_PATH}.tmp`;
+  const tmpPath = `${DB_FILE_PATH}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
   fs.renameSync(tmpPath, DB_FILE_PATH);
 
@@ -244,10 +268,23 @@ export function saveDatabase(snap?: PersistedDatabase): void {
           [JSON.stringify(data)],
         ),
       )
-      .then(() => undefined)
+      .then(() => {
+        lastPgSaveError = null;
+        lastPgSavedAt = new Date().toISOString();
+      })
       .catch((err) => {
-        console.error('[DB][Postgres] Failed to persist snapshot:', err instanceof Error ? err.message : err);
+        const msg = err instanceof Error ? err.message : String(err);
+        lastPgSaveError = msg;
+        console.error('[DB][Postgres] Failed to persist snapshot:', msg);
       });
+  }
+}
+
+export async function saveDatabaseAsync(snap?: PersistedDatabase): Promise<void> {
+  saveDatabase(snap);
+  await lastPgSavePromise;
+  if (lastPgSaveError) {
+    throw new Error(`PostgreSQL persistence failed: ${lastPgSaveError}`);
   }
 }
 
@@ -337,6 +374,9 @@ export function applySnapshotToMemory(db: PersistedDatabase): void {
   }
 
   mockDb.agencies = Array.isArray(db.preserved.agencies) ? db.preserved.agencies : [];
+  if (mockDb.agencies.length > 0) {
+    knownNonZeroAgencies = true;
+  }
   mockDb.assignedNumbers = Array.isArray(db.preserved.assignedNumbers)
     ? db.preserved.assignedNumbers
     : [];
@@ -539,8 +579,22 @@ export async function initPostgresPersistence(): Promise<void> {
   );
   if (res.rows.length > 0 && res.rows[0]?.payload) {
     applySnapshotToMemory(res.rows[0].payload);
+    // Keep a local backup copy synced from Postgres
+    try {
+      const dir = path.dirname(DB_FILE_PATH);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(DB_FILE_PATH, JSON.stringify(res.rows[0].payload, null, 2), 'utf8');
+    } catch {
+      // ignore local cache write error when Postgres is primary
+    }
     console.log(`[DB][Postgres] Connected to ${maskedHost}`, getTableRowCounts());
   } else {
+    // If local JSON already has data (e.g. migrating from disk), preserve it instead of blanking
+    if (fs.existsSync(DB_FILE_PATH)) {
+      initPersistence();
+    } else {
+      resetMemoryToBlankSlate();
+    }
     const snap = snapshotDatabase();
     await pool.query(
       `INSERT INTO solvance_kv_state (id, payload, updated_at)

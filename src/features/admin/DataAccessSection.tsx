@@ -78,7 +78,12 @@ export function DataAccessSection({
   const [shareMode, setShareMode] = useState<'VIEW_ONLY' | 'VIEW_EXPORT'>('VIEW_ONLY');
   const [shareDays, setShareDays] = useState('15');
 
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   const loadAll = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
     try {
       const [reqRes, grRes, permRes, audRes, recRes] = await Promise.all([
         apiFetch<{ requests: DataRequestRow[] }>('/data-requests'),
@@ -92,10 +97,14 @@ export function DataAccessSection({
       setPerms(permRes.permissions);
       setLogs(audRes.logs);
       setRecycleItems(recRes.items || []);
-    } catch {
-      // ignore
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to load data access records';
+      setLoadError(msg);
+      addToast({ title: 'Failed to load Data Access', description: msg, variant: 'error' });
+    } finally {
+      setLoading(false);
     }
-  }, []);
+  }, [addToast]);
 
   useEffect(() => {
     void loadAll();
@@ -223,6 +232,15 @@ export function DataAccessSection({
         </div>
       </div>
 
+      {loadError && (
+        <Card className="flex flex-wrap items-center justify-between gap-2 border-danger/30 bg-danger-soft p-3 text-xs text-danger-fg">
+          <span>Server error: {loadError}. Existing records are safe — please retry.</span>
+          <Button size="sm" variant="outline" onClick={() => void loadAll()}>
+            Retry
+          </Button>
+        </Card>
+      )}
+
       {tab === 'requests' && (
         <Card className="p-4 text-xs">
           <div className="mb-3 flex items-center justify-between">
@@ -234,7 +252,9 @@ export function DataAccessSection({
               ))}
             </select>
           </div>
-          {visibleRequests.length === 0 ? (
+          {loading ? (
+            <p className="py-6 text-center text-text-muted">Loading data requests...</p>
+          ) : visibleRequests.length === 0 ? (
             <p className="py-6 text-center text-text-muted">No data requests found.</p>
           ) : (
             <div className="overflow-x-auto">

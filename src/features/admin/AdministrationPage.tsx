@@ -64,6 +64,7 @@ export function AdministrationPage() {
   const [adminSection, setAdminSection] = useState<'agencies' | 'data-access'>('agencies');
   const [loadingAgencies, setLoadingAgencies] = useState(true);
   const [agenciesError, setAgenciesError] = useState<string | null>(null);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [vobizNumbers, setVobizNumbers] = useState<
     Array<{
@@ -184,7 +185,7 @@ export function AdministrationPage() {
     setLoadingAgencies(true);
     setAgenciesError(null);
     try {
-      const [agRes, plRes, vobRes] = await Promise.all([
+      const [agRes, plRes, vobRes, healthRes] = await Promise.all([
         apiFetch<{ agencies: Agency[] }>('/admin/agencies'),
         apiFetch<{ plans: SubscriptionPlan[] }>('/superadmin/subscription-plans').catch(() => ({
           plans: [] as SubscriptionPlan[],
@@ -202,10 +203,15 @@ export function AdministrationPage() {
             assignedUserId: string | null;
           }>,
         })),
+        apiFetch<{ storage?: string; warning?: string }>('/health').catch(() => ({
+          storage: undefined,
+          warning: undefined,
+        })),
       ]);
       setAgencies(agRes.agencies);
       setPlans(plRes.plans);
       setVobizNumbers(vobRes.numbers);
+      setStorageWarning(healthRes.warning || null);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to reach server';
       setAgenciesError(msg);
@@ -764,6 +770,13 @@ export function AdministrationPage() {
                 <p className="text-xs font-medium text-text-muted">Active Subscriptions</p>
                 <p className="mt-1 text-2xl font-bold text-primary">{adminStats.activeSubs}</p>
               </Card>
+            </div>
+          )}
+
+          {storageWarning && (
+            <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-900">
+              <p className="font-semibold">Production Persistence Warning</p>
+              <p className="mt-0.5">{storageWarning}</p>
             </div>
           )}
 

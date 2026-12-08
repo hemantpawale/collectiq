@@ -24,6 +24,7 @@ import {
   checkPostgresHealth,
   flushPostgresSave,
   getMaskedDatabaseHost,
+  getPersistenceDiagnostics,
   getStorageMode,
   getTableRowCounts,
   initPersistence,
@@ -46,7 +47,17 @@ const NODE_ENV = process.env.NODE_ENV || 'development';
 const CORS_ORIGIN = process.env.CORS_ORIGIN || process.env.CLIENT_ORIGIN || '';
 
 function ensureSeeded() {
+  // When DATABASE_URL is configured, defer initialization to initPostgresPersistence()
+  // so an empty ephemeral container never writes a blank snapshot before Postgres loads.
+  if (process.env.DATABASE_URL?.trim()) {
+    return;
+  }
   initPersistence();
+  if (NODE_ENV === 'production' && getStorageMode() === 'ephemeral-json') {
+    console.error(
+      '[CRITICAL][DB] Running in production with ephemeral-json storage (DATABASE_URL not set and /var/data not mounted). Saved data will be lost on restart/redeploy!',
+    );
+  }
   console.log(
     `[Seed] Ready (${mockDb.accounts.length} accounts, ${mockDb.users.length} users, ${mockDb.agents.length} agents)`,
   );
@@ -138,15 +149,24 @@ app.get('/healthz', (_req, res) => {
 
 app.get('/api/health', async (_req, res) => {
   const pg = await checkPostgresHealth();
-  const mode = getStorageMode();
-  const dbOk = mode === 'postgresql' ? pg.connected : true;
+  const diag = getPersistenceDiagnostics();
+  const mode = diag.storageMode;
+  const dbOk = mode === 'postgresql' ? pg.connected && !diag.lastPgSaveError : true;
   res.status(dbOk ? 200 : 503).json({
     status: dbOk ? 'ok' : 'degraded',
     service: 'solvance-api',
     env: NODE_ENV,
     storage: mode,
+    persistent: mode !== 'ephemeral-json',
+    warning:
+      NODE_ENV === 'production' && mode === 'ephemeral-json'
+        ? 'Ephemeral JSON storage active. Configure DATABASE_URL (PostgreSQL) or /var/data Persistent Disk on Render to prevent data loss across restarts.'
+        : diag.lastPgSaveError
+          ? `PostgreSQL write error: ${diag.lastPgSaveError}`
+          : undefined,
     dbHost: getMaskedDatabaseHost(),
     dbConnected: mode === 'postgresql' ? pg.connected : true,
+    lastPgSavedAt: diag.lastPgSavedAt,
     counts: getTableRowCounts(),
     timestamp: new Date().toISOString(),
   });
