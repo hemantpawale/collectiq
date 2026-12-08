@@ -77,7 +77,7 @@ export function AppShell() {
           <Outlet />
         </MobileShell>
       ) : (
-        <div className="flex min-h-screen overflow-x-hidden bg-bg text-text">
+        <div className="flex min-h-screen overflow-x-clip bg-bg text-text">
           <Sidebar />
           <div className="flex min-w-0 flex-1 flex-col">
             <TopBar />
