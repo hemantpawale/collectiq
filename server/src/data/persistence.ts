@@ -77,6 +77,10 @@ export interface PersistedDatabase {
     dataGrants?: typeof mockDb.dataGrants;
     allocationPermissions?: typeof mockDb.allocationPermissions;
     rawWebhookEvents?: typeof telephonyStore.rawWebhookEvents;
+    fieldVisits?: typeof mockDb.fieldVisits;
+    fieldVisitDetailUpdates?: typeof mockDb.fieldVisitDetailUpdates;
+    fieldVisitPhotos?: typeof mockDb.fieldVisitPhotos;
+    fieldVisitExportJobs?: typeof mockDb.fieldVisitExportJobs;
   };
 }
 
@@ -142,6 +146,10 @@ export function snapshotDatabase(): PersistedDatabase {
       dataGrants: mockDb.dataGrants,
       allocationPermissions: mockDb.allocationPermissions,
       rawWebhookEvents: telephonyStore.rawWebhookEvents,
+      fieldVisits: mockDb.fieldVisits,
+      fieldVisitDetailUpdates: mockDb.fieldVisitDetailUpdates,
+      fieldVisitPhotos: mockDb.fieldVisitPhotos,
+      fieldVisitExportJobs: mockDb.fieldVisitExportJobs,
     },
   };
 }
@@ -524,6 +532,14 @@ export function applySnapshotToMemory(db: PersistedDatabase): void {
     : [];
   mockDb.dataRequests = Array.isArray(db.business.dataRequests) ? db.business.dataRequests : [];
   mockDb.dataGrants = Array.isArray(db.business.dataGrants) ? db.business.dataGrants : [];
+  mockDb.fieldVisits = Array.isArray(db.business.fieldVisits) ? db.business.fieldVisits : [];
+  mockDb.fieldVisitDetailUpdates = Array.isArray(db.business.fieldVisitDetailUpdates)
+    ? db.business.fieldVisitDetailUpdates
+    : [];
+  mockDb.fieldVisitPhotos = Array.isArray(db.business.fieldVisitPhotos) ? db.business.fieldVisitPhotos : [];
+  mockDb.fieldVisitExportJobs = Array.isArray(db.business.fieldVisitExportJobs)
+    ? db.business.fieldVisitExportJobs
+    : [];
   if (db.business.allocationPermissions) {
     mockDb.allocationPermissions = {
       ...mockDb.allocationPermissions,

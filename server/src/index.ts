@@ -17,6 +17,8 @@ import operationsRoutes from './routes/operations.ts';
 import { authenticate, requireActiveSubscription } from './middleware/auth.ts';
 import { createPortfolioRouter } from './routes/portfolios.ts';
 import { createPortfolioSettingsRouter, startRevertPolicyScheduler } from './routes/portfolioSettings.ts';
+import { createFieldWorkRouter } from './routes/fieldWork.ts';
+import { cleanupExpiredFieldExports, ensureFieldWorkTables } from './services/fieldWorkStore.ts';
 import { startExpirySchedulers } from './services/expiryScheduler.ts';
 import { setupRealtime } from './socket/realtime.ts';
 import { mockDb } from './data/mockDb.ts';
@@ -194,8 +196,15 @@ const io = new SocketIOServer(server, {
 const ticker = setupRealtime(io);
 app.use('/api/portfolios', authenticate, requireActiveSubscription, createPortfolioRouter(io));
 app.use('/api/portfolio-settings', authenticate, requireActiveSubscription, createPortfolioSettingsRouter(io));
+app.use('/api', createFieldWorkRouter(io));
 startRevertPolicyScheduler(io);
 const expirySchedulerTimer = NODE_ENV !== 'test' ? startExpirySchedulers() : null;
+const fieldExportCleanupTimer =
+  NODE_ENV !== 'test'
+    ? setInterval(() => {
+        cleanupExpiredFieldExports();
+      }, 6 * 3600_000)
+    : null;
 
 // Telephony (VOBIZ Real-Time WebRTC & Webhooks)
 const telephonyProvider = createTelephonyProvider(io);
@@ -240,6 +249,7 @@ process.on('SIGTERM', () => {
   if (didSyncInterval) clearInterval(didSyncInterval);
   if (recordingFallbackInterval) clearInterval(recordingFallbackInterval);
   if (expirySchedulerTimer) clearInterval(expirySchedulerTimer);
+  if (fieldExportCleanupTimer) clearInterval(fieldExportCleanupTimer);
   try {
     saveDatabase();
   } catch {
@@ -251,6 +261,7 @@ process.on('SIGTERM', () => {
 });
 
 initPostgresPersistence()
+  .then(() => ensureFieldWorkTables())
   .then(() => {
     server.listen(PORT, '0.0.0.0', () => {
       console.log(`Solvance (${NODE_ENV}, storage=${getStorageMode()}) listening on http://0.0.0.0:${PORT}`);

@@ -26,6 +26,10 @@ import {
   DeviceItem,
   DpCodeConfig,
   DpCodeMetric,
+  FieldVisit,
+  FieldVisitDetailUpdate,
+  FieldVisitExportJob,
+  FieldVisitPhoto,
   FosOfficer,
   HistoryEvent,
   ManualFormat,
@@ -158,6 +162,10 @@ export const mockDb = {
   devices: [] as DeviceItem[],
   screenShares: [] as ScreenShareItem[],
   liveActivity: [] as ActivityFeedItem[],
+  fieldVisits: [] as FieldVisit[],
+  fieldVisitDetailUpdates: [] as FieldVisitDetailUpdate[],
+  fieldVisitPhotos: [] as FieldVisitPhoto[],
+  fieldVisitExportJobs: [] as FieldVisitExportJob[],
   getBadgeCounts(agencyId?: string | null) {
     const matchAgency = (item: { agencyId?: string | null }) =>
       !agencyId ? true : (item.agencyId || 'ag-1') === agencyId;

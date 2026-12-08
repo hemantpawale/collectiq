@@ -57,3 +57,20 @@ Solvance stores its persisted data in `server/data/collectiq-db.json` (git-ignor
 
 ### Test Accounts (Safe for Live Vobiz Calls)
 All 300 demo customers use non-routable fake numbers (`+910000000001`–`+910000000300`). Set `TEST_PHONE_1` and `TEST_PHONE_2` in `server/.env` to assign your real mobile numbers to `AC-TEST-001` and `AC-TEST-002`. In `vobiz` mode, the dial allow-list guard blocks calling any non-test number until disabled in **Telephony Settings**.
+
+## Field Work Visit Feedback & Exports
+- **Roles**:
+  - **Super Admin**: Full read + export across all agencies.
+  - **Agency Admin / Admin**: Full read + filter + detail + CSV/XLSX export scoped strictly to their own `agencyId` (cross-agency IDs return `404`).
+  - **Employee / FOS**: Submit visit feedback (with offline draft + idempotency key, optional max-5MB EXIF-stripped photo, and GPS coordinates) and edit own visits within 24 hours. Blocked (`403`) from `/api/agency/*` dashboard and exports.
+- **Endpoints** (OpenAPI spec at `GET /api/docs/field-work.json`):
+  - Employee: `GET /api/field-visits/my-allocations`, `POST /api/field-visits`, `PATCH /api/field-visits/:id`, `POST /api/field-visits/photos/upload-url`, `PUT /api/field-visits/photos/upload/:uploadId`, `GET /api/field-visits/photos/file/:token`
+  - Agency: `GET /api/agency/field-visits`, `GET /api/agency/field-visits/:id`, `POST /api/agency/field-visits/:id/reveal-phone`, `GET /api/agency/field-work/summary`, `GET /api/agency/customers/:id/field-history`, `GET /api/agency/field-visits/export?format=csv|xlsx`, `GET /api/agency/exports`, `GET /api/agency/exports/:job_id`, `GET /api/agency/exports/:job_id/download`
+- **Export Format**:
+  - 19 ordered columns (`Visit ID` → `Submitted At`), masked customer phones by default, formula-injection escaping (`= + - @ \t \r`).
+  - CSV: UTF-8 with BOM + RFC 4180 quoting. XLSX: Streaming `ExcelJS` workbook with bold frozen header, auto-filter, real Excel dates, numeric amounts, and `"Summary"` sheet. Sync ≤ 10,000 rows; async `202` job > 10,000 rows (7-day private retention, 10 exports/user/hour rate limit).
+- **Environment Variables**:
+  - `VITE_CARTO_API_KEY`: Optional Carto basemap key; defaults to OpenStreetMap tiles (`tile.openstreetmap.org`) with zero watermarks.
+  - `FIELD_PRIVATE_STORAGE_DIR`: Optional directory for private photo & export storage (defaults to `server/data/private-field-storage`).
+  - `FIELD_EXPORT_SYNC_LIMIT`: Optional sync export threshold (default `10000`).
+- **Demo Seed**: Run `npm run db:seed:fieldwork` (or `POST /api/agency/field-work/seed-demo` as Super Admin) to seed 3 agencies, 10 FOS officers, and 210 visits.

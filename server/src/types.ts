@@ -245,6 +245,11 @@ export interface Account {
   deletedAt?: string | null;
   deletedBy?: string | null;
   deletionReason?: string | null;
+  lastFieldStatus?: CustomerFieldStatus | null;
+  lastFieldStatusAt?: string | null;
+  lastFieldVisitId?: string | null;
+  lat?: number | null;
+  lng?: number | null;
   status: 'Active' | 'Settled' | 'Escalated' | 'Legal';
 }
 
@@ -730,4 +735,109 @@ export interface AllocationPermissionMatrix {
   adminEditDeleteEnabled: boolean;
   updatedAt: string;
   updatedBy: string;
+}
+
+export type CustomerFieldStatus =
+  | 'CONTACTED'
+  | 'PROMISE_TO_PAY'
+  | 'PARTIAL_PAYMENT_MADE'
+  | 'PAID_IN_FULL'
+  | 'REFUSED'
+  | 'NOT_AVAILABLE'
+  | 'WRONG_ADDRESS'
+  | 'DISPUTE'
+  | 'OTHER';
+
+export interface FieldVisitDetailUpdate {
+  id: string;
+  visitId: string;
+  fieldName: string;
+  oldValue: string;
+  newValue: string;
+  createdAt: string;
+}
+
+export interface FieldVisitPhoto {
+  id: string;
+  visitId: string | null;
+  agencyId: string;
+  storageKey: string;
+  mimeType: string;
+  sizeBytes: number;
+  width: number | null;
+  height: number | null;
+  uploadedBy: string;
+  createdAt: string;
+}
+
+export interface FieldVisit {
+  id: string;
+  agencyId: string;
+  employeeId: string;
+  employeeName: string;
+  customerId: string;
+  accountNumber: string;
+  customerName: string;
+  customerPhone: string;
+  campaignId: string | null;
+  campaignName: string;
+  visitedAt: string;
+  submittedAt: string;
+  updatedAt: string;
+  latitude: number | null;
+  longitude: number | null;
+  accuracyM: number | null;
+  locationUnavailable: boolean;
+  customerStatus: CustomerFieldStatus;
+  customerStatusReason: string | null;
+  feedbackNotes: string;
+  ptpDate: string | null;
+  ptpAmount: number | null;
+  photoId: string | null;
+  photoStorageKey: string | null;
+  customerSnapshot: {
+    customerName: string;
+    accountNumber: string;
+    phone: string;
+    altPhone?: string;
+    address?: string;
+    city?: string;
+    state?: string;
+    pincode?: string;
+    bucket?: string;
+    dpd?: number;
+    overdueAmount?: number;
+    campaign?: string;
+    lat?: number | null;
+    lng?: number | null;
+  };
+  changedFields: string[];
+  idempotencyKey?: string | null;
+  isDeleted: boolean;
+}
+
+export interface FieldVisitExportJob {
+  id: string;
+  agencyId: string;
+  requestedBy: string;
+  requestedByName: string;
+  format: 'csv' | 'xlsx';
+  filtersJson: Record<string, unknown>;
+  filtersSummary: string;
+  rowCount: number;
+  status: 'processing' | 'ready' | 'failed';
+  storageKey: string | null;
+  fileName: string;
+  errorMessage: string | null;
+  expiresAt: string;
+  createdAt: string;
+}
+
+export interface FieldWorkSummary {
+  totalVisits: number;
+  visitsToday: number;
+  visitsThisWeek: number;
+  photoCoveragePct: number;
+  countsByStatus: Record<CustomerFieldStatus, number>;
+  visitsPerEmployee: { employeeId: string; employeeName: string; count: number }[];
 }

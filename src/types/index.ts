@@ -586,3 +586,101 @@ export interface ManualFormat {
   createdAt: string;
   updatedAt: string;
 }
+
+export type CustomerFieldStatus =
+  | 'CONTACTED'
+  | 'PROMISE_TO_PAY'
+  | 'PARTIAL_PAYMENT_MADE'
+  | 'PAID_IN_FULL'
+  | 'REFUSED'
+  | 'NOT_AVAILABLE'
+  | 'WRONG_ADDRESS'
+  | 'DISPUTE'
+  | 'OTHER';
+
+export interface FieldVisitListItem {
+  id: string;
+  agencyId: string;
+  employeeId: string;
+  employeeName: string;
+  customerId: string;
+  accountNumber: string;
+  customerName: string;
+  customerPhoneMasked: string;
+  campaignId: string | null;
+  campaignName: string;
+  visitedAt: string;
+  submittedAt: string;
+  updatedAt: string;
+  latitude: number | null;
+  longitude: number | null;
+  accuracyM: number | null;
+  locationUnavailable: boolean;
+  customerStatus: CustomerFieldStatus;
+  customerStatusReason: string | null;
+  feedbackPreview: string;
+  ptpDate: string | null;
+  ptpAmount: number | null;
+  hasPhoto: boolean;
+  photoThumbnailUrl: string | null;
+  changedFields: string[];
+}
+
+export interface FieldVisitDetailUpdate {
+  id: string;
+  visitId: string;
+  fieldName: string;
+  oldValue: string;
+  newValue: string;
+  createdAt: string;
+}
+
+export interface FieldVisitDetail extends FieldVisitListItem {
+  feedbackNotes: string;
+  photoUrl: string | null;
+  customerSnapshot: {
+    customerName: string;
+    accountNumber: string;
+    phone: string;
+    altPhone?: string;
+    address?: string;
+    city?: string;
+    state?: string;
+    pincode?: string;
+    bucket?: string;
+    dpd?: number;
+    overdueAmount?: number;
+    campaign?: string;
+    lat?: number | null;
+    lng?: number | null;
+  };
+  detailUpdates: FieldVisitDetailUpdate[];
+  distanceFromCustomerM: number | null;
+  distanceAlert: boolean;
+  history: FieldVisitListItem[];
+}
+
+export interface FieldWorkSummary {
+  totalVisits: number;
+  visitsToday: number;
+  visitsThisWeek: number;
+  photoCoveragePct: number;
+  countsByStatus: Record<CustomerFieldStatus, number>;
+  visitsPerEmployee: { employeeId: string; employeeName: string; count: number }[];
+}
+
+export interface FieldVisitExportJob {
+  id: string;
+  agencyId: string;
+  requestedBy: string;
+  requestedByName: string;
+  format: 'csv' | 'xlsx';
+  filtersSummary: string;
+  rowCount: number;
+  status: 'processing' | 'ready' | 'failed';
+  fileName: string;
+  errorMessage: string | null;
+  expiresAt: string;
+  createdAt: string;
+  downloadUrl?: string | null;
+}

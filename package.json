@@ -18,6 +18,7 @@
     "db:reset:fresh": "tsx scripts/db-reset-fresh.ts",
     "db:seed:fresh": "tsx scripts/db-seed-fresh.ts",
     "db:seed:portfolio": "tsx scripts/seed-portfolio.ts",
+    "db:seed:fieldwork": "tsx scripts/seed-field-work.ts",
     "test": "vitest run",
     "test:e2e": "playwright test"
   },
@@ -28,6 +29,7 @@
     "clsx": "^2.1.1",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
+    "exceljs": "^4.4.0",
     "express": "^4.21.2",
     "express-rate-limit": "^7.5.0",
     "framer-motion": "^11.15.0",
