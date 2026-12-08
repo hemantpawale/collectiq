@@ -40,8 +40,8 @@ export function Sidebar() {
     path === '/' ? location.pathname === '/' : location.pathname.startsWith(path);
 
   const navContent = (isMobile = false) => (
-    <div className="flex h-full flex-col bg-sidebar text-sidebar-fg">
-      <div className="flex h-16 items-center justify-between border-b border-sidebar-line px-4">
+    <div className="flex h-full min-h-0 flex-col bg-sidebar text-sidebar-fg">
+      <div className="flex h-16 shrink-0 items-center justify-between border-b border-sidebar-line px-4">
         <Link to="/" className="flex items-center" onClick={() => setMobileDrawerOpen(false)}>
           {!sidebarCollapsed || isMobile ? (
             <img
@@ -69,7 +69,7 @@ export function Sidebar() {
         )}
       </div>
 
-      <nav aria-label="Main navigation" className="no-scrollbar flex-1 space-y-5 overflow-y-auto px-[14px] py-[20px]">
+      <nav aria-label="Main navigation" className="no-scrollbar min-h-0 flex-1 space-y-5 overflow-y-auto px-[14px] py-[20px]">
         {NAV_GROUPS.map((group) => (
           <div key={group.title}>
             {(!sidebarCollapsed || isMobile) && (
@@ -208,11 +208,11 @@ export function Sidebar() {
     <>
       <aside
         className={cn(
-          'hidden shrink-0 border-r border-sidebar-line bg-sidebar transition-all duration-200 md:block',
+          'hidden h-full shrink-0 border-r border-sidebar-line bg-sidebar transition-all duration-200 md:block',
           sidebarCollapsed ? 'w-[72px]' : 'w-[248px]',
         )}
       >
-        <div className="sticky top-0 h-screen">{navContent(false)}</div>
+        <div className="h-full">{navContent(false)}</div>
       </aside>
 
       {mobileDrawerOpen && (
