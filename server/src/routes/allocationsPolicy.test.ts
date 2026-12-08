@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { mockDb } from '../data/mockDb.ts';
 import { JWT_SECRET } from '../middleware/auth.ts';
+import { getAccountAllocationDate, getPortfolioAllocationStats } from '../services/allocationPolicy.ts';
 import allocationsApiRoutes from './allocationsApi.ts';
 
 function signToken(payload: {
@@ -344,5 +345,91 @@ describe('Allocations RBAC, 6-Month Rolling Window, Grants & Audit Policy', () =
     });
     expect(restoreRes.status).toBe(200);
     expect(mockDb.accounts.find((a) => a.id === 'acc-cur-a')?.deletedAt).toBeNull();
+  });
+
+  it('normalizes timezone-sensitive ISO allocation dates in Asia/Kolkata (IST)', () => {
+    const baseAcc = { ...mockDb.accounts[0] };
+    expect(getAccountAllocationDate({ ...baseAcc, allocationDate: '2026-11-30T20:00:00.000Z' })).toBe('2026-12-01');
+    expect(getAccountAllocationDate({ ...baseAcc, allocationDate: '2026-12-31T18:29:00.000Z' })).toBe('2026-12-31');
+    expect(getAccountAllocationDate({ ...baseAcc, allocationDate: '2026-12-31T18:30:00.000Z' })).toBe('2027-01-01');
+  });
+
+  it('reports unallocated pool stats for Employee when portfolio has 0 assigned accounts and returns assigned row once allocated', async () => {
+    const pf = {
+      id: 'pf-testing-data',
+      agencyId: 'ag-a',
+      name: 'Testing Data',
+      code: 'TESTDATA',
+      productType: 'Personal Loan',
+      bucket: '0-30',
+      minOverdueAmount: 0,
+      maxOverdueAmount: 1000000,
+      minLoanAmount: 0,
+      maxLoanAmount: 5000000,
+      allocationFrom: curMonthDate,
+      allocationTo: curMonthDate,
+      status: 'Active' as const,
+      createdBy: 'u-ag-a',
+      createdAt: curMonthDate,
+      updatedAt: curMonthDate,
+    };
+    mockDb.portfolios = [pf];
+    mockDb.accounts = [
+      {
+        ...mockDb.accounts[0],
+        id: 'acc-td-1',
+        portfolioId: 'pf-testing-data',
+        campaign: 'Testing Data',
+        agentId: '',
+        agentName: '',
+        allocationDate: curMonthDate,
+      },
+      {
+        ...mockDb.accounts[0],
+        id: 'acc-td-2',
+        accountNumber: 'ACC-TD-2',
+        portfolioId: 'pf-testing-data',
+        campaign: 'Testing Data',
+        agentId: '',
+        agentName: '',
+        allocationDate: curMonthDate,
+      },
+    ];
+
+    expect(getPortfolioAllocationStats(pf)).toMatchObject({
+      accountCount: 2,
+      allocatedCount: 0,
+      unallocatedCount: 2,
+    });
+
+    const empTok = signToken({ sub: 'u-emp', email: 'emp@demo.com', role: 'Employee', name: 'Employee A', agencyId: 'ag-a' });
+    const emptyRes = await fetch(`${baseUrl}/api/allocations?portfolioId=pf-testing-data`, {
+      headers: { Authorization: `Bearer ${empTok}` },
+    });
+    expect(emptyRes.status).toBe(200);
+    const emptyJson = await emptyRes.json();
+    expect(emptyJson.items).toHaveLength(0);
+    expect(emptyJson.portfolioStats).toEqual({
+      totalInPortfolio: 2,
+      allocatedInPortfolio: 0,
+      unallocatedInPortfolio: 2,
+    });
+
+    // Now assign 1 account to Employee A
+    mockDb.accounts[0].agentId = 'u-emp';
+    mockDb.accounts[0].agentName = 'Employee A';
+    expect(getPortfolioAllocationStats(pf)).toMatchObject({
+      accountCount: 2,
+      allocatedCount: 1,
+      unallocatedCount: 1,
+    });
+
+    const assignedRes = await fetch(`${baseUrl}/api/allocations?portfolioId=pf-testing-data`, {
+      headers: { Authorization: `Bearer ${empTok}` },
+    });
+    expect(assignedRes.status).toBe(200);
+    const assignedJson = await assignedRes.json();
+    expect(assignedJson.items).toHaveLength(1);
+    expect(assignedJson.items[0].id).toBe('acc-td-1');
   });
 });

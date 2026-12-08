@@ -58,17 +58,43 @@ export function getRollingWindowBoundsIST(months: number): { dateFrom: string; d
   return { dateFrom: first, dateTo: last };
 }
 
+function normalizeDateToIst(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  if (/^\d{4}-\d{2}-\d{2}[T\s]/.test(trimmed)) {
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime())) {
+      return getIstDateStr(parsed);
+    }
+    return trimmed.slice(0, 10);
+  }
+  return null;
+}
+
 export function getAccountAllocationDate(acc: Account): string {
-  if (acc.allocationDate && /^\d{4}-\d{2}-\d{2}/.test(acc.allocationDate)) {
-    return acc.allocationDate.slice(0, 10);
-  }
-  if (acc.allocationFrom && /^\d{4}-\d{2}-\d{2}/.test(acc.allocationFrom)) {
-    return acc.allocationFrom.slice(0, 10);
-  }
-  if (acc.createdAt && /^\d{4}-\d{2}-\d{2}/.test(acc.createdAt)) {
-    return acc.createdAt.slice(0, 10);
-  }
-  return getIstDateStr();
+  return (
+    normalizeDateToIst(acc.allocationDate) ||
+    normalizeDateToIst(acc.allocationFrom) ||
+    normalizeDateToIst(acc.createdAt) ||
+    getIstDateStr()
+  );
+}
+
+export function getPortfolioAllocationStats(p: PortfolioConfig) {
+  const matching = mockDb.accounts.filter(
+    (a) =>
+      !a.deletedAt &&
+      (!p.agencyId || !a.agencyId || a.agencyId === p.agencyId) &&
+      (a.portfolioId === p.id || a.campaign === p.code || a.campaign === p.name),
+  );
+  const allocatedCount = matching.filter((a) => Boolean(a.agentId || a.fosId)).length;
+  return {
+    accountCount: matching.length,
+    allocatedCount,
+    unallocatedCount: matching.length - allocatedCount,
+    totalOverdue: matching.reduce((sum, a) => sum + a.overdueAmount, 0),
+  };
 }
 
 export function getActiveGrantsForActor(actor: PolicyActor): DataGrant[] {
@@ -451,6 +477,11 @@ export function queryScopedAllocations(
     expiryState: 'ACTIVE' | 'EXPIRING_SOON' | 'EXPIRED';
     daysLeft: number | null;
   } | null;
+  portfolioStats?: {
+    totalInPortfolio: number;
+    allocatedInPortfolio: number;
+    unallocatedInPortfolio: number;
+  };
 } {
   expireStaleGrantsAndRequests();
   const roleKey = resolvePolicyRole(actor.role);
@@ -671,6 +702,34 @@ export function queryScopedAllocations(
   const page = Math.min(totalPages, Math.max(1, filters.page || 1));
   const start = (page - 1) * pageSize;
 
+  const portfolioStats = selectedPf
+    ? (() => {
+        const s = getPortfolioAllocationStats(selectedPf);
+        return {
+          totalInPortfolio: s.accountCount,
+          allocatedInPortfolio: s.allocatedCount,
+          unallocatedInPortfolio: s.unallocatedCount,
+        };
+      })()
+    : (() => {
+        const scopedAccs = mockDb.accounts.filter((a) => {
+          if (a.deletedAt) return false;
+          if ((roleKey === 'AGENCY' || roleKey === 'EMPLOYEE') && actor.agencyId && a.agencyId !== actor.agencyId) {
+            return false;
+          }
+          if ((roleKey === 'ADMIN' || roleKey === 'SUPER_ADMIN') && filters.agencyId && a.agencyId !== filters.agencyId) {
+            return false;
+          }
+          return true;
+        });
+        const allocated = scopedAccs.filter((a) => Boolean(a.agentId || a.fosId)).length;
+        return {
+          totalInPortfolio: scopedAccs.length,
+          allocatedInPortfolio: allocated,
+          unallocatedInPortfolio: scopedAccs.length - allocated,
+        };
+      })();
+
   return {
     items: rows.slice(start, start + pageSize),
     total,
@@ -679,6 +738,7 @@ export function queryScopedAllocations(
     windowInfo,
     activeGrantsCount: activeGrants.length,
     portfolioExpired: Boolean(selectedPfExp?.isExpired),
+    portfolioStats,
     selectedPortfolio:
       selectedPf && selectedPfExp
         ? {

@@ -93,6 +93,19 @@ router.get('/allocations', authenticate, requireActiveSubscription, (req: Authed
   }
 
   const roleKey = resolvePolicyRole(actor.role);
+  if (process.env.NODE_ENV !== 'test') {
+    console.log(
+      JSON.stringify({
+        event: 'allocations_query',
+        portfolioId: typeof q.portfolioId === 'string' && q.portfolioId ? q.portfolioId : 'all',
+        userId: actor.sub,
+        role: roleKey,
+        dateFrom: result.windowInfo.effectiveFrom,
+        dateTo: result.windowInfo.effectiveTo,
+        rowCount: result.total,
+      }),
+    );
+  }
   const agents = mockDb.users
     .filter((u) => u.active && (roleKey === 'SUPER_ADMIN' || roleKey === 'ADMIN' || u.agencyId === actor.agencyId))
     .map((u) => ({ id: u.id, name: u.name, role: u.role, team: u.team }));
@@ -113,6 +126,7 @@ router.get('/allocations', authenticate, requireActiveSubscription, (req: Authed
     windowInfo: result.windowInfo,
     activeGrantsCount: result.activeGrantsCount,
     portfolioExpired: result.portfolioExpired,
+    portfolioStats: result.portfolioStats,
     selectedPortfolio: result.selectedPortfolio,
     permissions: {
       roleKey,

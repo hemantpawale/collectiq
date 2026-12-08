@@ -16,6 +16,7 @@ import {
   computePortfolioExpiryState,
   formatDdmmyyyy,
   getIstDateStr,
+  getPortfolioAllocationStats,
   recordAllocationAudit,
   resolvePolicyRole,
 } from '../services/allocationPolicy.ts';
@@ -30,9 +31,7 @@ function shuffleArray<T>(arr: T[]): T[] {
 }
 
 function enrichPortfolio(p: PortfolioConfig) {
-  const matching = mockDb.accounts.filter(
-    (a) => !a.deletedAt && (a.portfolioId === p.id || a.campaign === p.code || a.campaign === p.name),
-  );
+  const stats = getPortfolioAllocationStats(p);
   const exp = computePortfolioExpiryState(p);
   return {
     ...p,
@@ -40,8 +39,10 @@ function enrichPortfolio(p: PortfolioConfig) {
     expiryState: exp.expiryState,
     daysLeft: exp.daysLeft,
     isExpired: exp.isExpired,
-    accountCount: matching.length,
-    totalOverdue: matching.reduce((sum, a) => sum + a.overdueAmount, 0),
+    accountCount: stats.accountCount,
+    allocatedCount: stats.allocatedCount,
+    unallocatedCount: stats.unallocatedCount,
+    totalOverdue: stats.totalOverdue,
   };
 }
 

@@ -23,6 +23,7 @@ import {
   UploadJob,
 } from '../types.ts';
 import { applyDataVisibilityToAccount, recordAuditLog } from '../utils/dataVisibility.ts';
+import { getPortfolioAllocationStats } from '../services/allocationPolicy.ts';
 
 function getAgencyScope(req: AuthedRequest): string | null {
   return req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
@@ -858,16 +859,15 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
     const pageSize = Math.min(200, Math.max(5, Number(req.query.pageSize) || 25));
 
     const enriched = mockDb.portfolios
-      .filter((p) => !agencyId || (p.agencyId || 'ag-1') === agencyId)
+      .filter((p) => !p.deletedAt && (!agencyId || (p.agencyId || 'ag-1') === agencyId))
       .map((p) => {
-        const accs = mockDb.accounts.filter((a) => a.portfolioId === p.id || a.campaign === p.name);
-        const allocatedCount = accs.filter((a) => Boolean(a.agentId)).length;
+        const stats = getPortfolioAllocationStats(p);
         return {
           ...p,
-          accountCount: accs.length,
-          allocatedCount,
-          unallocatedCount: accs.length - allocatedCount,
-          totalOverdue: accs.reduce((s, a) => s + a.overdueAmount, 0),
+          accountCount: stats.accountCount,
+          allocatedCount: stats.allocatedCount,
+          unallocatedCount: stats.unallocatedCount,
+          totalOverdue: stats.totalOverdue,
         };
       })
       .filter((p) => {

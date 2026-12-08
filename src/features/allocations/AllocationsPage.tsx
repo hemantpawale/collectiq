@@ -67,6 +67,11 @@ interface AllocationsResponse {
   };
   activeGrantsCount: number;
   portfolioExpired?: boolean;
+  portfolioStats?: {
+    totalInPortfolio: number;
+    allocatedInPortfolio: number;
+    unallocatedInPortfolio: number;
+  };
   selectedPortfolio?: {
     id: string;
     name: string;
@@ -295,6 +300,10 @@ export function AllocationsPage() {
     }
     if (allocationTo < allocationFrom) {
       addToast({ title: 'To Date must be on or after From Date', variant: 'error' });
+      return;
+    }
+    if (queueOpened && page === 1) {
+      void load();
       return;
     }
     setPage(1);
@@ -659,11 +668,16 @@ export function AllocationsPage() {
           {errorMsg && (
             <Card className="flex flex-wrap items-center justify-between gap-2 border-warning/40 bg-warning-soft p-3 text-xs text-warning-fg">
               <span>{errorMsg}</span>
-              {(roleKey === 'AGENCY' || roleKey === 'ADMIN') && (
-                <Button size="sm" variant="outline" onClick={() => setRequestOldOpen(true)}>
-                  Request Older Data
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="outline" onClick={() => void load()}>
+                  Retry
                 </Button>
-              )}
+                {(roleKey === 'AGENCY' || roleKey === 'ADMIN') && (
+                  <Button size="sm" variant="outline" onClick={() => setRequestOldOpen(true)}>
+                    Request Older Data
+                  </Button>
+                )}
+              </div>
             </Card>
           )}
 
@@ -780,9 +794,25 @@ export function AllocationsPage() {
             ) : isMobileApp ? (
               <div className="space-y-3">
                 {(data?.items || []).length === 0 ? (
-                  <p className="py-6 text-center text-xs text-text-muted">
-                    No allocations match the current filters.
-                  </p>
+                  <div className="rounded-xl border border-border bg-bg-muted/30 px-4 py-6 text-center text-xs text-text-muted">
+                    {errorMsg ? (
+                      <div className="space-y-2">
+                        <p className="font-medium text-danger-fg">{errorMsg}</p>
+                        <Button size="sm" variant="outline" onClick={() => void load()}>Retry</Button>
+                      </div>
+                    ) : roleKey === 'EMPLOYEE' ? (
+                      <div className="space-y-1">
+                        <p className="font-semibold text-text">No accounts allocated to you for this portfolio in the selected date range.</p>
+                        {(data?.portfolioStats?.unallocatedInPortfolio ?? 0) > 0 && (
+                          <p>
+                            {data?.portfolioStats?.unallocatedInPortfolio} account(s) are currently in the unallocated pool. Ask your Agency Admin to assign accounts via Transfer Accounts or Random Allocation.
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <p>No allocations match the current filters.</p>
+                    )}
+                  </div>
                 ) : (
                   (data?.items || []).map((acc) => (
                     <div
@@ -861,7 +891,34 @@ export function AllocationsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border bg-bg-surface">
-                    {(data?.items || []).map((acc) => (
+                    {(data?.items || []).length === 0 ? (
+                      <tr>
+                        <td colSpan={10} className="px-4 py-10 text-center text-xs text-text-muted">
+                          {errorMsg ? (
+                            <div className="space-y-2">
+                              <p className="font-medium text-danger-fg">{errorMsg}</p>
+                              <Button size="sm" variant="outline" onClick={() => void load()}>
+                                Retry
+                              </Button>
+                            </div>
+                          ) : roleKey === 'EMPLOYEE' ? (
+                            <div className="mx-auto max-w-lg space-y-1">
+                              <p className="font-semibold text-text">
+                                No accounts allocated to you for this portfolio in the selected date range.
+                              </p>
+                              {(data?.portfolioStats?.unallocatedInPortfolio ?? 0) > 0 && (
+                                <p>
+                                  <strong>{data?.portfolioStats?.unallocatedInPortfolio}</strong> account(s) are currently in the unallocated pool. Ask your Agency Admin to assign accounts via Portfolio Settings → Random Allocation or Transfer Accounts.
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <p>No allocations match the selected portfolio, date range, and filters.</p>
+                          )}
+                        </td>
+                      </tr>
+                    ) : (
+                      (data?.items || []).map((acc) => (
                       <tr key={acc.id} className="hover:bg-bg-muted/40">
                         {canModify && (
                           <td className="px-3 py-2.5">
@@ -955,7 +1012,7 @@ export function AllocationsPage() {
                           </div>
                         </td>
                       </tr>
-                    ))}
+                    )))}
                   </tbody>
                 </table>
               </div>
