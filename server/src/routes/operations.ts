@@ -2194,7 +2194,7 @@ router.post('/admin/assigned-numbers', authenticate, requireRole('Super Admin'),
     return;
   }
 
-  let assignedUserId: string | null = parsed.data.assignedUserId || null;
+  const assignedUserId: string | null = parsed.data.assignedUserId || null;
   if (assignedUserId) {
     const targetUser = mockDb.users.find((u) => u.id === assignedUserId);
     if (!targetUser || targetUser.agencyId !== agency.id) {

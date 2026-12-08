@@ -20,18 +20,34 @@ export function ModalShell({
   maxWidth?: string;
   children: React.ReactNode;
 }) {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
+  const headingId = `modal-title-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
   return (
     <div
       role="dialog"
       aria-modal="true"
+      aria-labelledby={headingId}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
     >
       <div className={`max-h-[90vh] w-full ${maxWidth} overflow-y-auto rounded-2xl border border-border bg-bg-surface p-5 text-text shadow-2xl`}>
         <div className="mb-4 flex items-center justify-between border-b border-border pb-3">
-          <h3 className="text-base font-bold text-text">{title}</h3>
-          <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1 text-text-muted hover:bg-bg-muted">
-            <X className="h-4 w-4" />
+          <h3 id={headingId} className="text-base font-bold text-text">{title}</h3>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close dialog"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-text-muted hover:bg-bg-muted focus-visible:outline-2 focus-visible:outline-primary"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
         {children}

@@ -52,7 +52,7 @@ export function createPortfolioRouter(io: SocketIOServer): Router {
   router.get('/', authenticate, (req: AuthedRequest, res) => {
     const roleKey = resolvePolicyRole(req.user?.role);
     const userAgencyId = roleKey === 'SUPER_ADMIN' || roleKey === 'ADMIN' ? null : (req.user?.agencyId || 'ag-1');
-    let visiblePortfolios = !userAgencyId
+    const visiblePortfolios = !userAgencyId
       ? mockDb.portfolios.filter((p) => !p.deletedAt)
       : mockDb.portfolios.filter((p) => !p.deletedAt && (p.agencyId || 'ag-1') === userAgencyId);
 
