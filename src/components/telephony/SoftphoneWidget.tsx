@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import QRCode from 'qrcode';
 import {
+  Check,
+  Copy,
   Grid3X3,
   Lock,
   Mic,
@@ -11,6 +14,7 @@ import {
   PhoneIncoming,
   PhoneOff,
   Play,
+  QrCode,
   Signal,
   Volume2,
   X,
@@ -70,6 +74,7 @@ export function SoftphoneWidget() {
     activeCall,
     incomingCall,
     wrapUpCall,
+    deviceSimHandoff,
     callerId,
     assignedMobileNumber,
     canEditCallerId,
@@ -88,6 +93,7 @@ export function SoftphoneWidget() {
     setActiveCall,
     setIncomingCall,
     setWrapUpCall,
+    setDeviceSimHandoff,
     setMuted,
     setOnHold,
     setCallStatusOverride,
@@ -119,6 +125,26 @@ export function SoftphoneWidget() {
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastEndpointRef = useRef<{ username: string; password: string } | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [copiedSim, setCopiedSim] = useState(false);
+
+  useEffect(() => {
+    if (!deviceSimHandoff?.telUri) {
+      setQrDataUrl(null);
+      return;
+    }
+    let cancelled = false;
+    void QRCode.toDataURL(deviceSimHandoff.telUri, { width: 168, margin: 1 })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrDataUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [deviceSimHandoff]);
 
   const refreshAudioDevices = useCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -1016,6 +1042,76 @@ export function SoftphoneWidget() {
                 <Button variant="danger" className="w-full" onClick={() => void hangupActiveCall()}>
                   <PhoneOff className="h-4 w-4" />
                   Hang Up
+                </Button>
+              </div>
+            ) : deviceSimHandoff ? (
+              /* Desktop Device SIM Handoff Card (QR + Copy + Optional tel:) */
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <Badge variant="success">Device SIM (₹0 VoBiz Credits)</Badge>
+                  <button
+                    type="button"
+                    onClick={() => setDeviceSimHandoff(null)}
+                    className="text-text-muted hover:text-text"
+                    aria-label="Close SIM handoff"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="rounded-xl border border-border bg-bg p-3 text-center space-y-2">
+                  <p className="text-[11px] font-medium text-text-muted">
+                    Scan with your phone camera to dial via your SIM (no Bluetooth or Phone Link needed)
+                  </p>
+                  {qrDataUrl ? (
+                    <img
+                      src={qrDataUrl}
+                      alt={`QR to dial ${deviceSimHandoff.phone}`}
+                      className="mx-auto h-36 w-36 rounded-lg border border-border bg-white p-1.5"
+                    />
+                  ) : (
+                    <div className="mx-auto flex h-36 w-36 items-center justify-center rounded-lg border border-border bg-bg-surface">
+                      <QrCode className="h-8 w-8 text-text-muted" />
+                    </div>
+                  )}
+                  <p className="font-mono text-sm font-bold text-text">{deviceSimHandoff.phone}</p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(deviceSimHandoff.phone);
+                      setCopiedSim(true);
+                      setTimeout(() => setCopiedSim(false), 1800);
+                    }}
+                  >
+                    {copiedSim ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedSim ? 'Copied' : 'Copy Number'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      window.location.href = deviceSimHandoff.telUri;
+                    }}
+                  >
+                    <Phone className="h-3.5 w-3.5" /> Open PC Dialer
+                  </Button>
+                </div>
+
+                <Button
+                  className="w-full"
+                  size="sm"
+                  onClick={() => {
+                    const call = deviceSimHandoff.call;
+                    setDeviceSimHandoff(null);
+                    setWrapUpCall(call);
+                    setCallStatusOverride('Wrap-up');
+                  }}
+                >
+                  Log Call Outcome / Disposition
                 </Button>
               </div>
             ) : (

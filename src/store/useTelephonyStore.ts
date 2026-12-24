@@ -73,6 +73,7 @@ interface TelephonyState {
   activeCall: TelephonyCall | null;
   incomingCall: TelephonyCall | null;
   wrapUpCall: TelephonyCall | null;
+  deviceSimHandoff: { telUri: string; phone: string; call: TelephonyCall } | null;
   callerId: string;
   assignedMobileNumber: string | null;
   canEditCallerId: boolean;
@@ -104,6 +105,7 @@ interface TelephonyState {
   setActiveCall: (call: TelephonyCall | null) => void;
   setIncomingCall: (call: TelephonyCall | null) => void;
   setWrapUpCall: (call: TelephonyCall | null) => void;
+  setDeviceSimHandoff: (handoff: { telUri: string; phone: string; call: TelephonyCall } | null) => void;
   setMuted: (m: boolean) => void;
   setOnHold: (h: boolean) => void;
   setCallStatusOverride: (s: TelephonyState['callStatusOverride']) => void;
@@ -142,6 +144,7 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
   activeCall: null,
   incomingCall: null,
   wrapUpCall: null,
+  deviceSimHandoff: null,
   callerId: '',
   assignedMobileNumber: null,
   canEditCallerId: true,
@@ -218,6 +221,7 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
   setActiveCall: (activeCall) => set({ activeCall }),
   setIncomingCall: (incomingCall) => set({ incomingCall }),
   setWrapUpCall: (wrapUpCall) => set({ wrapUpCall }),
+  setDeviceSimHandoff: (deviceSimHandoff) => set({ deviceSimHandoff }),
   setMuted: (muted) => {
     muteWebRtcCall(muted);
     set({ muted });
@@ -243,14 +247,26 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
             ...(accountId ? { accountId, contactType } : { to }),
           }),
         });
-        if (typeof window !== 'undefined' && res.telUri) {
+        const isMobileBrowser =
+          typeof window !== 'undefined' &&
+          (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth < 768);
+        if (isMobileBrowser && res.telUri) {
           window.location.href = res.telUri;
+          set({
+            wrapUpCall: res.call,
+            softphoneOpen: true,
+            callStatusOverride: 'Wrap-up',
+          });
+        } else {
+          set({
+            deviceSimHandoff: {
+              telUri: res.telUri,
+              phone: res.call.to,
+              call: res.call,
+            },
+            softphoneOpen: true,
+          });
         }
-        set({
-          wrapUpCall: res.call,
-          softphoneOpen: true,
-          callStatusOverride: 'Wrap-up',
-        });
         return;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to start Device SIM call';
