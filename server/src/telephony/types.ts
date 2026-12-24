@@ -98,6 +98,17 @@ export interface TelephonyCallRecord {
   conferenceRoom?: string;
   supervisorMode?: 'none' | 'listen' | 'whisper' | 'barge';
   mosScore?: number;
+  idempotencyKey?: string;
+  providerRoute?: 'vobiz' | 'jiobusiness_sip';
+  lenderId?: string;
+  callPurpose?: 'collections' | 'reminder' | 'regulated_1600' | 'service' | 'test';
+  legType?: 'outbound_ai' | 'human_transfer' | 'inbound_forwarded' | 'outbound_agent';
+  providerReportedCallerId?: string;
+  callerIdVerified?: boolean;
+  telecomCostInr?: number | null;
+  aiVoiceCostInr?: number | null;
+  transferCostInr?: number | null;
+  costSource?: 'provider_actual' | 'estimate' | 'unavailable';
 }
 
 export interface SipEndpoint {

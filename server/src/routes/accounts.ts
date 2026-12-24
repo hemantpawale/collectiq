@@ -12,18 +12,64 @@ import {
 } from '../middleware/auth.ts';
 import { filterAccounts } from './dashboard.ts';
 import { DispositionCode, Role } from '../types.ts';
-import { applyDataVisibilityToAccount, isPortfolioArchived, recordAuditLog } from '../utils/dataVisibility.ts';
+import { applyDataVisibilityToAccount, getEffectiveCallingPermissions, recordAuditLog } from '../utils/dataVisibility.ts';
+import { isAccountAssignedToEmployee, resolveCanonicalRole } from '../services/rbacPolicy.ts';
 
 const router = Router();
 
 function findAccount(idOrNumber: unknown) {
   const clean = sanitizeString(idOrNumber);
-  return mockDb.accounts.find((a) => a.id === clean || a.accountNumber === clean);
+  return mockDb.accounts.find((a) => !a.deletedAt && (a.id === clean || a.accountNumber === clean));
+}
+
+function getAssignableAgentsForAgency(agencyId?: string | null) {
+  const users = mockDb.users.filter(
+    (u) =>
+      u.active &&
+      u.role !== 'Super Admin' &&
+      (!agencyId || u.agencyId === agencyId),
+  );
+  if (users.length > 0) {
+    return users.map((u) => ({ id: u.id, name: u.name, team: u.team }));
+  }
+  return mockDb.agents
+    .filter((a) => !agencyId || (a.agencyId || 'ag-1') === agencyId)
+    .map((a) => ({ id: a.id, name: a.name, team: a.team }));
+}
+
+function getAssignableFosForAgency(agencyId?: string | null) {
+  const fosUsers = mockDb.users.filter(
+    (u) => u.active && u.role === 'FOS' && (!agencyId || u.agencyId === agencyId),
+  );
+  if (fosUsers.length > 0) {
+    return fosUsers.map((u) => ({ id: u.id, name: u.name, zone: u.team }));
+  }
+  return mockDb.fos.map((f) => ({ id: f.id, name: f.name, zone: f.zone }));
 }
 
 function buildAccountDetail(account: (typeof mockDb.accounts)[number], role?: Role) {
+  const visibleAccount = applyDataVisibilityToAccount(account, role);
+  const agencyAgents = getAssignableAgentsForAgency(account.agencyId);
+  const agencyFos = getAssignableFosForAgency(account.agencyId);
+  // Synchronize agentId / fosId with authoritative user IDs when legacy agp- or name-only matches exist
+  if (visibleAccount.agentId && !agencyAgents.some((a) => a.id === visibleAccount.agentId)) {
+    const matched = agencyAgents.find(
+      (a) =>
+        `agp-${a.id}` === visibleAccount.agentId ||
+        (visibleAccount.agentName && a.name === visibleAccount.agentName),
+    );
+    if (matched) {
+      visibleAccount.agentId = matched.id;
+      visibleAccount.agentName = matched.name;
+    }
+  } else if (!visibleAccount.agentId && visibleAccount.agentName && visibleAccount.agentName !== 'Unassigned') {
+    const matched = agencyAgents.find((a) => a.name === visibleAccount.agentName);
+    if (matched) visibleAccount.agentId = matched.id;
+  }
+
   return {
-    account: applyDataVisibilityToAccount(account, role),
+    account: visibleAccount,
+    callingPermissions: getEffectiveCallingPermissions(role),
     history: mockDb.history.filter((h) => h.accountNumber === account.accountNumber),
     payments: mockDb.payments.filter((p) => p.accountNumber === account.accountNumber),
     notes: mockDb.notes.filter((n) => n.accountId === account.id),
@@ -31,21 +77,25 @@ function buildAccountDetail(account: (typeof mockDb.accounts)[number], role?: Ro
     ptpHistory: mockDb.ptpHistory.filter((p) => p.accountId === account.id),
     allocationHistory: mockDb.allocations.filter((al) => al.accountId === account.id),
     documents: mockDb.documents.filter((d) => d.accountId === account.id),
-    agents: mockDb.agents.map((a) => ({ id: a.id, name: a.name, team: a.team })),
-    fos: mockDb.fos.map((f) => ({ id: f.id, name: f.name, zone: f.zone })),
+    agents: agencyAgents,
+    fos: agencyFos,
   };
+}
+
+function canCallerAccessAccount(req: AuthedRequest, account: (typeof mockDb.accounts)[number]): boolean {
+  const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
+  if (userAgencyId && (account.agencyId || 'ag-1') !== userAgencyId) return false;
+  if (resolveCanonicalRole(req.user?.role) === 'EMPLOYEE') {
+    return isAccountAssignedToEmployee(account, req.user?.sub || '', req.user?.name || '');
+  }
+  return true;
 }
 
 router.get('/', authenticate, (req: AuthedRequest, res) => {
   const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
-  const isAgentRole =
-    req.user?.role === 'Agent' || req.user?.role === 'Employee' || req.user?.role === 'FOS';
-  const filtered = filterAccounts(req.query as Record<string, unknown>).filter((a) => {
-    if (isPortfolioArchived(a.portfolioId)) return false;
-    if (userAgencyId && (a.agencyId || 'ag-1') !== userAgencyId) return false;
-    if (isAgentRole && a.agentId && a.agentId !== req.user?.sub) return false;
-    return true;
-  });
+  const isEmployee = resolveCanonicalRole(req.user?.role) === 'EMPLOYEE';
+  const callerScope = isEmployee && req.user ? { userId: req.user.sub, userName: req.user.name || '' } : null;
+  const filtered = filterAccounts(req.query as Record<string, unknown>, userAgencyId, callerScope);
   const visible = filtered.map((a) => applyDataVisibilityToAccount(a, req.user?.role));
   const page = Math.max(1, Number(req.query.page) || 1);
   const pageSize = Math.min(500, Math.max(5, Number(req.query.pageSize) || 20));
@@ -60,16 +110,20 @@ router.get('/', authenticate, (req: AuthedRequest, res) => {
     page,
     pageSize,
     totalPages: Math.max(1, Math.ceil(total / pageSize)),
-    agents: mockDb.agents.map((a) => ({ id: a.id, name: a.name, team: a.team })),
-    fos: mockDb.fos.map((f) => ({ id: f.id, name: f.name, zone: f.zone })),
+    agents: getAssignableAgentsForAgency(userAgencyId),
+    fos: getAssignableFosForAgency(userAgencyId),
   });
 });
 
 router.get('/:id', authenticate, (req: AuthedRequest, res) => {
-  const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
   const account = findAccount(req.params.id);
+  const userAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
   if (!account || (userAgencyId && (account.agencyId || 'ag-1') !== userAgencyId)) {
     res.status(404).json({ error: 'Account not found' });
+    return;
+  }
+  if (!canCallerAccessAccount(req, account)) {
+    res.status(403).json({ error: 'Account is not allocated to your user account' });
     return;
   }
   res.json(buildAccountDetail(account, req.user?.role));
@@ -274,57 +328,100 @@ router.post('/:id/payment', authenticate, (req: AuthedRequest, res) => {
   res.json(buildAccountDetail(account, req.user?.role));
 });
 
-router.patch('/:id/assign', authenticate, (req: AuthedRequest, res) => {
-  const schema = z.object({ agentId: z.string().optional(), fosId: z.string().optional() });
+router.patch('/:id/assign', authenticate, requireRole('Super Admin', 'Agency Admin', 'Admin', 'Manager'), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    agentId: z.string().optional(),
+    fosId: z.string().optional(),
+    reason: z.string().max(300).optional(),
+  });
   const parsed = schema.safeParse(req.body);
   const account = findAccount(req.params.id);
   if (!account || !parsed.success) {
     res.status(400).json({ error: 'Invalid assignment payload' });
     return;
   }
+  const userAgencyId = getScopedAgencyId(req);
+  if (userAgencyId && (account.agencyId || 'ag-1') !== userAgencyId) {
+    res.status(403).json({ error: 'Cross-agency assignment denied' });
+    return;
+  }
   const actor = req.user?.name || 'System';
   const now = new Date().toISOString();
+  const prevAgentName = account.agentName || 'Unassigned';
+  const prevFosName = account.fosName || 'Unassigned';
 
-  if (parsed.data.agentId) {
-    const ag = mockDb.agents.find((a) => a.id === parsed.data.agentId);
-    if (ag) {
-      account.agentId = ag.id;
-      account.agentName = ag.name;
-      mockDb.allocations.unshift({
-        id: `alloc-${Date.now()}`,
-        accountId: account.id,
-        assignedTo: ag.name,
-        role: 'Agent',
-        assignedBy: actor,
-        assignedAt: now,
-      });
+  if (parsed.data.agentId !== undefined) {
+    if (parsed.data.agentId === '') {
+      account.agentId = '';
+      account.agentName = 'Unassigned';
+    } else {
+      const agencyAgents = getAssignableAgentsForAgency(account.agencyId);
+      const ag =
+        agencyAgents.find((a) => a.id === parsed.data.agentId || `agp-${a.id}` === parsed.data.agentId) ||
+        mockDb.agents.find((a) => a.id === parsed.data.agentId);
+      if (ag) {
+        account.agentId = ag.id;
+        account.agentName = ag.name;
+        mockDb.allocations.unshift({
+          id: `alloc-${Date.now()}`,
+          accountId: account.id,
+          assignedTo: ag.name,
+          role: 'Agent',
+          assignedBy: actor,
+          assignedAt: now,
+        });
+      }
     }
   }
-  if (parsed.data.fosId) {
-    const fos = mockDb.fos.find((f) => f.id === parsed.data.fosId);
-    if (fos) {
-      account.fosId = fos.id;
-      account.fosName = fos.name;
-      mockDb.allocations.unshift({
-        id: `alloc-${Date.now()}-f`,
-        accountId: account.id,
-        assignedTo: fos.name,
-        role: 'FOS',
-        assignedBy: actor,
-        assignedAt: now,
-      });
+  if (parsed.data.fosId !== undefined) {
+    if (parsed.data.fosId === '') {
+      account.fosId = '';
+      account.fosName = 'Unassigned';
+    } else {
+      const agencyFos = getAssignableFosForAgency(account.agencyId);
+      const fos =
+        agencyFos.find((f) => f.id === parsed.data.fosId) ||
+        mockDb.fos.find((f) => f.id === parsed.data.fosId);
+      if (fos) {
+        account.fosId = fos.id;
+        account.fosName = fos.name;
+        mockDb.allocations.unshift({
+          id: `alloc-${Date.now()}-f`,
+          accountId: account.id,
+          assignedTo: fos.name,
+          role: 'FOS',
+          assignedBy: actor,
+          assignedAt: now,
+        });
+      }
     }
   }
   mockDb.history.unshift({
     id: `his-${Date.now()}`,
+    agencyId: account.agencyId || 'ag-1',
     accountNumber: account.accountNumber,
     customerName: account.customerName,
     actor,
     actorRole: req.user?.role || 'Manager',
     type: 'Allocation',
-    summary: `Reassigned to Agent ${account.agentName} / FOS ${account.fosName}`,
+    summary: `Reassigned Agent (${prevAgentName} → ${account.agentName}) / FOS (${prevFosName} → ${account.fosName})${parsed.data.reason ? ` — ${sanitizeString(parsed.data.reason)}` : ''}`,
     timestamp: now,
   });
+  recordAuditLog({
+    userId: req.user?.sub || 'system',
+    userName: actor,
+    action: 'account_reassigned',
+    entity: 'account',
+    entityId: account.id,
+    detailsJson: {
+      previousAgent: prevAgentName,
+      newAgent: account.agentName,
+      previousFos: prevFosName,
+      newFos: account.fosName,
+      reason: parsed.data.reason || '',
+    },
+  });
+  saveDatabase();
   res.json(buildAccountDetail(account, req.user?.role));
 });
 

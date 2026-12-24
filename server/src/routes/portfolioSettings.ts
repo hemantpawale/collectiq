@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { Server as SocketIOServer } from 'socket.io';
+import * as XLSX from 'xlsx';
 import { z } from 'zod';
 import { mockDb } from '../data/mockDb.ts';
 import { saveDatabase } from '../data/persistence.ts';
@@ -27,6 +28,62 @@ import { getPortfolioAllocationStats } from '../services/allocationPolicy.ts';
 
 function getAgencyScope(req: AuthedRequest): string | null {
   return req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
+}
+
+function requireAgencyAdminOnly(req: AuthedRequest, res: import('express').Response, next: import('express').NextFunction): void {
+  if (!req.user) {
+    res.status(401).json({ error: 'Authentication required' });
+    return;
+  }
+  if (req.user.role !== 'Agency Admin' && req.user.role !== 'Admin') {
+    res.status(403).json({
+      error: 'Only Agency Admin / Admin can perform Shuffle or Transfer Account operations.',
+      code: 'AGENCY_ADMIN_ONLY',
+    });
+    return;
+  }
+  next();
+}
+
+function reassignAccountOpenWork(params: {
+  account: Account;
+  fromAgentId: string;
+  toAgentId: string;
+  toAgentName: string;
+}) {
+  const { account, fromAgentId, toAgentId, toAgentName } = params;
+  const nowIso = new Date().toISOString();
+  for (const t of mockDb.followUpTasks) {
+    if (
+      t.accountId === account.id &&
+      (t.status === 'Open' || t.status === 'Rescheduled') &&
+      (!fromAgentId || t.assignedToId === fromAgentId)
+    ) {
+      t.assignedToId = toAgentId;
+      t.assignedToName = toAgentName;
+      t.updatedAt = nowIso;
+    }
+  }
+  for (const r of mockDb.callbackReminders) {
+    if (
+      r.accountId === account.id &&
+      r.status !== 'completed' &&
+      r.status !== 'cancelled' &&
+      (!fromAgentId || r.employeeId === fromAgentId)
+    ) {
+      r.employeeId = toAgentId;
+    }
+  }
+  for (const q of mockDb.autoDialQueues) {
+    if (q.employeeId === fromAgentId && (q.status === 'running' || q.status === 'paused')) {
+      for (const item of q.items) {
+        if (item.accountId === account.id && item.status === 'pending') {
+          item.status = 'skipped';
+          item.skipReason = 'Account reassigned';
+        }
+      }
+    }
+  }
 }
 
 function normalizePhone10(raw: unknown): string {
@@ -298,7 +355,7 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
     isActive: z.boolean().default(true),
   });
 
-  router.post('/dp-codes', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {
+  router.post('/dp-codes', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
     const parsed = dpCodeSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid DP code payload', details: parsed.error.flatten() });
@@ -335,20 +392,29 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
     res.status(201).json({ dpCode: item });
   });
 
-  router.patch('/dp-codes/:id', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {
+  router.patch('/dp-codes/:id', authenticate, requireRole('Super Admin', 'Agency Admin', 'Admin'), (req: AuthedRequest, res) => {
     const item = mockDb.dpCodes.find((d) => d.id === req.params.id);
     if (!item) {
       res.status(404).json({ error: 'DP code not found' });
       return;
     }
+    const actorAgencyId = req.user?.role === 'Super Admin' ? null : (req.user?.agencyId || 'ag-1');
+    if (actorAgencyId && item.agencyId && item.agencyId !== actorAgencyId) {
+      res.status(403).json({ error: 'Cross-agency DP code edit denied' });
+      return;
+    }
+    if (actorAgencyId && (typeof req.body.isActive === 'boolean' || typeof req.body.code === 'string')) {
+      res.status(403).json({ error: 'Agency Admins can edit/rename labels only, not disable or change DP codes.' });
+      return;
+    }
     if (typeof req.body.label === 'string') item.label = sanitizeString(req.body.label);
-    if (typeof req.body.category === 'string') item.category = req.body.category;
+    if (typeof req.body.category === 'string' && !actorAgencyId) item.category = req.body.category;
     if (typeof req.body.color === 'string') item.color = req.body.color;
-    if (typeof req.body.requiresDate === 'boolean') item.requiresDate = req.body.requiresDate;
-    if (typeof req.body.requiresAmount === 'boolean') item.requiresAmount = req.body.requiresAmount;
-    if (typeof req.body.requiresRemark === 'boolean') item.requiresRemark = req.body.requiresRemark;
-    if (typeof req.body.isActive === 'boolean') item.isActive = req.body.isActive;
-    if (typeof req.body.sortOrder === 'number') item.sortOrder = req.body.sortOrder;
+    if (typeof req.body.requiresDate === 'boolean' && !actorAgencyId) item.requiresDate = req.body.requiresDate;
+    if (typeof req.body.requiresAmount === 'boolean' && !actorAgencyId) item.requiresAmount = req.body.requiresAmount;
+    if (typeof req.body.requiresRemark === 'boolean' && !actorAgencyId) item.requiresRemark = req.body.requiresRemark;
+    if (typeof req.body.isActive === 'boolean' && !actorAgencyId) item.isActive = req.body.isActive;
+    if (typeof req.body.sortOrder === 'number' && !actorAgencyId) item.sortOrder = req.body.sortOrder;
 
     recordAuditLog({
       userId: req.user?.sub || 'usr-0',
@@ -356,13 +422,13 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
       action: 'update',
       entity: 'dp_code',
       entityId: item.id,
-      detailsJson: { code: item.code },
+      detailsJson: { code: item.code, label: item.label },
     });
     saveDatabase();
     res.json({ dpCode: item });
   });
 
-  router.delete('/dp-codes/:id', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {
+  router.delete('/dp-codes/:id', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
     const idx = mockDb.dpCodes.findIndex((d) => d.id === req.params.id);
     if (idx === -1) {
       res.status(404).json({ error: 'DP code not found' });
@@ -371,19 +437,21 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
     const item = mockDb.dpCodes[idx];
     const usedInLogs =
       mockDb.callLogs.some((c) => c.disposition === item.code) ||
+      mockDb.followUpTasks.some((t) => t.dpCode === item.code || t.dpCodeId === item.id) ||
       mockDb.accounts.some((a) => a.disposition === item.code || a.dpCode === item.code);
     if (usedInLogs) {
       item.isActive = false;
+      item.retiredAt = new Date().toISOString();
       recordAuditLog({
         userId: req.user?.sub || 'usr-0',
         userName: req.user?.name,
-        action: 'soft_delete',
+        action: 'retire',
         entity: 'dp_code',
         entityId: item.id,
         detailsJson: { code: item.code },
       });
       saveDatabase();
-      res.json({ softDeleted: true, dpCode: item });
+      res.json({ retired: true, softDeleted: true, dpCode: item });
       return;
     }
     mockDb.dpCodes.splice(idx, 1);
@@ -409,7 +477,7 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
     res.json({ dpCodes: [...mockDb.dpCodes].sort((a, b) => a.sortOrder - b.sortOrder) });
   });
 
-  router.post('/dp-codes/import', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {
+  router.post('/dp-codes/import', authenticate, requireRole('Super Admin'), (req: AuthedRequest, res) => {
     const rows = Array.isArray(req.body.rows) ? req.body.rows : [];
     let imported = 0;
     let maxSort = mockDb.dpCodes.reduce((m, d) => Math.max(m, d.sortOrder), 0);
@@ -1164,7 +1232,58 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
     });
   }
 
-  router.post('/transfer/preview', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {
+  router.post('/parse-workbook', authenticate, requireRole('Super Admin', 'Agency Admin', 'Admin', 'Manager'), (req: AuthedRequest, res) => {
+    const fileBase64 = typeof req.body.fileBase64 === 'string' ? req.body.fileBase64 : '';
+    const sheetNameReq = sanitizeString(req.body.sheetName);
+    const headerRowIdx = Math.max(0, Number(req.body.headerRow || 1) - 1);
+    if (!fileBase64) {
+      res.status(400).json({ error: 'fileBase64 is required' });
+      return;
+    }
+    try {
+      const buf = Buffer.from(fileBase64, 'base64');
+      const wb = XLSX.read(buf, { type: 'buffer', raw: false, cellText: true, cellDates: true });
+      const sheetNames = wb.SheetNames || [];
+      const activeSheet = sheetNameReq && sheetNames.includes(sheetNameReq) ? sheetNameReq : sheetNames[0];
+      if (!activeSheet) {
+        res.status(400).json({ error: 'Workbook contains no sheets' });
+        return;
+      }
+      const rawMatrix = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[activeSheet], {
+        header: 1,
+        raw: false,
+        defval: '',
+      });
+      const headerRow = (rawMatrix[headerRowIdx] || []) as unknown[];
+      const seenHeaders = new Map<string, number>();
+      const headers = headerRow.map((h, i) => {
+        const base = String(h ?? '').trim() || `Column_${i + 1}`;
+        const count = (seenHeaders.get(base) || 0) + 1;
+        seenHeaders.set(base, count);
+        return count > 1 ? `${base}_${count}` : base;
+      });
+      const dataRows = rawMatrix.slice(headerRowIdx + 1).filter((r) => Array.isArray(r) && r.some((v) => String(v ?? '').trim() !== ''));
+      const objects = dataRows.map((r) => {
+        const obj: Record<string, string> = {};
+        headers.forEach((h, i) => {
+          obj[h] = String((r as unknown[])[i] ?? '');
+        });
+        return obj;
+      });
+      res.json({
+        sheetNames,
+        activeSheet,
+        headers,
+        totalRows: objects.length,
+        sampleRows: objects.slice(0, 5),
+        rows: objects,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to parse workbook' });
+    }
+  });
+
+  router.post('/transfer/preview', authenticate, requireAgencyAdminOnly, (req: AuthedRequest, res) => {
     const matched = filterTransferAccounts(req.body || {}, getAgencyScope(req));
     res.json({
       count: matched.length,
@@ -1172,15 +1291,17 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
     });
   });
 
-  router.post('/transfer', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {
+  router.post('/transfer', authenticate, requireAgencyAdminOnly, (req: AuthedRequest, res) => {
     const agencyId = getAgencyScope(req);
     const matched = filterTransferAccounts(req.body || {}, agencyId);
     if (matched.length === 0) {
       res.status(400).json({ error: 'No matching accounts to transfer' });
       return;
     }
+    const sourceAgentId = String(req.body.sourceAgentId || '');
     const targetPortfolioId = String(req.body.targetPortfolioId || '');
     const targetAgentId = String(req.body.targetAgentId || '');
+    const reason = sanitizeString(req.body.reason || 'Agency transfer');
     const destPf = targetPortfolioId ? mockDb.portfolios.find((p) => p.id === targetPortfolioId) : undefined;
     const agents = getAssignableAgents(agencyId);
     const destAgent = targetAgentId ? agents.find((a) => a.id === targetAgentId) : undefined;
@@ -1188,12 +1309,24 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
       res.status(400).json({ error: 'Select a target portfolio and/or target agent' });
       return;
     }
+    if (sourceAgentId && targetAgentId && sourceAgentId === targetAgentId) {
+      res.status(400).json({ error: 'From Employee and To Employee must be distinct.' });
+      return;
+    }
+    if (destAgent) {
+      const destUser = mockDb.users.find((u) => u.id === destAgent.id);
+      if (destUser && !destUser.active) {
+        res.status(400).json({ error: 'Target employee is inactive.' });
+        return;
+      }
+    }
 
     const now = new Date().toISOString();
     const batchId = `batch-${Date.now()}`;
 
     const batch = withTransaction(() => {
       for (const acc of matched) {
+        const prevAgentId = acc.agentId;
         const entry: BatchAllocationHistoryEntry = {
           id: `bah-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           batchId,
@@ -1216,6 +1349,12 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
         } else if (destAgent) {
           acc.agentId = destAgent.id;
           acc.agentName = destAgent.name;
+          reassignAccountOpenWork({
+            account: acc,
+            fromAgentId: prevAgentId,
+            toAgentId: destAgent.id,
+            toAgentName: destAgent.name,
+          });
         }
         acc.allocationBatchId = batchId;
       }
@@ -1224,7 +1363,7 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
         portfolioId: destPf?.id || String(req.body.sourcePortfolioId || 'transfer'),
         agencyId,
         type: 'transfer',
-        paramsJson: req.body || {},
+        paramsJson: { ...(req.body || {}), reason },
         accountsCount: matched.length,
         status: 'completed',
         createdBy: req.user?.name || 'Admin',
@@ -1237,7 +1376,7 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
         action: 'transfer_accounts',
         entity: 'allocation_batch',
         entityId: batchId,
-        detailsJson: { count: matched.length },
+        detailsJson: { count: matched.length, reason, targetAgentId, sourceAgentId },
       });
       return createdBatch;
     });
@@ -1255,8 +1394,13 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
     const fixedCount = Math.max(1, Number(req.body.fixedCount) || 10);
     const weights = (req.body.weights || {}) as Record<string, number>;
 
+    const accountIdsFilter = Array.isArray(req.body.accountIds) && req.body.accountIds.length > 0
+      ? new Set(req.body.accountIds as string[])
+      : null;
+
     const pool = mockDb.accounts.filter((a) => {
       if (agencyId && (a.agencyId || 'ag-1') !== agencyId) return false;
+      if (accountIdsFilter && !accountIdsFilter.has(a.id) && !accountIdsFilter.has(a.accountNumber)) return false;
       if (portfolioId && a.portfolioId !== portfolioId) return false;
       const pf = mockDb.portfolios.find((p) => p.id === a.portfolioId);
       if (pf?.status === 'Archived') return false;
@@ -1393,27 +1537,37 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
   });
 
   // ── 3.9 SHUFFLE OR REVERT + BATCH UNDO ───────────────────────────────────
-  router.post('/shuffle/preview', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {
+  router.post('/shuffle/preview', authenticate, requireAgencyAdminOnly, (req: AuthedRequest, res) => {
     const agencyId = getAgencyScope(req);
     const portfolioId = String(req.body.portfolioId || '');
     const batchId = String(req.body.batchId || '');
     const bucket = String(req.body.bucket || '');
+    const dpCode = String(req.body.dpCode || '').toUpperCase();
+    const sourceAgentId = String(req.body.sourceAgentId || '');
+    const excludedIds = new Set(Array.isArray(req.body.excludedAccountIds) ? (req.body.excludedAccountIds as string[]) : []);
     const matched = mockDb.accounts.filter((a) => {
       if (agencyId && (a.agencyId || 'ag-1') !== agencyId) return false;
       if (!a.agentId) return false;
+      if (excludedIds.has(a.id)) return false;
+      if (a.status === 'Settled' || a.disposition === 'PAID' || (a.overdueAmount || 0) <= 0) return false;
       if (portfolioId && a.portfolioId !== portfolioId) return false;
       if (batchId && a.allocationBatchId !== batchId) return false;
       if (bucket && a.bucket !== bucket) return false;
+      if (sourceAgentId && a.agentId !== sourceAgentId) return false;
+      if (dpCode && a.disposition !== dpCode && a.dpCode !== dpCode) return false;
       return true;
     });
     res.json({ count: matched.length });
   });
 
-  router.post('/shuffle', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {
+  router.post('/shuffle', authenticate, requireAgencyAdminOnly, (req: AuthedRequest, res) => {
     const agencyId = getAgencyScope(req);
     const portfolioId = String(req.body.portfolioId || '');
     const batchIdFilter = String(req.body.batchId || '');
     const bucket = String(req.body.bucket || '');
+    const dpCode = String(req.body.dpCode || '').toUpperCase();
+    const sourceAgentId = String(req.body.sourceAgentId || '');
+    const excludedIds = new Set(Array.isArray(req.body.excludedAccountIds) ? (req.body.excludedAccountIds as string[]) : []);
     const agentIds = Array.isArray(req.body.agentIds) ? (req.body.agentIds as string[]) : [];
     const agents = getAssignableAgents(agencyId).filter((a) =>
       agentIds.length > 0 ? agentIds.includes(a.id) : true,
@@ -1423,16 +1577,27 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
       return;
     }
 
+    const skipped: Array<{ accountId: string; reason: string }> = [];
     const matched = mockDb.accounts.filter((a) => {
       if (agencyId && (a.agencyId || 'ag-1') !== agencyId) return false;
       if (!a.agentId) return false;
+      if (excludedIds.has(a.id)) {
+        skipped.push({ accountId: a.id, reason: 'Excluded by admin' });
+        return false;
+      }
+      if (a.status === 'Settled' || a.disposition === 'PAID' || (a.overdueAmount || 0) <= 0) {
+        skipped.push({ accountId: a.id, reason: 'Paid/settled account skipped' });
+        return false;
+      }
       if (portfolioId && a.portfolioId !== portfolioId) return false;
       if (batchIdFilter && a.allocationBatchId !== batchIdFilter) return false;
       if (bucket && a.bucket !== bucket) return false;
+      if (sourceAgentId && a.agentId !== sourceAgentId) return false;
+      if (dpCode && a.disposition !== dpCode && a.dpCode !== dpCode) return false;
       return true;
     });
     if (matched.length === 0) {
-      res.status(400).json({ error: 'No allocated accounts match the filter' });
+      res.status(400).json({ error: 'No eligible allocated accounts match the filter', skipped });
       return;
     }
 
@@ -1442,7 +1607,11 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
 
     const batch = withTransaction(() => {
       shuffled.forEach((acc, idx) => {
-        const target = agents[idx % agents.length];
+        const prevAgentId = acc.agentId;
+        let target = agents[idx % agents.length];
+        if (target.id === prevAgentId && agents.length > 1) {
+          target = agents[(idx + 1) % agents.length];
+        }
         mockDb.batchAllocationHistory.unshift({
           id: `bah-${Date.now()}-${idx}`,
           batchId,
@@ -1457,13 +1626,19 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
         acc.agentId = target.id;
         acc.agentName = target.name;
         acc.allocationBatchId = batchId;
+        reassignAccountOpenWork({
+          account: acc,
+          fromAgentId: prevAgentId,
+          toAgentId: target.id,
+          toAgentName: target.name,
+        });
       });
       const createdBatch: AllocationBatch = {
         id: batchId,
         portfolioId: portfolioId || 'all',
         agencyId,
         type: 'shuffle',
-        paramsJson: { bucket, agentCount: agents.length },
+        paramsJson: { bucket, dpCode, agentCount: agents.length },
         accountsCount: shuffled.length,
         status: 'completed',
         createdBy: req.user?.name || 'Admin',
@@ -1476,13 +1651,98 @@ export function createPortfolioSettingsRouter(io: SocketIOServer): Router {
         action: 'shuffle_allocation',
         entity: 'allocation_batch',
         entityId: batchId,
-        detailsJson: { accountsCount: shuffled.length },
+        detailsJson: { accountsCount: shuffled.length, dpCode },
       });
       return createdBatch;
     });
 
     io.emit('accounts:allocated', { type: 'shuffle', batchId, count: shuffled.length });
-    res.status(201).json({ batch, count: shuffled.length });
+    res.status(201).json({ batch, count: shuffled.length, skipped });
+  });
+
+  router.get('/shuffle-schedules', authenticate, requireAgencyAdminOnly, (req: AuthedRequest, res) => {
+    const agencyId = getAgencyScope(req);
+    const jobs = mockDb.scheduledShuffleJobs.filter((j) => !agencyId || j.agencyId === agencyId);
+    res.json({ schedules: jobs });
+  });
+
+  router.post('/shuffle-schedules', authenticate, requireAgencyAdminOnly, (req: AuthedRequest, res) => {
+    const agencyId = getAgencyScope(req) || 'ag-1';
+    const now = new Date();
+    const intervalMinutes = Math.max(5, Number(req.body.intervalMinutes || 60));
+    const job = {
+      id: `shf-${Date.now()}`,
+      agencyId,
+      name: sanitizeString(req.body.name || 'Scheduled Shuffle'),
+      portfolioId: sanitizeString(req.body.portfolioId || '') || null,
+      sourceAgentId: sanitizeString(req.body.sourceAgentId || '') || null,
+      dpCodeId: sanitizeString(req.body.dpCodeId || '') || null,
+      targetAgentIds: Array.isArray(req.body.targetAgentIds) ? (req.body.targetAgentIds as string[]) : [],
+      excludedAccountIds: Array.isArray(req.body.excludedAccountIds) ? (req.body.excludedAccountIds as string[]) : [],
+      timezone: sanitizeString(req.body.timezone || 'Asia/Kolkata'),
+      intervalMinutes,
+      enabled: req.body.enabled !== false,
+      ownerUserId: req.user?.sub || 'usr-0',
+      ownerName: req.user?.name || 'Admin',
+      lastRunAt: null,
+      lastResultSummary: null,
+      nextRunAt: new Date(now.getTime() + intervalMinutes * 60_000).toISOString(),
+      running: false,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+    };
+    mockDb.scheduledShuffleJobs.unshift(job);
+    saveDatabase();
+    res.status(201).json({ schedule: job });
+  });
+
+  router.post('/shuffle-schedules/:id/run', authenticate, requireAgencyAdminOnly, (req: AuthedRequest, res) => {
+    const agencyId = getAgencyScope(req);
+    const job = mockDb.scheduledShuffleJobs.find((j) => j.id === req.params.id);
+    if (!job || (agencyId && job.agencyId !== agencyId)) {
+      res.status(404).json({ error: 'Scheduled shuffle not found' });
+      return;
+    }
+    if (job.running) {
+      res.status(409).json({ error: 'Scheduled shuffle is already running (overlap blocked).' });
+      return;
+    }
+    job.running = true;
+    try {
+      const agents = getAssignableAgents(job.agencyId).filter((a) =>
+        job.targetAgentIds.length > 0 ? job.targetAgentIds.includes(a.id) : true,
+      );
+      if (agents.length < 2) {
+        job.lastResultSummary = 'Skipped: fewer than 2 target agents';
+        res.status(400).json({ error: job.lastResultSummary });
+        return;
+      }
+      const matched = mockDb.accounts.filter(
+        (a) =>
+          (a.agencyId || 'ag-1') === job.agencyId &&
+          Boolean(a.agentId) &&
+          a.status !== 'Settled' &&
+          a.disposition !== 'PAID' &&
+          (!job.portfolioId || a.portfolioId === job.portfolioId) &&
+          (!job.dpCodeId || a.dpCode === job.dpCodeId || a.disposition === job.dpCodeId) &&
+          !job.excludedAccountIds.includes(a.id),
+      );
+      matched.forEach((acc, idx) => {
+        const prev = acc.agentId;
+        let target = agents[idx % agents.length];
+        if (target.id === prev) target = agents[(idx + 1) % agents.length];
+        acc.agentId = target.id;
+        acc.agentName = target.name;
+        reassignAccountOpenWork({ account: acc, fromAgentId: prev, toAgentId: target.id, toAgentName: target.name });
+      });
+      job.lastRunAt = new Date().toISOString();
+      job.lastResultSummary = `Shuffled ${matched.length} account(s)`;
+      job.nextRunAt = new Date(Date.now() + job.intervalMinutes * 60_000).toISOString();
+      saveDatabase();
+      res.json({ schedule: job, shuffledCount: matched.length });
+    } finally {
+      job.running = false;
+    }
   });
 
   router.post('/revert/preview', authenticate, requireRole('Admin', 'Manager'), (req: AuthedRequest, res) => {

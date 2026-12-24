@@ -4,6 +4,7 @@ import { authenticate, AuthedRequest, sanitizeString } from '../middleware/auth.
 import { telephonyStore } from '../telephony/store.ts';
 import { Account } from '../types.ts';
 import { applyDataVisibilityToAccount, isPortfolioArchived } from '../utils/dataVisibility.ts';
+import { isAccountAssignedToEmployee, resolveCanonicalRole } from '../services/rbacPolicy.ts';
 
 const router = Router();
 
@@ -24,7 +25,11 @@ function parseCsvParam(val: unknown): string[] {
     .filter(Boolean);
 }
 
-export function filterAccounts(query: Record<string, unknown>, agencyId?: string | null): Account[] {
+export function filterAccounts(
+  query: Record<string, unknown>,
+  agencyId?: string | null,
+  callerScope?: { userId: string; userName: string } | null,
+): Account[] {
   const period = sanitizeString(query.period) || 'today';
   const sources = parseCsvParam(query.source);
   const campaigns = parseCsvParam(query.campaign);
@@ -40,8 +45,12 @@ export function filterAccounts(query: Record<string, unknown>, agencyId?: string
   const todayStr = new Date().toISOString().slice(0, 10);
 
   return mockDb.accounts.filter((acc) => {
+    if (acc.deletedAt) return false;
     if (isPortfolioArchived(acc.portfolioId)) return false;
     if (agencyId && (acc.agencyId || 'ag-1') !== agencyId) return false;
+    if (callerScope && !isAccountAssignedToEmployee(acc, callerScope.userId, callerScope.userName)) {
+      return false;
+    }
     const contactDate = acc.lastContactedAt.slice(0, 10);
     if (startDate && contactDate < startDate) return false;
     if (endDate && contactDate > endDate) return false;
@@ -64,7 +73,12 @@ export function filterAccounts(query: Record<string, unknown>, agencyId?: string
 
 router.get('/', authenticate, (req: AuthedRequest, res) => {
   const userAgencyId = getScopedAgencyId(req);
-  const filtered = filterAccounts(req.query as Record<string, unknown>, userAgencyId);
+  const canonical = resolveCanonicalRole(req.user?.role);
+  const callerScope =
+    canonical === 'EMPLOYEE' && req.user
+      ? { userId: req.user.sub, userName: req.user.name || '' }
+      : null;
+  const filtered = filterAccounts(req.query as Record<string, unknown>, userAgencyId, callerScope);
   const hasAccounts = filtered.length > 0;
 
   const countByDisp = (code: string) =>
@@ -144,7 +158,13 @@ router.get('/', authenticate, (req: AuthedRequest, res) => {
 
 router.get('/analysis', authenticate, (req: AuthedRequest, res) => {
   const userAgencyId = getScopedAgencyId(req);
-  const scopedAccounts = mockDb.accounts.filter((a) => belongsToAgency(a, userAgencyId));
+  const canonical = resolveCanonicalRole(req.user?.role);
+  const scopedAccounts = mockDb.accounts.filter(
+    (a) =>
+      !a.deletedAt &&
+      belongsToAgency(a, userAgencyId) &&
+      (canonical !== 'EMPLOYEE' || isAccountAssignedToEmployee(a, req.user?.sub || '', req.user?.name || '')),
+  );
   const bucketRecovery =
     scopedAccounts.length === 0
       ? []

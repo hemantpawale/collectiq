@@ -61,8 +61,10 @@ export function SoftphoneWidget() {
   const addToast = useUIStore((s) => s.addToast);
 
   const {
+    providerMode,
     sipStatus,
     sipError,
+    micPermission,
     softphoneOpen,
     dialInFlight,
     activeCall,
@@ -110,6 +112,10 @@ export function SoftphoneWidget() {
     () => localStorage.getItem(SPEAKER_STORAGE_KEY) || '',
   );
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+  const retryCountRef = useRef(0);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastEndpointRef = useRef<{ username: string; password: string } | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
 
   const refreshAudioDevices = useCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -214,11 +220,36 @@ export function SoftphoneWidget() {
         });
 
         if (cfg.endpoint?.username && cfg.endpoint?.password) {
+          lastEndpointRef.current = {
+            username: cfg.endpoint.username,
+            password: cfg.endpoint.password,
+          };
+          retryCountRef.current = 0;
           startSipRegistration({
             username: cfg.endpoint.username,
             password: cfg.endpoint.password,
             onState: (st, err) => {
               setSipStatus(st, err || null);
+              if (st === 'registered') {
+                retryCountRef.current = 0;
+                setReconnecting(false);
+              } else if (st === 'error' && retryCountRef.current < 3 && lastEndpointRef.current && !err?.toLowerCase().includes('denied')) {
+                retryCountRef.current += 1;
+                setReconnecting(true);
+                if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+                const delayMs = retryCountRef.current * 3000;
+                retryTimerRef.current = setTimeout(() => {
+                  if (mounted && lastEndpointRef.current) {
+                    startSipRegistration({
+                      username: lastEndpointRef.current.username,
+                      password: lastEndpointRef.current.password,
+                      onState: (nextSt, nextErr) => setSipStatus(nextSt, nextErr || null),
+                    });
+                  }
+                }, delayMs);
+              } else if (st === 'error') {
+                setReconnecting(false);
+              }
               if (st === 'registered' || st === 'unregistered' || st === 'error') {
                 void apiFetch('/telephony/softphone/registration', {
                   method: 'POST',
@@ -774,17 +805,47 @@ export function SoftphoneWidget() {
                   }`}
                 />
                 {activeCall
-                  ? activeCall.status === 'ringing' || activeCall.status === 'initiating'
-                    ? 'Ringing'
-                    : 'Connected'
-                  : sipStatus === 'registered'
-                    ? 'Registered'
-                    : sipStatus === 'error'
-                      ? 'Failed'
-                      : sipStatus === 'unregistered'
-                        ? 'Offline'
-                        : 'Registering'}
+                  ? onHold
+                    ? 'On Hold'
+                    : activeCall.status === 'ringing' || activeCall.status === 'initiating'
+                      ? activeCall.status === 'initiating'
+                        ? 'Dialing'
+                        : 'Ringing'
+                      : 'Call Connected'
+                  : providerMode === 'unconfigured'
+                    ? 'Not Configured'
+                    : micPermission === 'denied'
+                      ? 'Microphone Permission Required'
+                      : reconnecting
+                        ? 'Reconnecting'
+                        : sipStatus === 'registered'
+                          ? 'Ready to Call'
+                          : sipStatus === 'error'
+                            ? sipError?.toLowerCase().includes('login') || sipError?.toLowerCase().includes('auth')
+                              ? 'Authentication Failed'
+                              : 'Call Failed'
+                            : sipStatus === 'unregistered'
+                              ? 'Disconnected'
+                              : 'Connecting'}
               </span>
+              {(sipStatus === 'error' || sipStatus === 'unregistered') && lastEndpointRef.current && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!lastEndpointRef.current) return;
+                    retryCountRef.current = 0;
+                    setReconnecting(false);
+                    startSipRegistration({
+                      username: lastEndpointRef.current.username,
+                      password: lastEndpointRef.current.password,
+                      onState: (st, err) => setSipStatus(st, err || null),
+                    });
+                  }}
+                  className="rounded border border-white/15 bg-navy-800 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-white/10"
+                >
+                  Retry
+                </button>
+              )}
               <button
                 type="button"
                 aria-label="Minimize softphone"

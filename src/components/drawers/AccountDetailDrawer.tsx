@@ -29,7 +29,7 @@ interface AccountDetailDrawerProps {
   portfolioExpired?: boolean;
 }
 
-type TabKey = 'actions' | 'history' | 'ptp' | 'docs';
+type TabKey = 'actions' | 'customer' | 'product' | 'history' | 'ptp' | 'docs';
 
 export function AccountDetailDrawer({
   accountIdOrNumber,
@@ -247,14 +247,30 @@ export function AccountDetailDrawer({
                 <p className="text-text-muted">Primary / Alt Phone</p>
                 {portfolioExpired ? (
                   <div className="mt-1 space-y-1">
-                    <p className="font-mono text-xs text-text">{detail.account.phone}</p>
+                    <p className="font-mono text-xs text-text">{detail.account.phone || 'Not Available'}</p>
                     <p className="text-[11px] text-amber-700">Calling disabled — portfolio expired</p>
                   </div>
                 ) : (
                   <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                    <ClickToCallButton phone={detail.account.phone} accountId={detail.account.id} />
-                    {detail.account.altPhone && detail.account.altPhone !== detail.account.phone && (
-                      <ClickToCallButton phone={detail.account.altPhone} accountId={detail.account.id} />
+                    {(detail.account.hasPhone || detail.account.phone) && (
+                      <ClickToCallButton
+                        phone={detail.account.phone || 'Masked'}
+                        accountId={detail.account.id}
+                        contactType="primary"
+                        disabled={detail.callingPermissions?.clickToCall === false}
+                      />
+                    )}
+                    {(detail.account.hasAltPhone || detail.account.altPhone) &&
+                      detail.account.altPhone !== detail.account.phone && (
+                        <ClickToCallButton
+                          phone={detail.account.altPhone || 'Alt Masked'}
+                          accountId={detail.account.id}
+                          contactType="alt"
+                          disabled={detail.callingPermissions?.clickToCallAlt === false}
+                        />
+                      )}
+                    {!detail.account.hasPhone && !detail.account.phone && (
+                      <span className="text-text-muted">Not Available</span>
                     )}
                   </div>
                 )}
@@ -368,12 +384,14 @@ export function AccountDetailDrawer({
             {/* Right Main Area: Tabs & Spacious Action Forms */}
             <div className="lg:col-span-8 space-y-4">
               {/* Tabs */}
-              <div className="flex gap-1 rounded-xl border border-border bg-bg-surface p-1">
+              <div className="flex flex-wrap gap-1 rounded-xl border border-border bg-bg-surface p-1">
                 {(
                   [
-                    { id: 'actions', label: 'Actions' },
-                    { id: 'history', label: `Logs (${detail.callLogs.length + detail.notes.length})` },
-                    { id: 'ptp', label: `PTPs & Pay (${detail.ptpHistory.length + detail.payments.length})` },
+                    { id: 'actions', label: 'Overview & Actions' },
+                    { id: 'customer', label: 'Customer Details' },
+                    { id: 'product', label: 'Product & Loan' },
+                    { id: 'history', label: `Call History (${detail.callLogs.length + detail.notes.length})` },
+                    { id: 'ptp', label: `PTP & Pay (${detail.ptpHistory.length + detail.payments.length})` },
                     { id: 'docs', label: `Alloc & Docs` },
                   ] as const
                 ).map((t) => (
@@ -381,7 +399,7 @@ export function AccountDetailDrawer({
                     key={t.id}
                     type="button"
                     onClick={() => setTab(t.id)}
-                    className={`min-h-[36px] flex-1 rounded-lg px-3 text-xs font-medium transition-colors ${
+                    className={`min-h-[36px] flex-1 rounded-lg px-2.5 text-xs font-medium transition-colors ${
                       tab === t.id ? 'bg-primary text-primary-foreground' : 'text-text-secondary hover:text-text'
                     }`}
                   >
@@ -389,6 +407,73 @@ export function AccountDetailDrawer({
                   </button>
                 ))}
               </div>
+
+              {tab === 'customer' && (
+                <div className="rounded-xl border border-border bg-bg-surface p-4 space-y-3">
+                  <h3 className="text-sm font-semibold text-text">Customer Profile</h3>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {[
+                      ['Customer Name', detail.account.customerName],
+                      ['Account Number', detail.account.accountNumber],
+                      ['Customer Reference ID', detail.account.crNumber],
+                      ['Primary Mobile', detail.account.phone || (detail.account.hasPhone ? 'Masked (Click-to-Call enabled)' : '')],
+                      ['Alternate Mobile', detail.account.altPhone || (detail.account.hasAltPhone ? 'Masked' : '')],
+                      ['Email Address', detail.account.email],
+                      ['Residential Address', detail.account.address],
+                      ['City', detail.account.city],
+                      ['State', detail.account.state],
+                      ['PIN Code', detail.account.pincode],
+                    ].map(([label, val]) => (
+                      <div key={String(label)} className="rounded-lg border border-border bg-bg p-2.5">
+                        <p className="text-[11px] text-text-muted">{label}</p>
+                        <p className="mt-0.5 font-medium text-text">{val || 'Not Available'}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {tab === 'product' && (
+                <div className="rounded-xl border border-border bg-bg-surface p-4 space-y-4">
+                  <h3 className="text-sm font-semibold text-text">Product &amp; Loan Details</h3>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {[
+                      ['Product Name', detail.account.productName || detail.account.product],
+                      ['Product Type', detail.account.productType],
+                      ['Loan Type', detail.account.loanType],
+                      ['Loan Account Number', detail.account.loanAccountNumber || detail.account.accountNumber],
+                      ['Lending Institution', detail.account.lenderName],
+                      ['Loan Amount', detail.account.loanAmount ? formatCurrency(detail.account.loanAmount) : ''],
+                      ['Principal Outstanding', formatCurrency(detail.account.principalAmount)],
+                      ['Total Outstanding', formatCurrency(detail.account.outstanding ?? detail.account.principalAmount)],
+                      ['Overdue Amount', formatCurrency(detail.account.overdueAmount)],
+                      ['EMI Amount', detail.account.emiAmount ? formatCurrency(detail.account.emiAmount) : ''],
+                      ['EMI Due Date', detail.account.dueDate],
+                      ['DPD', `${detail.account.dpd} days`],
+                      ['Bucket', detail.account.bucket],
+                      ['Vintage', detail.account.vintage],
+                    ].map(([label, val]) => (
+                      <div key={String(label)} className="rounded-lg border border-border bg-bg p-2.5">
+                        <p className="text-[11px] text-text-muted">{label}</p>
+                        <p className="mt-0.5 font-medium text-text">{val || 'Not Available'}</p>
+                      </div>
+                    ))}
+                  </div>
+                  {detail.account.extraJson && Object.keys(detail.account.extraJson).length > 0 && (
+                    <div className="space-y-2 border-t border-border pt-3">
+                      <h4 className="text-xs font-semibold text-text">Portfolio Custom Fields</h4>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                        {Object.entries(detail.account.extraJson).map(([k, v]) => (
+                          <div key={k} className="rounded-lg border border-border bg-bg p-2">
+                            <p className="text-[11px] text-text-muted">{k}</p>
+                            <p className="font-medium text-text">{v !== null && v !== '' ? String(v) : 'Not Available'}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {tab === 'actions' && (
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

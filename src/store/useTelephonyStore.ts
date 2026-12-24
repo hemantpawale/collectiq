@@ -102,7 +102,12 @@ interface TelephonyState {
   setMuted: (m: boolean) => void;
   setOnHold: (h: boolean) => void;
   setCallStatusOverride: (s: TelephonyState['callStatusOverride']) => void;
-  dialOutbound: (params: { to: string; accountId?: string; dncOverrideReason?: string }) => Promise<void>;
+  dialOutbound: (params: {
+    to?: string;
+    accountId?: string;
+    contactType?: 'primary' | 'alt';
+    dncOverrideReason?: string;
+  }) => Promise<void>;
   hangupActiveCall: () => Promise<void>;
   answerIncomingCall: () => Promise<void>;
   rejectIncomingCall: () => Promise<void>;
@@ -197,11 +202,45 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
   },
   setCallStatusOverride: (callStatusOverride) => set({ callStatusOverride }),
 
-  dialOutbound: async ({ to, accountId, dncOverrideReason }) => {
+  dialOutbound: async ({ to, accountId, contactType = 'primary', dncOverrideReason }) => {
     const { callerId, assignedMobileNumber, sipStatus, sipError, dialInFlight, activeCall } = get();
     if (dialInFlight || activeCall) {
       return;
     }
+
+    const isMaskedDisplay =
+      !to || /[X•*]/i.test(String(to)) || String(to).trim().toUpperCase() === 'HIDDEN';
+
+    // Server-mediated click-to-call when dialing an account with masked phone or without local WebRTC
+    if (accountId && (isMaskedDisplay || !isWebRtcReady())) {
+      set({ dialInFlight: true });
+      try {
+        const res = await apiFetch<{ call: TelephonyCall }>('/telephony/calls/dial-account', {
+          method: 'POST',
+          body: JSON.stringify({
+            accountId,
+            contactType,
+            ...(dncOverrideReason ? { dncOverrideReason } : {}),
+          }),
+        });
+        set({
+          activeCall: res.call,
+          softphoneOpen: true,
+          muted: false,
+          onHold: false,
+          callStatusOverride: 'On Call',
+        });
+        return;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to place call';
+        useUIStore.getState().addToast({ title: 'Call blocked', description: msg, variant: 'error' });
+        set({ softphoneOpen: true });
+        throw err;
+      } finally {
+        set({ dialInFlight: false });
+      }
+    }
+
     const normFrom = normalizePhoneToE164(callerId || assignedMobileNumber || '');
     if (!normFrom) {
       const msg = 'Please select a valid VOBIZ Caller ID in the dropdown before placing a call.';
@@ -216,7 +255,7 @@ export const useTelephonyStore = create<TelephonyState>((set, get) => ({
       set({ softphoneOpen: true });
       throw new Error(msg);
     }
-    const normTo = normalizePhoneToE164(to);
+    const normTo = normalizePhoneToE164(to || '');
     if (!normTo) {
       const msg = 'Enter a valid 10-digit Indian mobile/landline, 0-prefix, or +91 E.164 number.';
       useUIStore.getState().addToast({ title: 'Invalid Number', description: msg, variant: 'error' });
