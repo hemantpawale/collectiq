@@ -42,7 +42,7 @@ export interface TelephonyCallRecord {
   providerCallId?: string;
   vobizCallUuid?: string;
   sipCallId?: string;
-  source?: 'webrtc' | 'softphone' | 'api' | 'inbound';
+  source?: 'webrtc' | 'softphone' | 'api' | 'inbound' | 'device_sim';
   agencyId?: string | null;
   userId?: string;
   assignedNumberId?: string;
@@ -171,6 +171,7 @@ export interface TelephonyComplianceConfig {
   dialMode: DialMode;
   testAllowList: string[];
   roleDialPolicy: Record<string, RoleDialPolicy>;
+  allowDeviceSimCalling?: boolean;
 }
 
 export interface TelephonyCampaign {
