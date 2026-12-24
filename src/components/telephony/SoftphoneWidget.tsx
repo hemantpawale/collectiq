@@ -74,6 +74,8 @@ export function SoftphoneWidget() {
     assignedMobileNumber,
     canEditCallerId,
     dialMode,
+    callingMode,
+    allowDeviceSimCalling,
     numbers,
     muted,
     onHold,
@@ -81,6 +83,7 @@ export function SoftphoneWidget() {
     setSipStatus,
     setMicPermission,
     setConfig,
+    setCallingMode,
     setCallerId,
     setActiveCall,
     setIncomingCall,
@@ -205,6 +208,8 @@ export function SoftphoneWidget() {
           assignedMobileNumber?: string | null;
           canEditCallerId?: boolean;
           dialMode?: 'live' | 'test';
+          callingMode?: 'vobiz' | 'device_sim';
+          allowDeviceSimCalling?: boolean;
           walletBalanceInr: number;
           compliance: { lowWalletWarningInr: number; dialMode?: 'live' | 'test' };
         }>('/telephony/softphone-config');
@@ -215,6 +220,8 @@ export function SoftphoneWidget() {
           assignedMobileNumber: cfg.assignedMobileNumber,
           canEditCallerId: cfg.canEditCallerId,
           dialMode: cfg.dialMode || cfg.compliance?.dialMode || 'live',
+          callingMode: cfg.callingMode,
+          allowDeviceSimCalling: cfg.allowDeviceSimCalling,
           walletBalanceInr: cfg.walletBalanceInr,
           lowWalletWarningInr: cfg.compliance?.lowWalletWarningInr,
         });
@@ -1014,6 +1021,35 @@ export function SoftphoneWidget() {
             ) : (
               /* Manual Dial Pad */
               <div className="space-y-2.5">
+                {allowDeviceSimCalling && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-bg p-1.5">
+                    <span className="text-[11px] font-medium text-text-muted">Call Route</span>
+                    <div className="inline-flex rounded-md border border-border bg-bg-surface p-0.5 text-[10px]">
+                      <button
+                        type="button"
+                        onClick={() => void setCallingMode('vobiz')}
+                        className={`rounded px-2 py-1 font-semibold transition-colors ${
+                          callingMode === 'vobiz'
+                            ? 'bg-primary text-primary-foreground'
+                            : 'text-text-secondary hover:text-text'
+                        }`}
+                      >
+                        VoBiz WebRTC
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void setCallingMode('device_sim')}
+                        className={`rounded px-2 py-1 font-semibold transition-colors ${
+                          callingMode === 'device_sim'
+                            ? 'bg-primary text-primary-foreground'
+                            : 'text-text-secondary hover:text-text'
+                        }`}
+                      >
+                        Device SIM (Save Credits)
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <div>
                   <label className="mb-1 flex items-center justify-between text-[11px] font-medium text-text-muted">
                     <span>Caller ID</span>

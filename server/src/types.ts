@@ -122,6 +122,7 @@ export interface User {
   hasCompletedOnboarding?: boolean;
   toursDisabled?: boolean;
   canUploadAndDelete?: boolean;
+  callingMode?: 'vobiz' | 'device_sim';
   credentialsUpdatedAt?: string;
   deletedAt?: string | null;
   deletedBy?: string | null;
@@ -188,6 +189,7 @@ export interface SafeUser {
   hasCompletedOnboarding?: boolean;
   toursDisabled?: boolean;
   canUploadAndDelete?: boolean;
+  callingMode?: 'vobiz' | 'device_sim';
   subscriptionStatus?: 'pending' | 'active' | 'suspended';
   credentialsUpdatedAt?: string;
   deletedAt?: string | null;

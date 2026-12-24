@@ -227,6 +227,8 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       assignedMobileNumber: assignedNumber,
       canEditCallerId: isSuperAdmin,
       dialMode: telephonyStore.compliance.dialMode,
+      callingMode: req.user?.sub ? (mockDb.users.find((u) => u.id === req.user?.sub)?.callingMode || 'vobiz') : 'vobiz',
+      allowDeviceSimCalling: telephonyStore.compliance.allowDeviceSimCalling !== false,
       compliance: {
         ...telephonyStore.compliance,
         lowWalletWarningInr: isSuperAdmin ? telephonyStore.compliance.lowWalletWarningInr : 0,
@@ -575,6 +577,133 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
 
   router.get('/my-permissions', authenticate, (req: AuthedRequest, res) => {
     res.json({ permissions: getEffectiveCallingPermissions(req.user?.role) });
+  });
+
+  // Optional per-user switch between VoBiz (default) and Device SIM (tel:) to save VoBiz credits
+  router.patch('/my-calling-mode', authenticate, (req: AuthedRequest, res) => {
+    const mode = req.body?.callingMode === 'device_sim' ? 'device_sim' : 'vobiz';
+    if (mode === 'device_sim' && telephonyStore.compliance.allowDeviceSimCalling === false) {
+      res.status(403).json({ error: 'Device SIM calling is disabled by administrator.' });
+      return;
+    }
+    const user = mockDb.users.find((u) => u.id === req.user?.sub);
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    user.callingMode = mode;
+    saveDatabase();
+    res.json({ callingMode: mode });
+  });
+
+  router.patch(
+    '/users/:id/calling-mode',
+    authenticate,
+    requireRole('Super Admin', 'Agency Admin', 'Admin'),
+    (req: AuthedRequest, res) => {
+      const targetUser = mockDb.users.find((u) => u.id === req.params.id);
+      if (!targetUser) {
+        res.status(404).json({ error: 'User not found' });
+        return;
+      }
+      if (req.user?.role !== 'Super Admin' && targetUser.agencyId !== req.user?.agencyId) {
+        res.status(403).json({ error: 'Cross-agency user update denied' });
+        return;
+      }
+      const mode = req.body?.callingMode === 'device_sim' ? 'device_sim' : 'vobiz';
+      targetUser.callingMode = mode;
+      saveDatabase();
+      res.json({ userId: targetUser.id, callingMode: mode });
+    },
+  );
+
+  // Device SIM (tel:) call log & URI resolver (₹0 VoBiz credits, requires viewFullMobile permission)
+  router.post('/calls/device-sim-log', authenticate, (req: AuthedRequest, res) => {
+    if (telephonyStore.compliance.allowDeviceSimCalling === false) {
+      res.status(403).json({ error: 'Device SIM calling is disabled by administrator.' });
+      return;
+    }
+    const user = mockDb.users.find((u) => u.id === req.user?.sub);
+    const perms = getEffectiveCallingPermissions(user?.role || req.user?.role);
+    const accountId = sanitizeString(req.body?.accountId);
+    const contactType = req.body?.contactType === 'alt' ? 'alt' : 'primary';
+    const rawTo = sanitizeString(req.body?.to);
+
+    let destination = rawTo;
+    let account = undefined as (typeof mockDb.accounts)[number] | undefined;
+
+    if (accountId) {
+      account = mockDb.accounts.find((a) => !a.deletedAt && (a.id === accountId || a.accountNumber === accountId));
+      if (!account) {
+        res.status(404).json({ error: 'Account not found' });
+        return;
+      }
+      const userAgencyId = req.user?.role === 'Super Admin' ? null : (user?.agencyId || req.user?.agencyId || 'ag-1');
+      if (userAgencyId && (account.agencyId || 'ag-1') !== userAgencyId) {
+        res.status(403).json({ error: 'Cross-agency account access denied' });
+        return;
+      }
+      if (
+        resolveCanonicalRole(user?.role || req.user?.role) === 'EMPLOYEE' &&
+        !isAccountAssignedToEmployee(account, user?.id || req.user?.sub || '', user?.name || req.user?.name || '')
+      ) {
+        res.status(403).json({ error: 'Account is not allocated to your user account' });
+        return;
+      }
+      if (!perms.viewFullMobile) {
+        res.status(403).json({
+          error: 'Device SIM calling requires full mobile number visibility permission. Switch to VoBiz WebRTC to call masked numbers.',
+          code: 'FULL_MOBILE_PERMISSION_REQUIRED',
+        });
+        return;
+      }
+      destination = contactType === 'alt' ? account.altPhone || '' : account.phone;
+    }
+
+    const e164 = normalizeToE164(destination);
+    if (!e164) {
+      res.status(400).json({ error: 'Valid 10-digit or +91 phone number required for Device SIM calling.' });
+      return;
+    }
+
+    const callUuid = `sim-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const nowIso = new Date().toISOString();
+    const record: TelephonyCallRecord = {
+      id: callUuid,
+      callUuid,
+      internalCallId: callUuid,
+      source: 'device_sim',
+      agencyId: user?.agencyId ?? null,
+      userId: user?.id,
+      direction: 'outbound',
+      from: user?.personalMobile || 'Device SIM',
+      to: e164,
+      maskedFrom: user?.personalMobile || 'Device SIM',
+      maskedTo: maskPhoneNumber(e164),
+      accountId: account?.id,
+      accountNumber: account?.accountNumber,
+      customerName: account?.customerName,
+      overdueAmount: account?.overdueAmount,
+      agentId: user?.id,
+      agentName: user?.name,
+      campaign: account?.campaign,
+      status: 'in-progress',
+      startedAt: nowIso,
+      durationSec: 0,
+      billsec: 0,
+      costInr: 0,
+      callCost: 0,
+      recordingReady: false,
+      recordingStatus: 'not_recorded',
+    };
+    telephonyStore.calls.unshift(record);
+    telephonyStore.recordAudit(user?.name || 'Agent', 'DEVICE_SIM_CALL', `${callUuid} -> ${maskPhoneNumber(e164)}`);
+    saveDatabase();
+
+    res.status(201).json({
+      call: record,
+      telUri: `tel:${e164}`,
+    });
   });
 
   // Server-mediated Click-to-Call by opaque accountId (never exposes masked destination to client)

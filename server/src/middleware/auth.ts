@@ -77,6 +77,7 @@ export function toSafeUser(user: User): SafeUser {
   }
   safe.toursDisabled = Boolean(user.toursDisabled);
   safe.canUploadAndDelete = canUserUploadOrDelete(user);
+  safe.callingMode = user.callingMode || 'vobiz';
   return safe;
 }
 
