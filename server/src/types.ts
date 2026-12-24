@@ -250,7 +250,30 @@ export interface Account {
   lastFieldVisitId?: string | null;
   lat?: number | null;
   lng?: number | null;
+  hasPhone?: boolean;
+  hasAltPhone?: boolean;
+  phoneMasked?: boolean;
+  productName?: string;
+  productType?: string;
+  loanType?: string;
+  loanAccountNumber?: string;
+  loanAmount?: number;
+  lenderName?: string;
   status: 'Active' | 'Settled' | 'Escalated' | 'Legal';
+}
+
+export interface RoleCallingPermissions {
+  role: Role;
+  viewFullMobile: boolean;
+  viewMaskedMobile: boolean;
+  clickToCall: boolean;
+  clickToCallAlt: boolean;
+  copyMobile: boolean;
+  exportMobile: boolean;
+  editMobile: boolean;
+  manualDial: boolean;
+  updatedAt: string;
+  updatedBy: string;
 }
 
 export interface PortfolioConfig {
@@ -377,15 +400,31 @@ export interface TaskItem {
 export interface PaymentRecord {
   id: string;
   agencyId?: string | null;
+  accountId?: string;
+  portfolioId?: string | null;
+  portfolioName?: string;
   receiptNo: string;
+  transactionRef?: string;
   accountNumber: string;
   customerName: string;
   amount: number;
   mode: 'UPI' | 'NEFT' | 'Card' | 'Cash' | 'Cheque';
-  status: 'Cleared' | 'Pending' | 'Bounced' | 'Processing';
+  status: 'Cleared' | 'Pending' | 'Bounced' | 'Processing' | 'Voided' | 'Reversed';
+  paymentType?: 'Full' | 'Partial';
+  collectedById?: string;
   collectedBy: string;
   paidAt: string;
   campaign: string;
+  remarks?: string;
+  proofUrl?: string | null;
+  batchId?: string | null;
+  parentPaymentId?: string | null;
+  reversedAt?: string | null;
+  reversedBy?: string | null;
+  reversalReason?: string | null;
+  idempotencyKey?: string | null;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export interface HistoryEvent {
@@ -487,6 +526,7 @@ export type DpCategory =
 
 export interface DpCodeConfig {
   id: string;
+  agencyId?: string | null;
   code: string;
   label: string;
   category: DpCategory;
@@ -494,6 +534,9 @@ export interface DpCodeConfig {
   requiresDate: boolean;
   requiresAmount: boolean;
   requiresRemark: boolean;
+  associatedAction?: 'CBK' | 'PTP' | 'BPTP' | 'TRACE' | 'REFUSAL' | 'PAID' | 'NONE';
+  applicablePortfolioIds?: string[];
+  retiredAt?: string | null;
   isActive: boolean;
   sortOrder: number;
 }
@@ -840,4 +883,317 @@ export interface FieldWorkSummary {
   photoCoveragePct: number;
   countsByStatus: Record<CustomerFieldStatus, number>;
   visitsPerEmployee: { employeeId: string; employeeName: string; count: number }[];
+}
+
+export type VoiceProviderRoute = 'vobiz' | 'jiobusiness_sip';
+export type VoiceIdentityState = 'pending_provider_setup' | 'ready_for_test' | 'active';
+export type CallbackVerificationStatus = 'unverified' | 'otp_pending' | 'verified_otp' | 'verified_manual';
+export type VoiceCallPurpose = 'collections' | 'reminder' | 'regulated_1600' | 'service' | 'test';
+export type VoiceCallLegType = 'outbound_ai' | 'human_transfer' | 'inbound_forwarded' | 'outbound_agent';
+export type VoiceCostSource = 'provider_actual' | 'estimate' | 'unavailable';
+
+export interface AgencyLenderVoicePolicy {
+  lenderId: string;
+  lenderName: string;
+  require1600Series: boolean;
+  approvedRoute: VoiceProviderRoute;
+  approvedCallPurposes: VoiceCallPurpose[];
+  approvedCallerIds: string[];
+  transferAllowed: boolean;
+}
+
+export interface AgencyInboundForwardingConfig {
+  enabled: boolean;
+  mode: 'disabled' | 'forwarded_ai_did' | 'inbound_sip';
+  inboundAiDid: string | null;
+  forwardingVerified: boolean;
+  notes: string;
+}
+
+export interface JioSipRouteConfig {
+  sipDomain: string | null;
+  sipTrunkId: string | null;
+  outboundProxy: string | null;
+  mediaGatewayUrl: string | null;
+  authUsername: string | null;
+  transport: 'TLS' | 'UDP' | 'TCP';
+}
+
+export interface AgencyVoiceConfig {
+  id: string;
+  agencyId: string;
+  // Role 1: Agency callback number (never overrides outbound caller ID)
+  callbackNumber: string | null;
+  callbackVerificationStatus: CallbackVerificationStatus;
+  callbackVerificationMethod: 'otp' | 'manual' | null;
+  callbackVerificationEvidence: string | null;
+  callbackVerifiedAt: string | null;
+  callbackVerifiedBy: string | null;
+  callbackOtpCodeHash?: string | null;
+  callbackOtpExpiresAt?: string | null;
+  // Role 2: Human transfer destination
+  transferDestination: string | null;
+  transferEnabled: boolean;
+  transferRequirePolicy: boolean;
+  // Role 3: Outbound AI caller ID & route
+  providerRoute: VoiceProviderRoute;
+  outboundCallerId: string | null;
+  outboundIdentityState: VoiceIdentityState;
+  carrierApprovalDocRef: string | null;
+  outboundIdentityProviderReported: string | null;
+  outboundIdentityVerifiedAt: string | null;
+  outboundIdentityVerifiedBy: string | null;
+  // Optional separate inbound forwarding config
+  inboundForwarding: AgencyInboundForwardingConfig;
+  // JioBusiness SIP route details (credentials stay in env vars)
+  jioSip: JioSipRouteConfig;
+  // Lender & call-purpose policies
+  lenderPolicies: AgencyLenderVoicePolicy[];
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface VoiceControlledTestCall {
+  id: string;
+  agencyId: string;
+  providerRoute: VoiceProviderRoute;
+  outboundCallerId: string;
+  testTargetNumber: string;
+  callAttemptId: string;
+  providerCallId: string | null;
+  providerReportedCallerId: string | null;
+  callerIdVerified: boolean;
+  status: 'initiated' | 'completed' | 'failed' | 'confirmed';
+  adminConfirmedDisplayedCallerId: string | null;
+  confirmedBy: string | null;
+  confirmedAt: string | null;
+  errorReason: string | null;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface VoiceCostLedgerEntry {
+  id: string;
+  callAttemptId: string;
+  callUuid: string;
+  parentCallUuid?: string | null;
+  agencyId: string;
+  lenderId?: string | null;
+  callPurpose: VoiceCallPurpose;
+  providerRoute: VoiceProviderRoute;
+  legType: VoiceCallLegType;
+  selectedOutboundIdentity: string | null;
+  providerCallId: string | null;
+  providerReportedCallerId: string | null;
+  callerIdVerified: boolean;
+  status: string;
+  startedAt: string;
+  answeredAt?: string | null;
+  endedAt?: string | null;
+  connectedSeconds: number;
+  billedSeconds: number;
+  telecomCostInr: number | null;
+  aiVoiceCostInr: number | null;
+  numberRentalCostInr: number | null;
+  transferCostInr: number | null;
+  totalCostInr: number | null;
+  costSource: VoiceCostSource;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type FollowUpTaskType = 'CBK' | 'PTP' | 'BPTP' | 'TRACE' | 'REFUSAL';
+export type FollowUpTaskStatus = 'Open' | 'Completed' | 'Rescheduled' | 'Broken' | 'Cancelled';
+
+export interface FollowUpTask {
+  id: string;
+  agencyId: string;
+  taskType: FollowUpTaskType;
+  accountId: string;
+  accountNumber: string;
+  customerFirstName: string;
+  customerLastName: string;
+  customerMobile: string;
+  portfolioId: string | null;
+  portfolioName: string;
+  portfolioCategory: 'Flow' | 'Vintage';
+  campaign: string;
+  group: string;
+  dpCodeId: string | null;
+  dpCode: string;
+  dueDate: string; // YYYY-MM-DD
+  dueTime: string; // HH:mm
+  promisedAmount: number | null;
+  receivedAmount: number;
+  status: FollowUpTaskStatus;
+  remarks: string;
+  traceReason?: string | null;
+  refusalReason?: string | null;
+  nextAction?: string | null;
+  assignedToId: string;
+  assignedToName: string;
+  createdById: string;
+  createdByName: string;
+  idempotencyKey?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaymentBatch {
+  id: string;
+  agencyId: string;
+  fileName: string;
+  uploadedById: string;
+  uploadedByName: string;
+  totalRows: number;
+  confirmedCount: number;
+  failedCount: number;
+  confirmedAmount: number;
+  validationStatus: 'Validated' | 'Partial' | 'Failed';
+  errorsJson: Array<{ row: number; accountNumber?: string; message: string }>;
+  createdAt: string;
+}
+
+export interface PaymentReversalRecord {
+  id: string;
+  agencyId: string;
+  paymentId: string;
+  accountNumber: string;
+  originalAmount: number;
+  actorId: string;
+  actorName: string;
+  reason: string;
+  resultingStatus: 'Reversed' | 'Corrected';
+  createdAt: string;
+}
+
+export interface AutoDialQueueItem {
+  id: string;
+  attemptKey: string;
+  order: number;
+  accountId: string;
+  accountNumber: string;
+  customerName: string;
+  status: 'pending' | 'dialing' | 'connected' | 'completed' | 'busy' | 'failed' | 'no_answer' | 'skipped';
+  skipReason?: string | null;
+  callUuid?: string | null;
+  providerCallId?: string | null;
+  disposition?: string | null;
+  startedAt?: string | null;
+  endedAt?: string | null;
+}
+
+export interface AutoDialQueue {
+  id: string;
+  agencyId: string;
+  employeeId: string;
+  employeeName: string;
+  campaign: string;
+  portfolioId: string | null;
+  status: 'preview' | 'running' | 'paused' | 'stopped' | 'completed';
+  currentIndex: number;
+  items: AutoDialQueueItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ScheduledShuffleJob {
+  id: string;
+  agencyId: string;
+  name: string;
+  portfolioId: string | null;
+  sourceAgentId: string | null;
+  dpCodeId: string | null;
+  targetAgentIds: string[];
+  excludedAccountIds: string[];
+  timezone: string;
+  intervalMinutes: number;
+  enabled: boolean;
+  ownerUserId: string;
+  ownerName: string;
+  lastRunAt: string | null;
+  lastResultSummary: string | null;
+  nextRunAt: string | null;
+  running: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EmployeeInvoice {
+  id: string;
+  invoiceNumber: string;
+  onboardingKey: string;
+  agencyId: string;
+  employeeId: string | null;
+  employeeName: string;
+  employeeEmail: string;
+  employeeRole: Role;
+  employeeTeam: string;
+  planId: string;
+  planName: string;
+  billingCycle: BillingCycle;
+  paymentMethod: 'UPI' | 'Card' | 'NEFT' | 'Postpaid' | 'Manual';
+  baseAmount: number;
+  taxAmount: number;
+  discountAmount: number;
+  totalAmount: number;
+  paidAmount: number;
+  dueAmount: number;
+  currency: string;
+  billingPeriodStart: string;
+  billingPeriodEnd: string;
+  dueDate: string;
+  status: 'draft' | 'pending_payment' | 'paid_pending_activation' | 'paid' | 'postpaid_due' | 'cancelled' | 'failed';
+  paymentRef: string | null;
+  notes: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgencySettingsConfig {
+  agencyId: string;
+  timezone: string;
+  requireNotesOnFeedback: boolean;
+  defaultMasking: {
+    accountNumber: VisibilityMode;
+    mobile: VisibilityMode;
+    email: VisibilityMode;
+  };
+  importDuplicatePolicy: 'skip' | 'update' | 'reject';
+  autoDialDelaySec: number;
+  callbackAdvanceReminderMinutes: number;
+  exportMaxSyncRows: number;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface CallbackReminder {
+  id: string;
+  agencyId: string;
+  employeeId: string;
+  taskId: string;
+  accountId: string;
+  accountNumber: string;
+  customerNameMasked: string;
+  dueAt: string;
+  remindAt: string;
+  status: 'scheduled' | 'due' | 'overdue' | 'snoozed' | 'completed' | 'cancelled';
+  readAt: string | null;
+  snoozedUntil: string | null;
+  completedAt: string | null;
+  createdAt: string;
+}
+
+export interface ScreenShareSession {
+  id: string;
+  agencyId: string;
+  presenterUserId: string;
+  presenterName: string;
+  viewerUserId: string | null;
+  viewerName: string | null;
+  accountNumber: string;
+  status: 'pending_acceptance' | 'active' | 'ended' | 'rejected';
+  startedAt: string;
+  endedAt: string | null;
 }

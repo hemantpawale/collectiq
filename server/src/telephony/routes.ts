@@ -16,6 +16,9 @@ import {
 import { runPreCallChecks } from './routing.ts';
 import { telephonyStore } from './store.ts';
 import { CallLifecycleStatus, TelephonyCallRecord } from './types.ts';
+import { resolveVoiceRouteAndIdentity, upsertVoiceCostLedgerEntry } from './voiceRoutingService.ts';
+import { getEffectiveCallingPermissions } from '../utils/dataVisibility.ts';
+import { isAccountAssignedToEmployee, resolveCanonicalRole } from '../services/rbacPolicy.ts';
 
 async function serveCallRecording(
   req: AuthedRequest,
@@ -570,6 +573,148 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     });
   });
 
+  router.get('/my-permissions', authenticate, (req: AuthedRequest, res) => {
+    res.json({ permissions: getEffectiveCallingPermissions(req.user?.role) });
+  });
+
+  // Server-mediated Click-to-Call by opaque accountId (never exposes masked destination to client)
+  const dialAccountSchema = z.object({
+    accountId: z.string().min(1),
+    contactType: z.enum(['primary', 'alt']).default('primary'),
+    dncOverrideReason: z.string().optional(),
+  });
+
+  router.post('/calls/dial-account', authenticate, async (req: AuthedRequest, res) => {
+    const parsed = dialAccountSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid account dial request' });
+      return;
+    }
+    const user = mockDb.users.find((u) => u.id === req.user?.sub);
+    const perms = getEffectiveCallingPermissions(user?.role || req.user?.role);
+    if (parsed.data.contactType === 'alt' ? !perms.clickToCallAlt : !perms.clickToCall) {
+      res.status(403).json({
+        error: `Click-to-call (${parsed.data.contactType}) is disabled for your role.`,
+        code: 'CLICK_TO_CALL_DISABLED',
+      });
+      return;
+    }
+
+    const account = mockDb.accounts.find(
+      (a) => !a.deletedAt && (a.id === parsed.data.accountId || a.accountNumber === parsed.data.accountId),
+    );
+    if (!account) {
+      res.status(404).json({ error: 'Account not found' });
+      return;
+    }
+    const userAgencyId = req.user?.role === 'Super Admin' ? null : (user?.agencyId || req.user?.agencyId || 'ag-1');
+    if (userAgencyId && (account.agencyId || 'ag-1') !== userAgencyId) {
+      res.status(403).json({ error: 'Cross-agency account dialing denied' });
+      return;
+    }
+    if (
+      resolveCanonicalRole(user?.role || req.user?.role) === 'EMPLOYEE' &&
+      !isAccountAssignedToEmployee(account, user?.id || req.user?.sub || '', user?.name || req.user?.name || '')
+    ) {
+      res.status(403).json({ error: 'Account is not allocated to your user account' });
+      return;
+    }
+
+    const rawDest = parsed.data.contactType === 'alt' ? account.altPhone || '' : account.phone;
+    const assignedRecord = mockDb.assignedNumbers.find(
+      (n) => n.assignedUserId === user?.id && n.agencyId === user?.agencyId && n.status === 'active',
+    );
+    const userAgency = user?.agencyId ? mockDb.agencies.find((a) => a.id === user.agencyId) : null;
+    const callerId = normalizeToE164(
+      assignedRecord?.phoneNumber ||
+        user?.assignedMobileNumber ||
+        userAgency?.defaultDid ||
+        process.env.VOBIZ_CALLER_ID ||
+        '',
+    );
+    if (!callerId) {
+      res.status(400).json({ error: 'No active caller ID assigned to your account.', code: 'CALLER_ID_REQUIRED' });
+      return;
+    }
+
+    const check = runPreCallChecks({
+      phone: rawDest,
+      from: callerId,
+      accountId: account.id,
+      agentId: user?.id,
+      agentName: user?.name,
+      userRole: user?.role || req.user?.role,
+      agentStatus: user?.status || 'Available',
+      sipRegistered: true,
+      micGranted: true,
+      dncOverrideReason: parsed.data.dncOverrideReason,
+    });
+    if (!check.allowed || !check.e164) {
+      recordDialAttemptAudit(
+        user?.name || 'Agent',
+        check.e164 || 'masked-account',
+        callerId,
+        false,
+        check.reason || 'Pre-call check failed',
+      );
+      saveDatabase();
+      res.status(check.code === 'DNC_WARNING' || check.code === 'ALLOCATION_REQUIRED' ? 403 : 400).json({
+        error: check.reason || 'Pre-call check failed',
+        code: check.code,
+        canOverride: check.canOverride,
+      });
+      return;
+    }
+
+    const routeDecision = resolveVoiceRouteAndIdentity({
+      agencyId: user?.agencyId || null,
+      callPurpose: 'collections',
+      requestedCallerId: callerId,
+      isSuperAdmin: user?.role === 'Super Admin',
+    });
+    if (!routeDecision.allowed) {
+      res.status(403).json({ error: routeDecision.reason, code: routeDecision.code });
+      return;
+    }
+
+    const publicBase = process.env.PUBLIC_BASE_URL || 'http://localhost:3000';
+    const secret = process.env.VOBIZ_WEBHOOK_SECRET ? `/${process.env.VOBIZ_WEBHOOK_SECRET}` : '';
+    try {
+      const record = await provider.placeCall({
+        from: callerId,
+        to: check.e164,
+        answerUrl: `${publicBase}/webhooks/vobiz${secret}/answer?dir=outbound&source=click_to_call`,
+        hangupUrl: `${publicBase}/webhooks/vobiz${secret}/hangup?dir=outbound&source=click_to_call`,
+        accountId: account.id,
+        accountNumber: account.accountNumber,
+        customerName: account.customerName,
+        overdueAmount: account.overdueAmount,
+        agentId: user?.id,
+        agentName: user?.name,
+        campaign: account.campaign,
+      });
+      record.agencyId = user?.agencyId ?? null;
+      record.userId = user?.id;
+      record.assignedNumberId = assignedRecord?.id;
+      record.callerId = record.from;
+      record.providerRoute = routeDecision.providerRoute;
+      record.callPurpose = routeDecision.callPurpose;
+      record.legType = 'outbound_agent';
+      saveDatabase();
+
+      const safeCall = perms.viewFullMobile
+        ? record
+        : {
+            ...record,
+            to: record.maskedTo,
+            recipientNumber: record.maskedTo,
+          };
+      res.status(201).json({ call: safeCall });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to initiate call' });
+    }
+  });
+
   // Live VOBIZ purchased numbers list (Super Admin only)
   router.get('/vobiz-numbers', authenticate, requireRole('Super Admin'), async (_req, res) => {
     const purchased = await provider.getPurchasedNumbers();
@@ -864,6 +1009,10 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     sipRegistered: z.boolean().optional(),
     micGranted: z.boolean().optional(),
     dncOverrideReason: z.string().optional(),
+    idempotencyKey: z.string().max(120).optional(),
+    lenderId: z.string().max(80).optional(),
+    callPurpose: z.enum(['collections', 'reminder', 'regulated_1600', 'service', 'test']).optional(),
+    providerRoute: z.enum(['vobiz', 'jiobusiness_sip']).optional(),
   });
 
   router.post('/calls/outbound', authenticate, async (req: AuthedRequest, res) => {
@@ -874,6 +1023,18 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     }
 
     const user = mockDb.users.find((u) => u.id === req.user?.sub);
+
+    if (parsed.data.idempotencyKey) {
+      const existingCall = telephonyStore.calls.find(
+        (c) =>
+          c.idempotencyKey === parsed.data.idempotencyKey &&
+          (c.agencyId || null) === (user?.agencyId || null),
+      );
+      if (existingCall) {
+        res.status(200).json({ call: existingCall, deduplicated: true });
+        return;
+      }
+    }
     const assignedRecord = mockDb.assignedNumbers.find(
       (n) =>
         n.assignedUserId === user?.id &&
@@ -913,6 +1074,30 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       recordDialAttemptAudit(user?.name || 'Agent', parsed.data.to, undefined, false, 'Caller ID missing/invalid');
       saveDatabase();
       res.status(400).json({ error: 'Please select a valid VOBIZ Caller ID before placing a call.', code: 'CALLER_ID_REQUIRED' });
+      return;
+    }
+
+    const routeDecision = resolveVoiceRouteAndIdentity({
+      agencyId: user?.agencyId || null,
+      lenderId: parsed.data.lenderId || null,
+      callPurpose: parsed.data.callPurpose || 'collections',
+      requestedRoute: parsed.data.providerRoute,
+      requestedCallerId: callerId,
+      isSuperAdmin: user?.role === 'Super Admin',
+    });
+    if (!routeDecision.allowed) {
+      recordDialAttemptAudit(
+        user?.name || 'Agent',
+        parsed.data.to,
+        callerId,
+        false,
+        routeDecision.reason || 'Voice route policy blocked call',
+      );
+      saveDatabase();
+      res.status(routeDecision.code === 'ROUTE_NOT_CONFIGURED' ? 400 : 403).json({
+        error: routeDecision.reason,
+        code: routeDecision.code,
+      });
       return;
     }
 
@@ -985,7 +1170,32 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
       record.recipientNumber = record.to;
       record.durationSeconds = record.durationSec;
       record.callCost = record.costInr;
+      record.idempotencyKey = parsed.data.idempotencyKey || `attempt-${record.callUuid}`;
+      record.providerRoute = routeDecision.providerRoute;
+      record.lenderId = parsed.data.lenderId;
+      record.callPurpose = routeDecision.callPurpose;
+      record.legType = source === 'softphone' ? 'outbound_agent' : 'outbound_ai';
+      record.providerReportedCallerId = record.from;
+      record.callerIdVerified = routeDecision.callerIdVerified;
+      upsertVoiceCostLedgerEntry({
+        callAttemptId: record.idempotencyKey,
+        callUuid: record.callUuid,
+        agencyId: user?.agencyId || 'ag-1',
+        lenderId: parsed.data.lenderId || null,
+        callPurpose: routeDecision.callPurpose,
+        providerRoute: routeDecision.providerRoute,
+        legType: record.legType,
+        selectedOutboundIdentity: routeDecision.outboundCallerId || callerId,
+        providerCallId: record.providerCallId || record.vobizCallUuid || null,
+        providerReportedCallerId: record.from || null,
+        callerIdVerified: routeDecision.callerIdVerified,
+        status: record.status,
+        startedAt: record.startedAt,
+        costSource: typeof record.costInr === 'number' && record.costInr > 0 ? 'provider_actual' : 'unavailable',
+        telecomCostInr: typeof record.costInr === 'number' && record.costInr > 0 ? record.costInr : null,
+      });
       telephonyStore.recordAudit(user?.name || 'Agent', 'OUTBOUND_CALL', record.callUuid);
+      saveDatabase();
       res.status(201).json({ call: record });
     } catch (err) {
       res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to place call' });
@@ -1055,15 +1265,70 @@ export function createTelephonyRouter(provider: TelephonyProvider, io: SocketIOS
     res.json({ call });
   });
 
-  router.post('/calls/:callUuid/transfer', authenticate, async (req, res) => {
+  router.post('/calls/:callUuid/transfer', authenticate, async (req: AuthedRequest, res) => {
     const schema = z.object({ target: z.string().min(2), mode: z.enum(['blind', 'attended']).default('blind') });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid transfer target' });
       return;
     }
-    await provider.transfer(String(req.params.callUuid), parsed.data.target, parsed.data.mode);
     const call = telephonyStore.calls.find((c) => c.callUuid === req.params.callUuid);
+    const agencyId = call?.agencyId || req.user?.agencyId || null;
+    if (agencyId) {
+      const voiceCfg = mockDb.agencyVoiceConfigs.find((c) => c.agencyId === agencyId);
+      if (voiceCfg && voiceCfg.transferRequirePolicy && !voiceCfg.transferEnabled) {
+        res.status(403).json({
+          error: 'Human transfer is disabled by agency voice policy.',
+          code: 'TRANSFER_DISABLED',
+        });
+        return;
+      }
+      if (voiceCfg?.transferEnabled && voiceCfg.transferDestination) {
+        const normalizedTarget = normalizeToE164(parsed.data.target);
+        if (normalizedTarget && normalizedTarget !== voiceCfg.transferDestination) {
+          res.status(403).json({
+            error: `Transfer target must match the agency's approved transfer destination (${voiceCfg.transferDestination}).`,
+            code: 'TRANSFER_TARGET_UNAPPROVED',
+          });
+          return;
+        }
+      }
+    }
+    await provider.transfer(String(req.params.callUuid), parsed.data.target, parsed.data.mode);
+    if (call) {
+      const transferLegUuid = `xfer-${call.callUuid}-${Date.now()}`;
+      const transferLeg: TelephonyCallRecord = {
+        ...call,
+        callUuid: transferLegUuid,
+        internalCallId: transferLegUuid,
+        parentCallUuid: call.callUuid,
+        legType: 'human_transfer',
+        to: normalizeToE164(parsed.data.target) || parsed.data.target,
+        maskedTo: maskPhoneNumber(parsed.data.target),
+        status: 'initiating',
+        startedAt: new Date().toISOString(),
+        durationSec: 0,
+        billsec: 0,
+        costInr: 0,
+        recordingReady: false,
+      };
+      telephonyStore.calls.unshift(transferLeg);
+      upsertVoiceCostLedgerEntry({
+        callAttemptId: transferLegUuid,
+        callUuid: transferLegUuid,
+        parentCallUuid: call.callUuid,
+        agencyId: call.agencyId || 'ag-1',
+        lenderId: call.lenderId || null,
+        callPurpose: call.callPurpose || 'collections',
+        providerRoute: call.providerRoute || 'vobiz',
+        legType: 'human_transfer',
+        selectedOutboundIdentity: call.callerId || call.from,
+        status: 'initiating',
+        startedAt: transferLeg.startedAt,
+        costSource: 'unavailable',
+      });
+      saveDatabase();
+    }
     res.json({ call });
   });
 

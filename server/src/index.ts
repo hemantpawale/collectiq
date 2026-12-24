@@ -18,6 +18,11 @@ import { authenticate, requireActiveSubscription } from './middleware/auth.ts';
 import { createPortfolioRouter } from './routes/portfolios.ts';
 import { createPortfolioSettingsRouter, startRevertPolicyScheduler } from './routes/portfolioSettings.ts';
 import { createFieldWorkRouter } from './routes/fieldWork.ts';
+import { createAgencyVoiceCallingRouter } from './routes/agencyVoiceCalling.ts';
+import { createTasksAndPaymentsRouter } from './routes/tasksAndPayments.ts';
+import { createReportsAndHistoryRouter } from './routes/reportsAndHistory.ts';
+import { createInvoicesBillingRouter } from './routes/invoicesBilling.ts';
+import { createAutoDialAndRemindersRouter } from './routes/autoDialAndReminders.ts';
 import { cleanupExpiredFieldExports, ensureFieldWorkTables } from './services/fieldWorkStore.ts';
 import { startExpirySchedulers } from './services/expiryScheduler.ts';
 import { setupRealtime } from './socket/realtime.ts';
@@ -197,6 +202,9 @@ const ticker = setupRealtime(io);
 app.use('/api/portfolios', authenticate, requireActiveSubscription, createPortfolioRouter(io));
 app.use('/api/portfolio-settings', authenticate, requireActiveSubscription, createPortfolioSettingsRouter(io));
 app.use('/api', createFieldWorkRouter(io));
+app.use('/api', createTasksAndPaymentsRouter());
+app.use('/api', createReportsAndHistoryRouter());
+app.use('/api', createInvoicesBillingRouter());
 startRevertPolicyScheduler(io);
 const expirySchedulerTimer = NODE_ENV !== 'test' ? startExpirySchedulers() : null;
 const fieldExportCleanupTimer =
@@ -208,6 +216,8 @@ const fieldExportCleanupTimer =
 
 // Telephony (VOBIZ Real-Time WebRTC & Webhooks)
 const telephonyProvider = createTelephonyProvider(io);
+app.use('/api', createAgencyVoiceCallingRouter(telephonyProvider));
+app.use('/api', createAutoDialAndRemindersRouter(telephonyProvider, io));
 const vobizWebhookRouter = createVobizWebhookRouter(io, telephonyProvider);
 const telephonyRouter = createTelephonyRouter(telephonyProvider, io);
 app.use('/webhooks/vobiz', vobizWebhookRouter);

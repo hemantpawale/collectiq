@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { BulkEmployeeDraft, BulkEmployeeGrid } from './BulkEmployeeGrid';
 import { DataAccessSection } from './DataAccessSection';
+import { AgencyVoiceCallingTab } from './AgencyVoiceCallingTab';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Badge, Button, Card, ConfirmDialog, EmptyState } from '@/components/ui/Primitives';
 import { apiFetch } from '@/services/api';
@@ -105,7 +106,7 @@ export function AdministrationPage() {
     }
   }, [addToast]);
   const [selectedAgencyId, setSelectedAgencyId] = useState<string | null>(null);
-  const [detailTab, setDetailTab] = useState<'subscription' | 'employees' | 'audit'>('employees');
+  const [detailTab, setDetailTab] = useState<'subscription' | 'employees' | 'voice-calling' | 'audit'>('employees');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended'>('all');
   const [sortBy, setSortBy] = useState<'newest' | 'name' | 'seats'>('newest');
   const [showStats, setShowStats] = useState(false);
@@ -1091,6 +1092,13 @@ export function AdministrationPage() {
             </Button>
             <Button
               size="sm"
+              variant={detailTab === 'voice-calling' ? 'primary' : 'outline'}
+              onClick={() => setDetailTab('voice-calling')}
+            >
+              <Lock className="h-3.5 w-3.5" /> Voice Calling
+            </Button>
+            <Button
+              size="sm"
               variant={detailTab === 'audit' ? 'primary' : 'outline'}
               onClick={() => setDetailTab('audit')}
             >
@@ -1335,6 +1343,10 @@ export function AdministrationPage() {
                 </table>
               </div>
             </Card>
+          )}
+
+          {detailTab === 'voice-calling' && selectedAgency && (
+            <AgencyVoiceCallingTab agencyId={selectedAgency.id} />
           )}
 
           {/* Section D: Credential Audit History */}

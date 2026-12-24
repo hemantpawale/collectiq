@@ -8,6 +8,7 @@ import { TelephonyProvider } from './provider.ts';
 import { buildInboundAnswerXml, escapeXml } from './routing.ts';
 import { telephonyStore } from './store.ts';
 import { CallLifecycleStatus, RawWebhookEvent, TelephonyCallRecord } from './types.ts';
+import { upsertVoiceCostLedgerEntry } from './voiceRoutingService.ts';
 
 function extractSipHeader(req: Request, key: string): string {
   const target = key.toLowerCase();
@@ -512,6 +513,48 @@ export function createVobizWebhookRouter(io: SocketIOServer, provider?: Telephon
         call.recordingStatus = 'not_recorded';
         call.recordingReady = false;
       }
+
+      if (Number.isFinite(billedCostRaw) && billedCostRaw > 0) {
+        call.costInr = billedCostRaw;
+        call.callCost = billedCostRaw;
+        call.telecomCostInr = billedCostRaw;
+        call.costSource = 'provider_actual';
+      }
+      const providerReportedCaller = String(req.body.From || req.body.CallerID || '').trim();
+      if (providerReportedCaller) {
+        call.providerReportedCallerId = normalizeToE164(providerReportedCaller) || providerReportedCaller;
+      }
+
+      upsertVoiceCostLedgerEntry({
+        callAttemptId: call.idempotencyKey || `attempt-${call.callUuid}`,
+        callUuid: call.callUuid,
+        parentCallUuid: call.parentCallUuid || null,
+        agencyId: call.agencyId || 'ag-1',
+        lenderId: call.lenderId || null,
+        callPurpose: call.callPurpose || 'collections',
+        providerRoute: call.providerRoute || 'vobiz',
+        legType: call.legType || (call.direction === 'inbound' ? 'inbound_forwarded' : 'outbound_agent'),
+        selectedOutboundIdentity: call.callerId || call.from,
+        providerCallId: call.providerCallId || call.vobizCallUuid || callUuid,
+        providerReportedCallerId: call.providerReportedCallerId || null,
+        callerIdVerified: Boolean(call.callerIdVerified),
+        status: call.status,
+        startedAt: call.startedAt,
+        answeredAt: call.answeredAt || null,
+        endedAt: endedAtIso,
+        connectedSeconds: call.talkSeconds || 0,
+        billedSeconds: call.billableSeconds || call.billsec || 0,
+        telecomCostInr:
+          Number.isFinite(billedCostRaw) && billedCostRaw > 0
+            ? billedCostRaw
+            : call.costInr > 0
+              ? call.costInr
+              : null,
+        costSource:
+          Number.isFinite(billedCostRaw) && billedCostRaw > 0
+            ? 'provider_actual'
+            : call.costSource || 'unavailable',
+      });
 
       io.emit('call:ended', call);
       saveDatabase();

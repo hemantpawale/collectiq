@@ -49,18 +49,60 @@ export function resolveFieldVisibility(
   return globalRule?.visibility || 'show';
 }
 
+export function getEffectiveCallingPermissions(role?: Role) {
+  if (role === 'Super Admin') {
+    return {
+      viewFullMobile: true,
+      viewMaskedMobile: true,
+      clickToCall: true,
+      clickToCallAlt: true,
+      copyMobile: true,
+      exportMobile: true,
+      editMobile: true,
+      manualDial: true,
+    };
+  }
+  const configured = role ? mockDb.roleCallingPermissions.find((p) => p.role === role) : undefined;
+  if (configured) return configured;
+  const isAdmin = role === 'Agency Admin' || role === 'Admin' || role === 'Manager';
+  return {
+    viewFullMobile: isAdmin,
+    viewMaskedMobile: true,
+    clickToCall: true,
+    clickToCallAlt: true,
+    copyMobile: isAdmin,
+    exportMobile: isAdmin,
+    editMobile: isAdmin,
+    manualDial: isAdmin,
+  };
+}
+
 export function applyDataVisibilityToAccount(account: Account, role?: Role): Account {
-  if (role === 'Super Admin') return account;
+  const perms = getEffectiveCallingPermissions(role);
+  const copy: Account = {
+    ...account,
+    hasPhone: Boolean(account.phone),
+    hasAltPhone: Boolean(account.altPhone),
+    phoneMasked: false,
+  };
+  if (role === 'Super Admin') return copy;
   const pid = account.portfolioId || null;
-  const copy: Account = { ...account };
 
   const mobileVis = resolveFieldVisibility('mobile', role, pid);
-  if (mobileVis === 'hide') copy.phone = '';
-  else if (mobileVis === 'mask') copy.phone = maskPhoneValue(copy.phone);
+  if (mobileVis === 'hide' || (!perms.viewFullMobile && !perms.viewMaskedMobile)) {
+    copy.phone = '';
+    copy.phoneMasked = true;
+  } else if (mobileVis === 'mask' || !perms.viewFullMobile) {
+    copy.phone = maskPhoneValue(copy.phone);
+    copy.phoneMasked = true;
+  }
 
   const altVis = resolveFieldVisibility('alt_mobile', role, pid);
-  if (altVis === 'hide') copy.altPhone = '';
-  else if (altVis === 'mask') copy.altPhone = maskPhoneValue(copy.altPhone);
+  if (altVis === 'hide' || (!perms.viewFullMobile && !perms.viewMaskedMobile)) {
+    copy.altPhone = '';
+  } else if (altVis === 'mask' || !perms.viewFullMobile) {
+    copy.altPhone = maskPhoneValue(copy.altPhone);
+  }
 
   const emailVis = resolveFieldVisibility('email', role, pid);
   if (emailVis === 'hide') copy.email = '';

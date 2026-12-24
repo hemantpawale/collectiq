@@ -26,6 +26,7 @@ import {
   ActiveCallItem,
   AgentStatus,
   BadgeCounts,
+  CallbackReminder,
   DeviceItem,
   NotificationItem,
   ScreenShareItem,
@@ -82,6 +83,9 @@ export function TopBar() {
   const [panelsData, setPanelsData] = useState<PanelsPayload | null>(null);
   const [sharingScreenId, setSharingScreenId] = useState<string | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
+  const [myReminders, setMyReminders] = useState<CallbackReminder[]>([]);
+  const [micTestResult, setMicTestResult] = useState<string | null>(null);
+  const isEmployeeUser = user?.role === 'Employee' || user?.role === 'Agent' || user?.role === 'FOS';
 
   const closeAllMenus = () => {
     setStatusOpen(false);
@@ -122,8 +126,29 @@ export function TopBar() {
       const res = await apiFetch<PanelsPayload>('/topbar/panels');
       setPanelsData(res);
       setBadgeCounts(res.badgeCounts);
+      if (key === 'notifications' && isEmployeeUser) {
+        const remRes = await apiFetch<{ reminders: CallbackReminder[] }>('/reminders/my').catch(() => ({
+          reminders: [],
+        }));
+        setMyReminders(remRes.reminders);
+      }
     } catch {
       // ignore transient error
+    }
+  };
+
+  const runPcDeviceTest = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setMicTestResult('Browser audio API unavailable');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const trackLabel = stream.getAudioTracks()[0]?.label || 'Default Microphone';
+      stream.getTracks().forEach((t) => t.stop());
+      setMicTestResult(`Mic ready: ${trackLabel} • SIP: ${sipStatus}`);
+    } catch {
+      setMicTestResult('Microphone permission denied');
     }
   };
 
@@ -483,16 +508,22 @@ export function TopBar() {
                       </button>
                     </div>
                   )}
+                  <div className="space-y-2 rounded-lg border border-border bg-bg p-2.5">
+                    <p className="text-[11px] font-semibold text-text">
+                      PC / Softphone Readiness (Local Device)
+                    </p>
+                    <p className="text-[11px] text-text-muted">
+                      SIP: <strong className="text-text">{sipStatus}</strong>
+                    </p>
+                    {micTestResult && <p className="text-[11px] text-primary">{micTestResult}</p>}
+                  </div>
                   <div className="flex items-center justify-between pt-1">
                     <button
                       type="button"
-                      onClick={() => {
-                        setActivePanel(null);
-                        setSoftphoneOpen(true);
-                      }}
+                      onClick={() => void runPcDeviceTest()}
                       className="text-[11px] font-semibold text-primary hover:underline"
                     >
-                      Check Mic / Speaker
+                      Test Mic / Audio Device
                     </button>
                     <button
                       type="button"
@@ -561,6 +592,62 @@ export function TopBar() {
                     )}
                   </div>
                 </>
+              )}
+
+              {activePanel === 'notifications' && isEmployeeUser && myReminders.length > 0 && (
+                <div className="space-y-2 border-b border-border pb-2">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-primary">
+                    My Callback Reminders
+                  </p>
+                  {myReminders.map((rem) => (
+                    <div key={rem.id} className="rounded-lg border border-primary/30 bg-primary-soft/30 p-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-text">
+                          {rem.accountNumber} • {rem.customerNameMasked}
+                        </span>
+                        <Badge variant={rem.status === 'overdue' ? 'danger' : 'warning'}>{rem.status}</Badge>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-text-muted">Due: {rem.dueAt.slice(0, 16).replace('T', ' ')}</p>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void apiFetch(`/reminders/${rem.id}/read`, { method: 'PATCH' });
+                            setMyReminders((prev) =>
+                              prev.map((x) => (x.id === rem.id ? { ...x, readAt: new Date().toISOString() } : x)),
+                            );
+                          }}
+                          className="rounded border border-border px-2 py-0.5 text-[10px] font-medium hover:bg-bg-muted"
+                        >
+                          Mark Read
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void apiFetch(`/reminders/${rem.id}/snooze`, {
+                              method: 'POST',
+                              body: JSON.stringify({ minutes: 15 }),
+                            }).then(() => setMyReminders((prev) => prev.filter((x) => x.id !== rem.id)));
+                          }}
+                          className="rounded border border-border px-2 py-0.5 text-[10px] font-medium hover:bg-bg-muted"
+                        >
+                          Snooze 15m
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void apiFetch(`/reminders/${rem.id}/complete`, { method: 'POST' }).then(() =>
+                              setMyReminders((prev) => prev.filter((x) => x.id !== rem.id)),
+                            );
+                          }}
+                          className="rounded bg-primary px-2 py-0.5 text-[10px] font-medium text-white"
+                        >
+                          Complete
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               )}
 
               {activePanel === 'notifications' &&

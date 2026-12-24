@@ -56,6 +56,16 @@ const MyEmployeesPage = lazy(() =>
     default: m.MyEmployeesPage,
   })),
 );
+const InvoicesPage = lazy(() =>
+  import('@/features/admin/InvoicesPage').then((m) => ({
+    default: m.InvoicesPage,
+  })),
+);
+const SettingsPage = lazy(() =>
+  import('@/features/settings/SettingsPage').then((m) => ({
+    default: m.SettingsPage,
+  })),
+);
 const ModulePage = lazy(() =>
   import('@/features/modules/ModulePage').then((m) => ({ default: m.ModulePage })),
 );
@@ -242,14 +252,38 @@ export function App() {
             <Route path="smart-obd" element={<SmartObdPage />} />
             <Route path="field-work" element={<FieldWorkPage />} />
             <Route path="tasks" element={<TasksPage />} />
+            <Route path="tasks/:listType" element={<TasksPage />} />
             <Route path="payments" element={<PaymentsPage />} />
+            <Route path="payments/:tab" element={<PaymentsPage />} />
             <Route path="call-logs" element={<CallLogPage />} />
             <Route path="supervisor-board" element={<SupervisorBoardPage />} />
             <Route path="reports" element={<ReportsPage />} />
+            <Route path="reports/:reportType" element={<ReportsPage />} />
             <Route path="more" element={<MorePage />} />
             <Route path="history" element={<HistoryPage />} />
+            <Route path="history/:viewKey" element={<HistoryPage />} />
             <Route path="voice-credits" element={<VoiceCreditsPage />} />
             <Route path="my-employees" element={<MyEmployeesPage />} />
+            <Route
+              path="invoices"
+              element={
+                ['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? (
+                  <InvoicesPage />
+                ) : (
+                  <Navigate to="/" replace />
+                )
+              }
+            />
+            <Route
+              path="settings"
+              element={
+                ['Super Admin', 'Agency Admin', 'Admin', 'Manager'].includes(user?.role || '') ? (
+                  <SettingsPage />
+                ) : (
+                  <Navigate to="/" replace />
+                )
+              }
+            />
             <Route path="telephony-settings" element={<TelephonySettingsPage />} />
             <Route
               path="portfolio-settings"
