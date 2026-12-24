@@ -482,32 +482,4 @@ describe('Solvance Production Issue Resolution E2E QA', () => {
     expect(deniedDial.status).toBe(403);
     expect(deniedDial.body.code).toBe('CLICK_TO_CALL_DISABLED');
   });
-
-  it('supports optional per-user Device SIM (tel:) calling mode with ₹0 VoBiz credits and full-mobile guard', async () => {
-    const tAdmin = makeToken('usr-a1', 'Agency Admin', 'ag-1', 'Alpha Admin');
-    const tA = makeToken('usr-e1', 'Employee', 'ag-1', 'Caller A');
-
-    // Switch Caller A to device_sim mode
-    const switchRes = await apiReq(baseUrl, 'PATCH', '/api/telephony/my-calling-mode', tA, {
-      callingMode: 'device_sim',
-    });
-    expect(switchRes.status).toBe(200);
-    expect(switchRes.body.callingMode).toBe('device_sim');
-
-    // Caller A lacks viewFullMobile by default -> blocked from Device SIM (prevents leaking masked number to tel:)
-    const maskedBlocked = await apiReq(baseUrl, 'POST', '/api/telephony/calls/device-sim-log', tA, {
-      accountId: 'acc-a',
-    });
-    expect(maskedBlocked.status).toBe(403);
-    expect(maskedBlocked.body.code).toBe('FULL_MOBILE_PERMISSION_REQUIRED');
-
-    // Agency Admin has viewFullMobile -> succeeds with tel:+919811112222 and ₹0 VoBiz cost
-    const adminSim = await apiReq(baseUrl, 'POST', '/api/telephony/calls/device-sim-log', tAdmin, {
-      accountId: 'acc-a',
-    });
-    expect(adminSim.status).toBe(201);
-    expect(adminSim.body.telUri).toBe('tel:+919811112222');
-    expect(adminSim.body.call.costInr).toBe(0);
-    expect(adminSim.body.call.source).toBe('device_sim');
-  });
 });

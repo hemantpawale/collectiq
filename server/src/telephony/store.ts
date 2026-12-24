@@ -86,7 +86,6 @@ const complianceConfig: TelephonyComplianceConfig = {
   dialMode: envDialMode,
   testAllowList: [],
   roleDialPolicy: { ...DEFAULT_ROLE_DIAL_POLICY },
-  allowDeviceSimCalling: true,
 };
 
 export const telephonyStore = {
